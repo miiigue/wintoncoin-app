@@ -15,6 +15,32 @@
  */
 
 const { locked } = require('./chainOperationStore');
+const economicWriteGate = require('./economicWriteGate');
+
+const WRITE_GATE_BLOCKED_CODES = new Set([
+    'PRELAUNCH_ACTIVE',
+    'PRELAUNCH_STATUS_INVALID',
+    'PRELAUNCH_STATUS_UNAVAILABLE',
+    'V6_CONTRACTS_BLOCKED',
+    'V6_INDEXER_NOT_READY',
+    'V6_RELEASE_MISMATCH',
+    'V6_STATUS_UNAVAILABLE',
+    'V6_OPERATIONAL_CHECK_REQUIRED',
+    'WRITE_GATE_BLOCKED',
+    'ECONOMIC_WRITE_GATE_BLOCKED',
+    'V5_ECONOMIC_WRITES_CONTAINED'
+]);
+
+/**
+ * Identifica errores de contención emitidos por el write gate económico (HTTP 503).
+ * Cuando el gate está cerrado, el worker NO debe consumir `retry_count` ni degradar
+ * incidencias a `dead_letter`.
+ */
+function isWriteGateBlockedError(err) {
+    if (!err) return false;
+    if (err.writeGateBlocked === true) return true;
+    return err.status === 503 && WRITE_GATE_BLOCKED_CODES.has(String(err.code || ''));
+}
 
 /**
  * Guarda una nueva versión de política de compromiso RED e inicializa el job de sincronización masiva.
@@ -111,6 +137,8 @@ async function recordIssue(client, version, user, operation, reason, errorDetail
 
 /**
  * Permite forzar un reintento manual inmediato sobre una incidencia específica (ej: desde panel administrativo).
+ * Reinicia explícitamente `retry_count = 0` y marca `retry_requested = TRUE` bajo autorización del operador,
+ * a diferencia del worker autónomo (`tick`), que preserva `retry_count` durante contención.
  * @param {import('pg').Pool} pool 
  * @param {number} version 
  * @param {number} user 
@@ -180,11 +208,34 @@ async function enqueueUserSync(client, userId, reason = 'WALLET_ACTIVATED') {
 
 /**
  * Ciclo periódico del Worker de Políticas de Compromiso RED (invocado por cron en server.js).
+ * Evalúa el write gate económico antes de cualquier lectura/mutación de incidencias o firma on-chain.
  * @param {import('pg').Pool} pool 
  * @param {any} scoreService 
+ * @param {{ writeGate?: typeof economicWriteGate }} [options]
  */
-async function tick(pool, scoreService) {
+async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) {
     return locked(pool, 'credit-policy-jobs', async client => {
+        // Contención fail-closed (CODEX-221 Bloqueo #1): si el write gate económico no está
+        // habilitado, pausar el tick sin invocar firmas ni consumir retry_count/status.
+        let gateStatus;
+        if (typeof writeGate?.operationalStatus === 'function') {
+            gateStatus = await writeGate.operationalStatus({ pool: client });
+        } else if (typeof writeGate?.assertOperational === 'function') {
+            try {
+                gateStatus = await writeGate.assertOperational({ pool: client });
+            } catch (err) {
+                if (isWriteGateBlockedError(err)) {
+                    return { paused: true, reason: err.code || 'WRITE_GATE_BLOCKED' };
+                }
+                throw err;
+            }
+        } else {
+            return { paused: true, reason: 'WRITE_GATE_UNAVAILABLE' };
+        }
+        if (gateStatus?.enabled !== true) {
+            return { paused: true, reason: gateStatus?.reason || 'WRITE_GATE_CLOSED' };
+        }
+
         const job = (await client.query('SELECT * FROM credit_policy_jobs ORDER BY version_id DESC LIMIT 1')).rows[0];
         if (!job) return;
 
@@ -236,6 +287,9 @@ async function tick(pool, scoreService) {
                         await recordIssue(client, job.version_id, issue.user_id, null, 'NO_CONFIRMED_RESULT', 'Respuesta no confirmada');
                     }
                 } catch (err) {
+                    if (isWriteGateBlockedError(err)) {
+                        return { paused: true, reason: err.code || 'WRITE_GATE_BLOCKED' };
+                    }
                     await recordIssue(client, job.version_id, issue.user_id, issue.operation_id, 'RETRY_UNAVAILABLE', err.message);
                 }
             } else {
@@ -341,6 +395,9 @@ async function tick(pool, scoreService) {
                 throw new Error('NO_RESULT');
             }
         } catch (err) {
+            if (isWriteGateBlockedError(err)) {
+                return { paused: true, reason: err.code || 'WRITE_GATE_BLOCKED' };
+            }
             await recordIssue(client, job.version_id, user.id, null, 'UPDATE_UNAVAILABLE', err.message);
             await client.query(
                 'UPDATE credit_policy_jobs SET cursor_id = $2, updated_at = NOW() WHERE version_id = $1',
