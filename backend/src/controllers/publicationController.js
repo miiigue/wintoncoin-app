@@ -162,9 +162,24 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             // - Si es venta o solicitud, usamos blueSell o blueCost.
             let cost = 0;
             let goal = null;
+            const positiveAmount = value => {
+                const raw = String(value ?? '').trim().replace(',', '.');
+                if (!/^\d+(?:\.\d{1,6})?$/.test(raw) || !/[1-9]/.test(raw)) {
+                    throw { status: 400, message: 'El importe debe ser positivo y tener como máximo seis decimales.' };
+                }
+                return raw;
+            };
+            const positiveCount = value => {
+                const raw = String(value);
+                const count = Number(raw);
+                if (!/^\d+$/.test(raw) || !Number.isSafeInteger(count) || count < 1 || count > 2147483647) {
+                    throw { status: 400, message: 'La cantidad debe ser un número entero positivo válido.' };
+                }
+                return count;
+            };
 
             if (publicationType === 'donation') {
-                goal = parseFloat(goalAmount.toString().replace(',', '.'));
+                goal = positiveAmount(goalAmount);
                 if (isNaN(goal) || goal <= 0) {
                     throw { status: 400, message: "La meta de recaudación debe ser un número positivo." };
                 }
@@ -172,8 +187,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 // Pero para mantener compatibilidad con el sistema de slots, podemos poner un número simbólico
                 cost = 0;
             } else {
-                const costString = (blueSell || blueCost).toString().replace(',', '.');
-                cost = parseFloat(costString);
+                cost = positiveAmount(publicationType === 'sell' ? blueSell : blueCost);
                 if (isNaN(cost) || cost <= 0) {
                     throw { status: 400, message: "El costo o recompensa debe ser un número positivo." };
                 }
@@ -181,7 +195,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
 
             // Para donaciones profesionales, permitimos "infinitos" cupos (slots) 
             // porque la limitación será el goal_amount, no las personas.
-            let slots = availableSlots ? parseInt(availableSlots, 10) : 1;
+            let slots = availableSlots == null ? 1 : positiveCount(availableSlots);
             if (publicationType === 'donation') {
                 slots = 999999; // Prácticamente infinito
             } else if (isNaN(slots) || slots < 1) {
@@ -192,7 +206,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             let maxRepeat = null;
             let repeatCooldown = 24;
             if (allowRepeat) {
-                maxRepeat = parseInt(maxRepeatPerUser, 10);
+                maxRepeat = positiveCount(maxRepeatPerUser);
                 if (!Number.isFinite(maxRepeat) || maxRepeat < 2) {
                     throw { status: 400, message: "Indica el máximo de repeticiones por usuario (mínimo 2)." };
                 }
@@ -255,15 +269,19 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             if (publicationType === 'request' && !isPreLaunch) {
                 const { parseUnits, formatUnits } = require('ethers');
                 const toMicroUnits = (val) => {
-                    const num = Number(val);
-                    if (!Number.isFinite(num) || num <= 0) return 0n;
-                    return parseUnits(num.toFixed(6), 6);
+                    try {
+                        const units = parseUnits(String(val ?? '0'), 6);
+                        if (units < 0n) throw new Error('Importe negativo');
+                        return units;
+                    } catch {
+                        throw { status: 400, message: 'El importe debe ser válido y tener como máximo seis decimales.' };
+                    }
                 };
                 preAuthCommissionPct = parseFloat(settings.platform_commission_percentage || '0') || 0;
                 const commissionBps = BigInt(Math.max(0, Math.round(preAuthCommissionPct * 100)));
                 const costUnits = toMicroUnits(cost);
                 const costPerTaskUnits = (costUnits * (10000n + commissionBps) + 9999n) / 10000n;
-                const totalRiskUnits = costPerTaskUnits * BigInt(slots) * BigInt(maxRepeat);
+                let totalRiskUnits = costPerTaskUnits * BigInt(slots) * BigInt(maxRepeat);
 
                 const { getDebtResponsibleUserById } = require('../services/publicationService');
                 const creditScoringService = require('../services/creditScoringService');
@@ -308,9 +326,20 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     if (!onChainAudit?.success) {
                         throw { status: 503, message: 'No se pudo confirmar tu capacidad on-chain en V6. Intenta nuevamente.' };
                     }
-                    const confirmedCreditUnits = toMicroUnits(onChainAudit.credit?.availableCapacity);
-                    const confirmedBlueUnits = toMicroUnits(onChainAudit.blueAvailable);
-                    totalEligibleUnits = confirmedCreditUnits + confirmedBlueUnits;
+                    if (onChainAudit.credit?.paymentCapacity == null || !onChainAudit.paymentTerms) {
+                        throw { status: 503, message: 'No se pudo verificar la capacidad de pago y comisión vigentes de V6.' };
+                    }
+                    totalEligibleUnits = toMicroUnits(onChainAudit.credit.paymentCapacity);
+                    const feeBps = BigInt(onChainAudit.paymentTerms.commissionBps);
+                    if (feeBps < 0n || feeBps > 10000n) throw { status: 503, message: 'Comisión V6 no verificable.' };
+                    if (costUnits > toMicroUnits(onChainAudit.paymentTerms.maxPayment)) {
+                        throw { status: 402, message: 'El importe por tarea supera el máximo de pago del protocolo.' };
+                    }
+                    // Same per-payment integer division as PaymentEngine. Parking
+                    // is eligible for paired burning; matured commitments settle first.
+                    totalRiskUnits = (costUnits + costUnits * feeBps / 10000n) * BigInt(slots) * BigInt(maxRepeat);
+                    preAuthLockAmount = formatUnits(totalRiskUnits, 6);
+                    preAuthCommissionPct = Number(feeBps) / 100;
                 } else {
                     const scoreLimitUnits = toMicroUnits(await creditScoringService.calculateUserScore(debtResponsible.user_id));
                     const grossCreditUnits = scoreLimitUnits > currentRedUnits ? (scoreLimitUnits - currentRedUnits) : 0n;

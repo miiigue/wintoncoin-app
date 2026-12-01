@@ -65,23 +65,26 @@ async function validatePausePreparation({contract,provider,owner,plan}) {
   try{await provider.call({from:owner,to:plan.target,data:plan.data,value:0n});}
   catch{throw error('La simulación desde la billetera propietaria revertiría; no se preparó la operación.',409);}
 }
-async function prepare({pool,provider,action,input}){
+async function prepare({pool,provider,action,input,creditScoringService=null,v6StatusInspector=null,v6Config:injectedV6Config=undefined,deployment:injectedDeployment=null,writeGate=null,env=process.env}){
   const v6Bridge=require('./v6ChainBridge');
-  const v6Config=v6Bridge.activeV6Config();
+  const v6Config=injectedV6Config!==undefined?injectedV6Config:v6Bridge.activeV6Config(env);
+  const v6Deployment=injectedDeployment||require('./marketplaceDeployment');
+  const gate=writeGate||require('./economicWriteGate');
   let config,plan;
   if(v6Config){
-    await require('./marketplaceDeployment').validate(provider,v6Config);
+    await v6Deployment.validate(provider,v6Config);
     config=v6Config;
-    plan=await v6Bridge.buildV6OwnerActionPlan(provider,v6Config,action,input);
+    plan=await v6Bridge.buildV6OwnerActionPlan(provider,v6Config,action,input,{pool,creditScoringService});
   }else{
     config=await deployment.validate(provider);
     plan=actionPlan(action,input,config.contracts);
   }
-  await require('./economicWriteGate').assertOperational({pool,config,operation:action});
+  await gate.assertOperational({pool,env,config,operation:action,inspectV6:v6StatusInspector});
   const contract=new Contract(plan.target,abi,provider);
   const owner=getAddress(await contract.owner());
   await validatePausePreparation({contract,provider,owner,plan});
-  const store=new ChainOperationStore(pool,provider,v6Config?{deployment:require('./marketplaceDeployment')}:{});
+  const storeOpts={env,...(v6Config?{deployment:v6Deployment}:{}),...(v6StatusInspector?{v6StatusInspector}:{}),...(creditScoringService?{creditScoringService}:{}),...(writeGate?{writeGate}:{})};
+  const store=new ChainOperationStore(pool,provider,storeOpts);
   return locked(pool,plan.resource,async client=>{
     const active=await client.query("SELECT * FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict') ORDER BY created_at LIMIT 1",[config.chainId,plan.resource]);
     if(active.rows[0]){
@@ -94,22 +97,26 @@ async function prepare({pool,provider,action,input}){
     return {operationId:row.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:false};
   });
 }
-async function confirm({pool,provider,id,hash}){
+async function confirm({pool,provider,id,hash,creditScoringService=null,v6StatusInspector=null,v6Config:injectedV6Config=undefined,deployment:injectedDeployment=null,writeGate=null,env=process.env}){
   if(!/^0x[0-9a-fA-F]{64}$/.test(String(hash)))throw error('Identificador de transacción inválido.',400);
-  const v6Config=require('./v6ChainBridge').activeV6Config();
-  const store=new ChainOperationStore(pool,provider,v6Config?{deployment:require('./marketplaceDeployment')}:{}),initial=await store.get(id);
+  const v6Config=injectedV6Config!==undefined?injectedV6Config:require('./v6ChainBridge').activeV6Config(env);
+  const v6Deployment=injectedDeployment||require('./marketplaceDeployment');
+  const gate=writeGate||require('./economicWriteGate');
+  const storeOpts={env,...(v6Config?{deployment:v6Deployment}:{}),...(v6StatusInspector?{v6StatusInspector}:{}),...(creditScoringService?{creditScoringService}:{}),...(writeGate?{writeGate}:{})};
+  const store=new ChainOperationStore(pool,provider,storeOpts),initial=await store.get(id);
   if(!initial.kind.startsWith('owner:'))throw error('Operación no admitida.',400);
   let selected;
   if(v6Config){
-    await require('./marketplaceDeployment').validate(provider,v6Config);
+    await v6Deployment.validate(provider,v6Config);
     selected=v6Config;
   }else{
     selected=await deployment.validate(provider);
   }
-  await require('./economicWriteGate').assertOperational({pool,config:selected,operation:initial.kind});
+  await gate.assertOperational({pool,env,config:selected,operation:initial.kind,inspectV6:v6StatusInspector});
   if(initial.state==='confirmed'||initial.state==='failed'||initial.state==='conflict')return publicResult(initial);
   return locked(pool,'signer:'+initial.chain_id+':'+initial.sender,async client=>{
     const row=await store.get(id);
+    if(row.state==='confirmed'||row.state==='failed'||row.state==='conflict')return publicResult(row);
     if(row.state==='pending'){
       if(row.steps?.[0]?.hash?.toLowerCase()!==hash.toLowerCase())throw error('La firma no corresponde a esta operación.',409);
       return store.advanceLocked(row,client);
@@ -128,4 +135,14 @@ async function confirm({pool,provider,id,hash}){
     return store.advanceLocked({...row,state:'pending',steps:[step]},client);
   });
 }
-module.exports={abi,actionPlan,validatePausePreparation,prepare,confirm};
+async function reconcilePolicyInitConflict({pool,provider,operationId,actorId=null,actorUsername='admin',confirmIdentityReconciled=false,v6Config:injectedV6Config=undefined,deployment:injectedDeployment=null,env=process.env}){
+  const v6Config=injectedV6Config!==undefined?injectedV6Config:require('./v6ChainBridge').activeV6Config(env);
+  const v6Deployment=injectedDeployment||require('./marketplaceDeployment');
+  if(v6Config){
+    await v6Deployment.validate(provider,v6Config);
+  }
+  const storeOpts={env,...(v6Config?{deployment:v6Deployment}:{})};
+  const store=new ChainOperationStore(pool,provider,storeOpts);
+  return store.reconcilePolicyInitConflict({operationId,actorId,actorUsername,confirmIdentityReconciled});
+}
+module.exports={abi,actionPlan,validatePausePreparation,prepare,confirm,reconcilePolicyInitConflict};

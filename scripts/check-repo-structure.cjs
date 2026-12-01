@@ -29,6 +29,7 @@ const ALLOWED_ROOT_FILES = new Set([
     '.env.production',
     '.env.example',
     '.gitignore',
+    '.git', // Git worktrees use a metadata file instead of a directory.
     'package.json',
     'package-lock.json',
     'VERSION',

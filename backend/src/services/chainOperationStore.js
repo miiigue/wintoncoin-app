@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID}=require('crypto');
-const {keccak256,Transaction,Contract,Interface,id:signatureId}=require('ethers');
+const {keccak256,Transaction,Contract,Interface,getAddress,parseUnits,id:signatureId}=require('ethers');
 const {confirmedReceipt}=require('./chainConfirmation');
 const economicWriteGate=require('./economicWriteGate');
 const marketplaceDeployment=require('./marketplaceDeployment');
@@ -9,6 +9,13 @@ const PRELAUNCH_QUARANTINE='PRELAUNCH_QUARANTINED';
 const WRITE_GATE_QUARANTINE='ECONOMIC_WRITE_GATE_QUARANTINED';
 const DEPLOYMENT_QUARANTINE='DEPLOYMENT_CHANGED_QUARANTINED';
 const CONTAINMENT_INTENT_QUARANTINE='CONTAINMENT_INTENT_INVALID_QUARANTINED';
+const POST_CONFIRMATION_POLICY_CONFLICT_CODES=[
+    'IDENTITY_CHANGED_POST_CONFIRMATION',
+    'POLICY_CHANGED_POST_CONFIRMATION',
+    'OVERRIDE_CHANGED_POST_CONFIRMATION',
+    'MORA_CHANGED_POST_CONFIRMATION'
+];
+const RECONCILED_SUPERSEDED_CODE='RECONCILED_SUPERSEDED_POST_CONFIRMATION';
 const RECOVERABLE_QUARANTINE_CODES=[PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE];
 const SAFE_CONTAINMENT_KINDS=['pause','pause_protocol','pause_vault','pause_exchange','pause_treasury',
     'owner:pause_protocol','owner:pause_vault','owner:pause_exchange','owner:pause_treasury',
@@ -44,6 +51,8 @@ function gateOperation(kind) {
 const addressOf=value=>typeof value==='string'?value:value?.address;
 const lower=value=>typeof value==='string'?value.toLowerCase():'';
 const PAUSE_SELECTOR=signatureId('pause()').slice(0,10).toLowerCase();
+const SET_KYC_STATUS_SELECTOR=signatureId('setKycStatus(address,bool)').slice(0,10).toLowerCase();
+const SET_CREDIT_LIMIT_SELECTOR=signatureId('setCreditLimit(address,uint128)').slice(0,10).toLowerCase();
 const V6_MODE_CALLDATA=(()=>{
     const modeIface=new Interface(['function setMode(uint8)']);
     const normal=lower(modeIface.encodeFunctionData('setMode',[0]));
@@ -65,7 +74,7 @@ function verifySignedStepsMatch(row,expectedTarget,expectedData){
         });
     }catch{return false;}
 }
-async function project(client,row) {
+async function project(client,row,ctx={}) {
     const p=row.projection;
     if(p.type==='setting') {
         if(!['platform_commission_percentage','debt_cycle_days'].includes(p.key))throw error('Proyección no admitida');
@@ -74,23 +83,160 @@ async function project(client,row) {
     } else if(p.type==='credit_manual') {
         const result=await client.query('UPDATE users SET red_credit_limit_override=$1 WHERE LOWER(web3_wallet_address)=LOWER($2)',[p.value,p.wallet]);
         if(result.rowCount!==1)throw error('La identidad requiere conciliación.');
+    } else if(p.type==='credit_policy_sync') {
+        // Proyección autoritativa de inicialización por política RED (CODEX-227 / CODEX-228):
+        // revalida identidad, trinquete, política vigente, calldata y estado on-chain en RiskRegistry
+        // SIN escribir red_credit_limit_override (preserva el cálculo automático futuro).
+        const conflictError=(message,conflictCode,status=409)=>Object.assign(error(message,status),{reconcilableConflictCode:conflictCode});
+        const userId=Number(p.userId);
+        if(!Number.isSafeInteger(userId)||userId<=0||!p.wallet||p.policyVersionId==null||p.expectedLimitUnits==null) {
+            throw error('Proyección de sincronización de política RED inválida.',409);
+        }
+        const expectedUnits=BigInt(p.expectedLimitUnits);
+        if(p.previousOnChainLimitUnits!=null&&expectedUnits<=BigInt(p.previousOnChainLimitUnits)) {
+            throw error('No se puede reducir o duplicar un límite de compromiso RED ya adquirido sin mora (trinquete activo).',409);
+        }
+        const userRes=await client.query(
+            'SELECT id, username, web3_wallet_address, red_credit_limit_override, mora_penalty_base_limit FROM users WHERE id=$1 FOR UPDATE',
+            [userId]
+        );
+        const userRow=userRes.rows?.[0];
+        if(!userRow)throw error('Usuario no encontrado durante la proyección de política RED.',404);
+        if(!userRow.web3_wallet_address||lower(userRow.web3_wallet_address)!==lower(p.wallet)) {
+            throw conflictError('La billetera vinculada al usuario cambió entre preparación y confirmación.','IDENTITY_CHANGED_POST_CONFIRMATION',409);
+        }
+        const walletOwnersRes=await client.query(
+            'SELECT id FROM users WHERE LOWER(web3_wallet_address) = LOWER($1)',
+            [p.wallet]
+        );
+        if(walletOwnersRes.rows.length!==1||Number(walletOwnersRes.rows[0].id)!==userId) {
+            throw conflictError('La billetera requiere conciliación de identidad antes de modificarla.','IDENTITY_CHANGED_POST_CONFIRMATION',409);
+        }
+        if(userRow.red_credit_limit_override!=null) {
+            throw conflictError('El usuario posee una excepción manual activa; no se aplica sincronización de política RED.','OVERRIDE_CHANGED_POST_CONFIRMATION',409);
+        }
+        if(userRow.mora_penalty_base_limit!=null) {
+            throw conflictError('No se puede inicializar límite por política mientras exista mora o penalización activa de compromiso RED.','MORA_CHANGED_POST_CONFIRMATION',409);
+        }
+        const latestVersionRes=await client.query('SELECT id FROM credit_policy_versions ORDER BY id DESC LIMIT 1');
+        const latestVersion=latestVersionRes.rows?.[0];
+        if(!latestVersion||String(latestVersion.id)!==String(p.policyVersionId)) {
+            throw conflictError('La versión de política RED cambió entre preparación y confirmación.','POLICY_CHANGED_POST_CONFIRMATION',409);
+        }
+        const scoring=ctx.creditScoringService||require('./creditScoringService');
+        const recomputedScore=await scoring.calculateUserScore(userId,client);
+        const recomputedUnits=parseUnits(Number(recomputedScore).toFixed(6),6);
+        if(recomputedUnits!==expectedUnits) {
+            throw conflictError('El límite calculado por política RED cambió entre preparación y confirmación.','POLICY_CHANGED_POST_CONFIRMATION',409);
+        }
+        const walletChecksum=getAddress(p.wallet);
+        const riskIface=new Interface([
+            'function setCreditLimit(address account, uint128 newCreditLimit)',
+            'function profile(address) view returns (tuple(uint128 creditLimit, uint8 level, bool kycVerified))'
+        ]);
+        const expectedCalldata=lower(riskIface.encodeFunctionData('setCreditLimit',[walletChecksum,expectedUnits]));
+        if(lower(row.payload?.data)!==expectedCalldata) {
+            throw error('El calldata de la operación no coincide con el límite de política RED esperado.',409);
+        }
+        const confirmedStep=(row.steps||[]).find(s=>s?.confirmed===true&&/^0x[0-9a-f]{64}$/i.test(String(s?.hash||'')));
+        if(!confirmedStep) {
+            throw error('Falta un hash de transacción confirmado válido para la política RED.',409);
+        }
+        const txHash=lower(confirmedStep.hash);
+        if(!ctx.provider)throw error('Proveedor RPC no disponible para verificar RiskRegistry.',503);
+        let cfg=null;
+        try {
+            cfg=ctx.deployment?ctx.deployment.configuration(ctx.env):null;
+        } catch {
+            cfg=null;
+        }
+        const riskAddress=addressOf(cfg?.contracts?.RiskRegistry)||row.payload?.to;
+        if(!riskAddress)throw error('Dirección de RiskRegistry no disponible.',503);
+        const ledgerAddress=addressOf(cfg?.contracts?.CommitmentLedger);
+        if(!ledgerAddress)throw error('Dirección de CommitmentLedger no disponible para verificar mora on-chain.',503);
+        let onChainProfile;
+        let maturedUnits;
+        try {
+            const riskContract=new Contract(riskAddress,[
+                'function profile(address) view returns (tuple(uint128 creditLimit, uint8 level, bool kycVerified))'
+            ],ctx.provider);
+            const ledgerContract=new Contract(ledgerAddress,[
+                'function matured(address) view returns (uint256)'
+            ],ctx.provider);
+            [onChainProfile,maturedUnits]=await Promise.all([
+                riskContract.profile(walletChecksum),
+                ledgerContract.matured(walletChecksum)
+            ]);
+        } catch(rpcErr) {
+            throw error(`No se pudo verificar el estado on-chain en RiskRegistry/CommitmentLedger: ${rpcErr?.message||'RPC_ERROR'}`,503);
+        }
+        if(BigInt(maturedUnits)!==0n) {
+            throw conflictError('No se puede inicializar límite por política mientras exista mora o penalización activa de compromiso RED.','MORA_CHANGED_POST_CONFIRMATION',409);
+        }
+        if(BigInt(onChainProfile.creditLimit)!==expectedUnits) {
+            throw error('El límite confirmado on-chain en RiskRegistry no coincide con la política RED esperada.',409);
+        }
+        if(Boolean(onChainProfile.kycVerified)!==true) {
+            throw error('El perfil on-chain en RiskRegistry no tiene KYC verificado.',409);
+        }
+        // Cierre idempotente de incidencia de política RED (sin tocar users.red_credit_limit_override)
+        await client.query(`
+            UPDATE credit_policy_issues
+            SET status='resolved',
+                operation_id=$3,
+                last_error=NULL,
+                retry_requested=FALSE,
+                updated_at=NOW()
+            WHERE version_id=$1 AND user_id=$2
+        `,[p.policyVersionId,userId,row.id]);
+        // Registro auditable SOC 2 en audit_log (cero secretos; precisión 6 decimales como string/entero)
+        await client.query(`
+            INSERT INTO audit_log
+                (event_type, actor_id, actor_username, target_username, publication_id, category, ip_address, user_agent, metadata)
+            VALUES
+                ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+        `,[
+            'POLICY_CREDIT_INIT_CONFIRMED',
+            null,
+            'external_owner',
+            userRow.username||null,
+            null,
+            'CREDIT_POLICY',
+            null,
+            null,
+            JSON.stringify({
+                userId,
+                wallet:walletChecksum,
+                policyVersionId:Number(p.policyVersionId),
+                expectedLimit:String(p.expectedLimit??''),
+                expectedLimitUnits:expectedUnits.toString(),
+                operationId:row.id,
+                txHash,
+                signer:lower(row.sender)
+            })
+        ]);
+    } else if(p.type==='credit_auto') {
+        await require('./creditNotificationOutbox').enqueueConfirmed(client,row);
     } else if(p.type==='kyc') {
         const result=await client.query('UPDATE users SET kyc_verified=$1 WHERE LOWER(web3_wallet_address)=LOWER($2) RETURNING id, referrer_id',[p.value,p.wallet]);
         if(result.rowCount!==1)throw error('La identidad requiere conciliación.');
-        if(p.value===true) {
-            const { enqueueUserSync }=require('./creditPolicyJobs');
-            const verifiedUser=result.rows?.[0];
-            if(verifiedUser?.id)await enqueueUserSync(client,verifiedUser.id,'KYC_VERIFIED');
-            if(verifiedUser?.referrer_id)await enqueueUserSync(client,verifiedUser.referrer_id,'REFERRAL_KYC_VERIFIED');
-        }
+        const { enqueueUserSync }=require('./creditPolicyJobs');
+        const verifiedUser=result.rows?.[0];
+        if(p.value===true && verifiedUser?.id)await require('./creditReferralBonuses').recordVerifiedReferral(client,verifiedUser.id,verifiedUser.referrer_id);
+        if(verifiedUser?.id)await enqueueUserSync(client,verifiedUser.id,p.value===true?'KYC_VERIFIED':'KYC_REVOKED');
+        if(verifiedUser?.referrer_id)await enqueueUserSync(client,verifiedUser.referrer_id,p.value===true?'REFERRAL_KYC_VERIFIED':'REFERRAL_KYC_REVOKED');
     }
 }
 class ChainOperationStore {
     constructor(pool,provider,{confirmations=2,finality='safe',writeGate=economicWriteGate,deployment=marketplaceDeployment,env=process.env,
+        v6StatusInspector=currentEnv=>require('./v6CandidateStatus').inspect(currentEnv),
+        creditScoringService=null,
         recoveryConfiguration=currentEnv=>require('./safeAccountPolicy').configuration(currentEnv),
         recoveryValidator=(config,row,call)=>require('./recoveryEmergency').assertCancellation(config,row,call)}={}) {
         this.pool=pool;this.provider=provider;this.confirmations=confirmations;this.finality=finality;
         this.writeGate=writeGate;this.deployment=deployment;this.env=env;
+        this.v6StatusInspector=v6StatusInspector;
+        this.creditScoringService=creditScoringService;
         this.recoveryConfiguration=recoveryConfiguration;this.recoveryValidator=recoveryValidator;
     }
     async get(id,userId) {
@@ -184,6 +330,25 @@ class ChainOperationStore {
         if(!expected||!economicTargets.includes(expected))return false;
         return verifySignedStepsMatch(row,expected,PAUSE_SELECTOR);
     }
+    frozenRiskProfileInitMatches(row,config) {
+        const operation=gateOperation(row.kind);
+        const expectedSelector=['kyc','owner:kyc'].includes(operation)
+            ? SET_KYC_STATUS_SELECTOR
+            : ['credit_limit','owner:credit_limit','policy_credit_init','owner:policy_credit_init'].includes(operation)
+                ? SET_CREDIT_LIMIT_SELECTOR
+                : null;
+        const expectedTarget=lower(addressOf(config.contracts?.RiskRegistry));
+        const payloadData=lower(row.payload?.data);
+        if(!expectedSelector||!expectedTarget||lower(row.payload?.to)!==expectedTarget||!payloadData.startsWith(expectedSelector))return false;
+        try {
+            if(BigInt(row.payload?.value??0)!==0n)return false;
+            return (row.steps||[]).every(step=>{
+                const tx=Transaction.from(step.raw);
+                return lower(tx.to)===expectedTarget&&lower(tx.data)===payloadData&&tx.value===0n&&
+                    String(tx.chainId)===String(row.chain_id)&&lower(tx.from)===lower(row.sender);
+            });
+        } catch { return false; }
+    }
     async ensureBroadcastAllowed(row,client) {
         let config;
         try { config=this.deployment.configuration(this.env); }
@@ -202,6 +367,17 @@ class ChainOperationStore {
             if(!this.containmentIntentMatches(row,config))
                 return {allowed:false,result:await this.quarantine(row,client,CONTAINMENT_INTENT_QUARANTINE)};
             return {allowed:true,status};
+        }
+        if(typeof this.writeGate.isFrozenRiskProfileInitAction==='function'
+            && this.writeGate.isFrozenRiskProfileInitAction(operation,config)
+            && status.preLaunchActive===true) {
+            let v6Status;
+            try { v6Status=await this.v6StatusInspector(this.env); }
+            catch { return {allowed:false,result:await this.quarantine(row,client,CONTAINMENT_INTENT_QUARANTINE)}; }
+            if(v6Status?.configured!==true||v6Status?.mode!=='PRELAUNCH_FROZEN'||!this.frozenRiskProfileInitMatches(row,config)) {
+                return {allowed:false,result:await this.quarantine(row,client,CONTAINMENT_INTENT_QUARANTINE)};
+            }
+            return {allowed:true,status:{...status,frozenRiskProfileInitAllowed:true}};
         }
         if(status.enabled===true)return {allowed:true,status};
         return {allowed:false,result:await this.quarantine(row,client,
@@ -256,14 +432,164 @@ class ChainOperationStore {
             await client.query("UPDATE chain_operations SET state='prepared',updated_at=NOW() WHERE id=$1",[row.id]);
             return publicResult({...row,state:'prepared'});
         }
-        // Projection and completion share a DB transaction. Failure leaves pending and retries the same receipts.
+        // Projection and completion share a DB transaction. Failure leaves pending and retries the same receipts,
+        // except deterministic post-confirmation policy/identity conflicts which transition cleanly to `conflict`.
         await client.query('BEGIN');
         try {
-            await project(client,row);
+            await project(client,{...row,steps},{
+                provider:this.provider,
+                deployment:this.deployment,
+                env:this.env,
+                creditScoringService:this.creditScoringService
+            });
             await client.query("UPDATE chain_operations SET state='confirmed',error_code=NULL,updated_at=NOW() WHERE id=$1",[row.id]);
             await client.query('COMMIT');
-        } catch(e) {await client.query('ROLLBACK');throw e;}
+        } catch(e) {
+            await client.query('ROLLBACK');
+            const conflictCode=e?.reconcilableConflictCode;
+            const confirmedStep=(steps||[]).find(s=>s?.confirmed===true&&/^0x[0-9a-f]{64}$/i.test(String(s?.hash||'')));
+            if(conflictCode&&POST_CONFIRMATION_POLICY_CONFLICT_CODES.includes(conflictCode)&&confirmedStep) {
+                const p=row.projection||{};
+                await client.query('BEGIN');
+                try {
+                    await client.query(
+                        "UPDATE chain_operations SET state='conflict',steps=$2,error_code=$3,updated_at=NOW() WHERE id=$1",
+                        [row.id,JSON.stringify(steps),conflictCode]
+                    );
+                    await client.query(`
+                        INSERT INTO audit_log
+                            (event_type, actor_id, actor_username, target_username, publication_id, category, ip_address, user_agent, metadata)
+                        VALUES
+                            ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+                    `,[
+                        'POLICY_CREDIT_INIT_CONFLICT_POST_CONFIRMATION',
+                        null,
+                        'external_owner',
+                        null,
+                        null,
+                        'CREDIT_POLICY',
+                        null,
+                        null,
+                        JSON.stringify({
+                            userId:p.userId!=null?Number(p.userId):null,
+                            wallet:p.wallet||null,
+                            policyVersionId:p.policyVersionId!=null?Number(p.policyVersionId):null,
+                            expectedLimitUnits:p.expectedLimitUnits!=null?String(p.expectedLimitUnits):null,
+                            operationId:row.id,
+                            txHash:lower(confirmedStep.hash),
+                            conflictCode,
+                            reason:e.message,
+                            signer:lower(row.sender)
+                        })
+                    ]);
+                    await client.query('COMMIT');
+                } catch(auditErr) {
+                    await client.query('ROLLBACK');
+                    throw auditErr;
+                }
+                e.code=conflictCode;
+                e.operationId=row.id;
+                e.state='conflict';
+                e.reconciliationRequired=true;
+            }
+            throw e;
+        }
         return publicResult({...row,state:'confirmed'});
+    }
+    async reconcilePolicyInitConflict({operationId,actorId=null,actorUsername='admin',confirmIdentityReconciled=false}={}) {
+        if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(operationId||''))) {
+            throw error('Identificador de operación inválido.',400);
+        }
+        const initial=await this.get(operationId);
+        return locked(this.pool,'signer:'+initial.chain_id+':'+initial.sender,async client=>{
+            const row=await this.get(operationId);
+            if(row.kind!=='owner:policy_credit_init') {
+                throw error('La operación no corresponde a una inicialización de política RED.',409);
+            }
+            if(row.state!=='conflict'||!POST_CONFIRMATION_POLICY_CONFLICT_CODES.includes(row.error_code)) {
+                throw error('La operación no se encuentra en un conflicto post-confirmación conciliable.',409);
+            }
+            const confirmedStep=(row.steps||[]).find(s=>s?.confirmed===true&&/^0x[0-9a-f]{64}$/i.test(String(s?.hash||'')));
+            if(!confirmedStep) {
+                throw error('Falta el recibo on-chain confirmado en la operación a conciliar.',409);
+            }
+            const txHash=lower(confirmedStep.hash);
+            if(row.error_code==='IDENTITY_CHANGED_POST_CONFIRMATION'&&confirmIdentityReconciled!==true) {
+                throw error('La conciliación por cambio de identidad requiere confirmación explícita (confirmIdentityReconciled=true).',409);
+            }
+            const p=row.projection||{};
+            if(!p.wallet)throw error('La operación no contiene una billetera auditable.',409);
+            const walletChecksum=getAddress(p.wallet);
+            if(!this.provider)throw error('Proveedor RPC no disponible para verificar el efecto on-chain.',503);
+            let cfg;
+            try { cfg=this.deployment.configuration(this.env); }
+            catch { throw error('Configuración de despliegue V6 no disponible para conciliar.',503); }
+            const riskAddress=addressOf(cfg?.contracts?.RiskRegistry);
+            if(!riskAddress)throw error('Dirección de RiskRegistry no disponible para conciliar.',503);
+            let onChainProfile;
+            try {
+                const riskContract=new Contract(riskAddress,[
+                    'function profile(address) view returns (tuple(uint128 creditLimit, uint8 level, bool kycVerified))'
+                ],this.provider);
+                onChainProfile=await riskContract.profile(walletChecksum);
+            } catch(rpcErr) {
+                throw error(`No se pudo leer el efecto real on-chain en RiskRegistry: ${rpcErr?.message||'RPC_ERROR'}`,503);
+            }
+            const observedOnChainCreditLimitUnits=BigInt(onChainProfile.creditLimit).toString();
+            const observedKycVerified=Boolean(onChainProfile.kycVerified);
+            const previousConflictCode=row.error_code;
+            const resolvedActorUsername=actorUsername||'admin';
+
+            await client.query('BEGIN');
+            try {
+                // Estado terminal compatible con CHECK(state IN ('prepared','pending','confirmed','failed','conflict','abandoned'))
+                // conservando intactos `steps` y `txHash` para auditoría inmutable.
+                await client.query(
+                    "UPDATE chain_operations SET state='abandoned',error_code=$2,updated_at=NOW() WHERE id=$1 AND state='conflict'",
+                    [row.id,RECONCILED_SUPERSEDED_CODE]
+                );
+                await client.query(`
+                    INSERT INTO audit_log
+                        (event_type, actor_id, actor_username, target_username, publication_id, category, ip_address, user_agent, metadata)
+                    VALUES
+                        ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+                `,[
+                    'POLICY_CREDIT_INIT_RECONCILED_SUPERSEDED',
+                    actorId??null,
+                    resolvedActorUsername,
+                    null,
+                    null,
+                    'CREDIT_POLICY',
+                    null,
+                    null,
+                    JSON.stringify({
+                        actorId:actorId??null,
+                        actorUsername:resolvedActorUsername,
+                        operationId:row.id,
+                        txHash,
+                        previousConflictCode,
+                        observedOnChainCreditLimitUnits,
+                        observedKycVerified,
+                        wallet:walletChecksum,
+                        confirmIdentityReconciled:Boolean(confirmIdentityReconciled)
+                    })
+                ]);
+                await client.query('COMMIT');
+            } catch(e) {
+                await client.query('ROLLBACK');
+                throw e;
+            }
+            return {
+                success:true,
+                operationId:row.id,
+                previousState:'conflict',
+                state:'abandoned',
+                errorCode:RECONCILED_SUPERSEDED_CODE,
+                txHash,
+                observedOnChainCreditLimitUnits,
+                observedKycVerified
+            };
+        });
     }
     async abandon(id,userId) {
         const initial=await this.get(id,userId);
@@ -311,4 +637,6 @@ class ChainOperationStore {
     }
 }
 module.exports={ChainOperationStore,locked,publicResult,error,gateOperation,SAFE_CONTAINMENT_KINDS,
-    PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE,DEPLOYMENT_QUARANTINE,CONTAINMENT_INTENT_QUARANTINE};
+    PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE,DEPLOYMENT_QUARANTINE,CONTAINMENT_INTENT_QUARANTINE,
+    POST_CONFIRMATION_POLICY_CONFLICT_CODES,RECONCILED_SUPERSEDED_CODE,
+    SET_KYC_STATUS_SELECTOR,SET_CREDIT_LIMIT_SELECTOR};

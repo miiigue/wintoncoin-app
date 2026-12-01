@@ -19,6 +19,15 @@ function isContainmentAction(operation) {
     ].includes(String(operation || ''));
 }
 
+function isFrozenRiskProfileInitAction(operation, config) {
+    // Inicialización administrativa acotada de RiskRegistry bajo PRELAUNCH_FROZEN (CODEX-226 #3 / CODEX-227):
+    // únicamente setKycStatus, setCreditLimit y policy_credit_init en época V6; nunca pagos, emisión ni exchange.
+    return isV6Epoch(config?.epoch) && [
+        'kyc', 'credit_limit', 'policy_credit_init',
+        'owner:kyc', 'owner:credit_limit', 'owner:policy_credit_init'
+    ].includes(String(operation || ''));
+}
+
 function configOf(config, env) {
     return config || require('./marketplaceDeployment').configuration(env);
 }
@@ -126,12 +135,27 @@ function assertStatic({ env = process.env, config, operation } = {}) {
     return state;
 }
 
-async function assertOperational({ pool, env = process.env, config, operation } = {}) {
+async function assertOperational({ pool, env = process.env, config, operation, inspectV6 = null } = {}) {
     if (isContainmentAction(operation)) return operationalStatus({ pool, env, config });
     const state = await operationalStatus({ pool, env, config });
-    if (!state.enabled) throw containedError(state.reason);
+    if (!state.enabled) {
+        if (isFrozenRiskProfileInitAction(operation, state)
+            && state.preLaunchActive === true
+            && /^0x[0-9a-f]{64}$/i.test(String(state.fingerprint || ''))) {
+            let v6Status;
+            try {
+                v6Status = await (inspectV6 ? inspectV6(env) : require('./v6CandidateStatus').inspect(env));
+            } catch {
+                throw containedError(state.reason);
+            }
+            if (v6Status?.configured === true && v6Status?.mode === 'PRELAUNCH_FROZEN') {
+                return { ...state, frozenRiskProfileInitAllowed: true };
+            }
+        }
+        throw containedError(state.reason);
+    }
     return state;
 }
 
 module.exports = { V5_EPOCH, MAX_INDEXER_AGE_SECONDS, PRELAUNCH_SETTING, isV6Epoch, staticStatus, operationalStatus,
-    assertStatic, assertOperational, isContainmentAction, containedError };
+    assertStatic, assertOperational, isContainmentAction, isFrozenRiskProfileInitAction, containedError };

@@ -1,6 +1,6 @@
 'use strict';
 // Pin of the reviewed Optimism Sepolia candidate manifest, not a deployment switch.
 module.exports = {
-  manifestSha256:'ae9c242bff2bb0bb77ca0d50814a609912a835eb9834e5fbac1b8e9e39eab474',
-  startBlocks:{ExchangeRouter:51539477,FifoOrderBook:51539465,ExchangeCustody:51539469}
+  manifestSha256:'4553a6b0c944978ee6cc907df71d041ba9aa74e954ced56125851cc9c93ef9e1',
+  startBlocks:{ExchangeRouter:52093331,FifoOrderBook:52093319,ExchangeCustody:52093323}
 };

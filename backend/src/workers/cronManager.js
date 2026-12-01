@@ -17,6 +17,11 @@ const STAGING_CLEANUP_INTERVAL_MS = 48 * 60 * 60 * 1000; // 48 horas — Purga d
  */
 function startBackgroundJobs(pool) {
     console.log('[CRON MANAGER] Inicializando procesos en segundo plano...');
+    const creditNotifications = async () => {
+        try { await require('./creditNotificationJob')(pool); }
+        finally { setTimeout(creditNotifications, 20000); }
+    };
+    setTimeout(creditNotifications, 20000);
 
     // No SQL clock is allowed to release BLUE or settle RED.
     const maintenance = async () => {

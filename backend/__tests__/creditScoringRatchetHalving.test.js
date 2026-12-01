@@ -23,6 +23,23 @@ const { ethers } = require('ethers');
 
 describe('Gobernanza de Compromisos RED: Trinquete Financiero y Halving por Mora', () => {
 
+    test.each([
+        [100, 100, 1, 0, 50],
+        [100, 104, 1, 4, 54],
+        [100, 104, 2, 4, 29],
+        [70, 100, 1, 0, 35],
+        [70, 104, 1, 4, 39],
+        [70, 200, 1, 0, 35],
+        [70, 80, 1, 4, 39],
+        [1.000001, 100, 1, 0.000001, 0.500001],
+        [100, 104, 256, 4, 4]
+    ])('base %s mérito %s ciclo %s bono nuevo %s produce %s sin recalcular bonos desde mérito', (base, earned, cycles, bonus, expected) => {
+        expect(creditScoringService.computeEffectiveCreditLimit({
+            earnedScore: earned, onChainLimit: expected, isDelinquent: true,
+            episodeBaseLimit: base, delinquentCycles: cycles, episodeReferralBonus: bonus
+        })).toBe(expected);
+    });
+
     test('1. Trinquete Financiero: reducción administrativa de base general (100 -> 80) preserva el límite adquirido de 100', () => {
         const result = creditScoringService.computeEffectiveCreditLimit({
             earnedScore: 80,          // Nueva base administrativa general reducida
@@ -101,6 +118,7 @@ describe('Integración On-Chain: Fail-Closed ante fallos de RPC y red (CODEX-091
     let originalSetCreditLimit;
 
     beforeEach(() => {
+        jest.spyOn(require('../src/services/creditReferralBonuses'), 'snapshot').mockResolvedValue({ total: '0', afterStart: 0 });
         originalQuery = pool.query;
         originalConnect = pool.connect;
         // The real lock wrapper uses a checked-out client, not pool.query.
@@ -362,6 +380,7 @@ describe('Integración On-Chain: Fail-Closed ante fallos de RPC y red (CODEX-091
             const limit = creditScoringService.computeEffectiveCreditLimit({
                 earnedScore: 100,
                 onChainLimit: 70,
+                episodeBaseLimit: 70,
                 isDelinquent: true,
                 delinquentCycles: 1,
                 cureMonths: 2,

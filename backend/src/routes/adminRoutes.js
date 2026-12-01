@@ -214,6 +214,26 @@ router.post('/web3/owner/confirm', web3RpcLimiter, async(req,res)=>{
     }catch(e){res.status(e.status||503).json({success:false,message:e.status?e.message:'No se pudo verificar la transacción; conserva su identificador y consulta nuevamente.'});}
     finally{rpc.destroy();}
 });
+router.post('/web3/owner/reconcile-conflict', web3RpcLimiter, async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(req.body?.operationId||''))){
+        return res.status(400).json({success:false,message:'Referencia inválida.'});
+    }
+    const deployment=require('../services/marketplaceDeployment');
+    const rpc=deployment.provider();
+    try{
+        const result=await require('../services/externalOwnerAdministration').reconcilePolicyInitConflict({
+            pool:require('../config/db'),
+            provider:rpc,
+            operationId:req.body.operationId,
+            actorId:req.user?.userId??null,
+            actorUsername:req.user?.username||'admin',
+            confirmIdentityReconciled:req.body?.confirmIdentityReconciled===true
+        });
+        res.json(result);
+    }catch(e){res.status(e.status||503).json({success:false,code:e.code||null,message:e.status?e.message:'No se pudo conciliar el conflicto post-confirmación.'});}
+    finally{rpc.destroy();}
+});
 router.post('/web3/configuration', contractAdmin.updateConfiguration, adminController.updateSetting);
 router.get('/web3/readiness', web3RpcLimiter, async(req,res)=>{
     res.set('Cache-Control','no-store');

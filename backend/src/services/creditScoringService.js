@@ -156,6 +156,8 @@ class CreditScoringService {
         cureMonths = 0,
         penaltyLimit = null,
         targetLimit = null,
+        episodeBaseLimit = null,
+        episodeReferralBonus = 0,
         monthlyRecoveryRate = 0.10
     }) {
         const earned = Math.max(0, Number(earnedScore) || 0);
@@ -164,15 +166,24 @@ class CreditScoringService {
         // 1. Si el usuario se encuentra en mora on-chain, las reglas de riesgo dominan sobre el trinquete:
         // Se aplica un halving del 50% inmediato al vencer, y halvings sucesivos cada 30 días de mora continua.
         if (isDelinquent) {
+            if (episodeBaseLimit == null && penaltyLimit != null && targetLimit != null) {
+                throw new Error('El cálculo de una recaída requiere la base persistida del episodio.');
+            }
             const cycles = Math.max(1, Number(delinquentCycles) || 1);
-            const factor = Math.pow(2, cycles);
             // Si el usuario recae en mora durante un régimen de curación, la penalización
             // parte estrictamente de su límite alcanzado durante la curación (historical) y no del target original
-            const targetBase = (penaltyLimit != null && targetLimit != null && Number(penaltyLimit) < Number(targetLimit))
-                ? historical
+            const targetBase = episodeBaseLimit != null
+                ? Number(episodeBaseLimit)
                 : Math.max(earned, historical);
-            const penalized = targetBase / factor;
-            return Math.max(minLimit, Math.floor(penalized * 1000000) / 1000000);
+            if (!Number.isSafeInteger(cycles)) throw new Error('Ciclo de mora inválido.');
+            const baseUnits = ethers.parseUnits(String(targetBase), 6);
+            const bonusUnits = ethers.parseUnits(String(episodeReferralBonus), 6);
+            if (baseUnits < 0n || bonusUnits < 0n) throw new Error('Base o bono de mora inválido.');
+            // At 2^256 any supported monetary base is already below one micro RED.
+            const penalizedUnits = cycles >= 256 ? 0n : baseUnits / (2n ** BigInt(cycles));
+            const result = penalizedUnits + bonusUnits;
+            if (result > 100000000000000n) throw new Error('El límite excede el máximo de política.');
+            return Math.max(minLimit, Number(ethers.formatUnits(result, 6)));
         }
 
 
@@ -204,15 +215,30 @@ class CreditScoringService {
         const { locked } = require('./chainOperationStore');
         const userRes = await pool.query(
             `SELECT web3_wallet_address, red_credit_limit_override,
-                    last_mora_cured_at, mora_penalty_base_limit, mora_target_limit
+                    last_mora_cured_at, mora_penalty_base_limit, mora_target_limit,
+                    mora_episode_base_limit, mora_episode_started_at, mora_episode_earned_base,
+                    mora_episode_referral_base, mora_episode_target_base, mora_episode_bonus_applied
              FROM users WHERE id=$1`,
             [userId]
         );
-        const userRow = userRes.rows[0];
+        let userRow = userRes.rows[0];
         if (!userRow?.web3_wallet_address) return { skipped: true };
         const wallet = userRow.web3_wallet_address;
 
         return locked(pool, 'credit:' + wallet.toLowerCase(), async client => {
+            // Persist the entire episode transition atomically. A failed cure
+            // log/clear must never leave an already-added bonus to be added again.
+            await client.query('BEGIN');
+            let transactionOpen = true;
+            try {
+            const refreshed = await client.query(`SELECT web3_wallet_address, red_credit_limit_override,
+                last_mora_cured_at, mora_penalty_base_limit, mora_target_limit,
+                mora_episode_base_limit, mora_episode_started_at, mora_episode_earned_base,
+                mora_episode_referral_base, mora_episode_target_base, mora_episode_bonus_applied FROM users WHERE id=$1 FOR UPDATE`, [userId]);
+            userRow = refreshed.rows[0];
+            if (!userRow || userRow.web3_wallet_address?.toLowerCase() !== wallet.toLowerCase()) {
+                throw new Error('La billetera cambió durante la sincronización del límite.');
+            }
             const outstanding = await client.query(
                 "SELECT id FROM chain_operations WHERE resource_key=$1 AND state IN ('pending','conflict') LIMIT 1",
                 ['credit:' + wallet.toLowerCase()]
@@ -230,11 +256,12 @@ class CreditScoringService {
             // Si el RPC de Optimism Sepolia se encuentra atrasado, congestionado o desconectado,
             // la operación debe abortar de inmediato arrojando CHAIN_READ_FAILED sin mutar límites.
             // NUNCA asumir que el usuario no está en mora ante un fallo de red.
-            let onChainUnits, isDelinquent, overdueDueAt = 0;
+            let onChainUnits, isDelinquent, overdueDueAt = 0, usesV6 = false;
             try {
                 const v6Bridge = require('./v6ChainBridge');
                 const v6Config = v6Bridge.activeV6Config();
                 if (v6Config) {
+                    usesV6 = true;
                     const risk = new ethers.Contract(v6Config.contracts.RiskRegistry, ['function profile(address) view returns (tuple(uint128 creditLimit, uint8 level, bool kycVerified))'], bridge.provider);
                     const ledger = new ethers.Contract(v6Config.contracts.CommitmentLedger, ['function matured(address) view returns (uint256)', 'function firstLotId(address) view returns (uint256)', 'function lot(address,uint256) view returns (uint256 dueAt, uint256 amount, uint256 fee, uint256 margin, bool active)'], bridge.provider);
                     const [profile, maturedUnits] = await Promise.all([
@@ -269,6 +296,7 @@ class CreditScoringService {
                 try {
                     let dueAt = overdueDueAt;
                     if (!dueAt) {
+                        if (usesV6) throw new Error('El lote vencido V6 no tiene una fecha verificable.');
                         const protocol = bridge._getProtocol();
                         const headIndex = await protocol.userActiveLotHead(wallet);
                         const count = await protocol.getUserDebtLotsCount(wallet);
@@ -277,6 +305,7 @@ class CreditScoringService {
                             dueAt = Number(lot.dueAt);
                         }
                     }
+                    overdueDueAt = dueAt;
                     const nowSec = Math.floor(Date.now() / 1000);
                     if (dueAt > 0 && nowSec > dueAt) {
                         const daysOverdue = Math.floor((nowSec - dueAt) / 86400);
@@ -292,22 +321,63 @@ class CreditScoringService {
             let cureMonths = 0;
             let penaltyLimit = userRow.mora_penalty_base_limit != null ? Number(userRow.mora_penalty_base_limit) : null;
             let targetLimit = userRow.mora_target_limit != null ? Number(userRow.mora_target_limit) : null;
+            let episodeBaseLimit = userRow.mora_episode_base_limit != null ? Number(userRow.mora_episode_base_limit) : null;
+            let episodeReferralBonus = 0;
 
             if (isDelinquent) {
-                // Si el usuario cayó en mora, se anula cualquier proceso de curación previo
-                if (userRow.last_mora_cured_at != null) {
-                    await client.query(
-                        `UPDATE users SET last_mora_cured_at = NULL, mora_penalty_base_limit = $1, mora_target_limit = $2 WHERE id = $3`,
-                        [onChainLimit / 2, Math.max(score, onChainLimit), userId]
-                    );
+                if (episodeBaseLimit == null) {
+                    // A legacy penalty may already include repeated halvings. Its
+                    // original episode cannot be inferred from the remaining limit.
+                    if (userRow.last_mora_cured_at == null && penaltyLimit != null) {
+                        throw Object.assign(new Error('CREDIT_EPISODE_BASELINE_REQUIRED: concilia la base del episodio de mora anterior.'), { status: 409 });
+                    }
+                    episodeBaseLimit = userRow.last_mora_cured_at != null ? onChainLimit : Math.max(score, onChainLimit);
+                    if (!(overdueDueAt > 0)) throw new Error('No se pudo verificar el inicio del episodio de mora.');
+                    const awards = await require('./creditReferralBonuses').snapshot(client, userId, overdueDueAt);
+                    if (awards.afterStart > 0) {
+                        throw Object.assign(new Error('CREDIT_EPISODE_BASELINE_REQUIRED: hay bonos posteriores al vencimiento cuya inclusión previa requiere conciliación.'), { status: 409 });
+                    }
+                    // Commit the original base before any signing attempt. A retry
+                    // after a timeout or confirmed transaction uses this same base.
+                    await client.query(`UPDATE users SET mora_episode_base_limit=$1,
+                        mora_episode_started_at=to_timestamp($2), last_mora_cured_at=NULL,
+                        mora_target_limit=$3, mora_episode_target_base=$3,
+                        mora_episode_earned_base=$5, mora_episode_referral_base=$6, mora_episode_bonus_applied=0 WHERE id=$4`,
+                    [episodeBaseLimit, overdueDueAt, Math.max(score, onChainLimit, targetLimit || 0), userId, score, awards.total]);
+                    targetLimit = Math.max(score, onChainLimit, targetLimit || 0);
+                } else {
+                    const started = new Date(userRow.mora_episode_started_at).getTime();
+                    if (!Number.isFinite(started) || !userRow.mora_episode_started_at) throw new Error('Inicio de mora no verificable.');
+                    delinquentCycles = 1 + Math.max(0, Math.floor((Date.now() - started) / (30 * 86400000)));
+                    if (userRow.mora_episode_earned_base == null || userRow.mora_episode_referral_base == null || userRow.mora_episode_target_base == null) {
+                        throw Object.assign(new Error('CREDIT_EPISODE_BASELINE_REQUIRED: faltan bases verificadas de méritos y bonos del episodio.'), { status: 409 });
+                    }
+                    const awards = await require('./creditReferralBonuses').snapshot(client, userId, started / 1000);
+                    const bonusUnits = ethers.parseUnits(awards.total, 6) - ethers.parseUnits(String(userRow.mora_episode_referral_base), 6);
+                    if (bonusUnits < 0n) throw new Error('Historial de bonos RED inconsistente.');
+                    episodeReferralBonus = Number(ethers.formatUnits(bonusUnits, 6));
+                    targetLimit = Number(ethers.formatUnits(ethers.parseUnits(String(userRow.mora_episode_target_base), 6) + bonusUnits, 6));
+                    await client.query('UPDATE users SET mora_target_limit=$1 WHERE id=$2', [targetLimit, userId]);
                 }
             } else {
+                if (episodeBaseLimit != null) {
+                    if (userRow.mora_episode_referral_base == null || userRow.mora_episode_target_base == null || userRow.mora_episode_bonus_applied == null) {
+                        throw Object.assign(new Error('CREDIT_EPISODE_BASELINE_REQUIRED: concilia los bonos del episodio antes de cerrarlo.'), { status: 409 });
+                    }
+                    const awards = await require('./creditReferralBonuses').snapshot(client, userId, new Date(userRow.mora_episode_started_at).getTime() / 1000);
+                    const bonusUnits = ethers.parseUnits(awards.total, 6) - ethers.parseUnits(String(userRow.mora_episode_referral_base), 6);
+                    const appliedUnits = ethers.parseUnits(String(userRow.mora_episode_bonus_applied), 6);
+                    if (bonusUnits < appliedUnits || penaltyLimit == null) throw new Error('Historial de bonos al cerrar mora inconsistente.');
+                    penaltyLimit = Number(ethers.formatUnits(ethers.parseUnits(String(penaltyLimit), 6) + bonusUnits - appliedUnits, 6));
+                    targetLimit = Number(ethers.formatUnits(ethers.parseUnits(String(userRow.mora_episode_target_base), 6) + bonusUnits, 6));
+                    await client.query('UPDATE users SET mora_penalty_base_limit=$1, mora_target_limit=$3 WHERE id=$2', [penaltyLimit, userId, targetLimit]);
+                }
                 // Usuario al día: verificar si venía de un halving o acaba de sanear la mora
                 if (userRow.last_mora_cured_at != null && penaltyLimit != null && targetLimit != null) {
                     const nowMs = Date.now();
                     const curedMs = new Date(userRow.last_mora_cured_at).getTime();
                     cureMonths = Math.floor((nowMs - curedMs) / (30 * 86400 * 1000));
-                } else if (onChainLimit < score && penaltyLimit != null && targetLimit != null) {
+                } else if ((episodeBaseLimit != null || onChainLimit < score) && penaltyLimit != null && targetLimit != null) {
                     // Acaba de pagar su mora: registrar curación en mes 0
                     cureMonths = 0;
                     await client.query(`
@@ -315,7 +385,9 @@ class CreditScoringService {
                         VALUES($1, $2, $3, NOW(), 1000)
                     `, [userId, penaltyLimit, targetLimit]);
                     await client.query(`
-                        UPDATE users SET last_mora_cured_at = NOW() WHERE id = $1
+                        UPDATE users SET last_mora_cured_at = NOW(), mora_episode_base_limit=NULL,
+                            mora_episode_started_at=NULL, mora_episode_earned_base=NULL,
+                            mora_episode_referral_base=NULL, mora_episode_target_base=NULL, mora_episode_bonus_applied=NULL WHERE id = $1
                     `, [userId]);
                 }
             }
@@ -327,8 +399,14 @@ class CreditScoringService {
                 delinquentCycles,
                 cureMonths,
                 penaltyLimit,
-                targetLimit
+                targetLimit,
+                episodeBaseLimit,
+                episodeReferralBonus
             });
+
+            if (isDelinquent) {
+                await client.query('UPDATE users SET mora_penalty_base_limit=$1, mora_episode_bonus_applied=$3 WHERE id=$2', [effectiveLimit, userId, episodeReferralBonus]);
+            }
 
             // Si la curación culminó alcanzando el límite objetivo, limpiar el estado de curación
             if (!isDelinquent && targetLimit != null && effectiveLimit >= targetLimit && userRow.last_mora_cured_at != null) {
@@ -336,6 +414,11 @@ class CreditScoringService {
                     UPDATE users SET last_mora_cured_at = NULL, mora_penalty_base_limit = NULL, mora_target_limit = NULL WHERE id = $1
                 `, [userId]);
             }
+
+            // Signing never runs inside this transaction. Persisted bases survive
+            // an RPC timeout; the durable operation layer handles delivery retries.
+            await client.query('COMMIT');
+            transactionOpen = false;
 
             // 4. Si el límite efectivo ya es idéntico al on-chain (dentro de 6 decimales), se omite la llamada Web3
             const effectiveUnits = ethers.parseUnits(String(effectiveLimit), 6);
@@ -351,6 +434,9 @@ class CreditScoringService {
 
             // 5. Sincronizar el nuevo límite en el Smart Contract (Optimism Sepolia)
             return bridge.setCreditLimit(wallet, effectiveLimit, { manual: false, alreadyLocked: true });
+            } finally {
+                if (transactionOpen) await client.query('ROLLBACK');
+            }
         });
     }
 }

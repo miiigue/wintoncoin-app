@@ -46,7 +46,11 @@ const VAULT_V6_ABI = [
 const RISK_V6_ABI = [
   'function isKYCVerified(address) view returns (bool)',
   'function profile(address) view returns (tuple(uint128 creditLimit, uint8 level, bool kycVerified))',
-  'function setProfile(address account, bool verified, uint128 newCreditLimit, uint8 level)'
+  'function setProfile(address account, bool verified, uint128 newCreditLimit, uint8 level)',
+  'function profileUpdateVersion() view returns (uint256)',
+  'function setCreditLimit(address account, uint128 newCreditLimit)',
+  'function setKycStatus(address account, bool verified)',
+  'function setLevel(address account, uint8 level)'
 ];
 
 const ENGINE_V6_ABI = [
@@ -137,6 +141,7 @@ async function getUserAuditDetailedV6({
     const vaultContract = new Contract(c.CollateralVaultV6, VAULT_V6_ABI, runner);
     const riskContract = new Contract(c.RiskRegistry, RISK_V6_ABI, runner);
     const engineContract = new Contract(c.PaymentEngine, ENGINE_V6_ABI, runner);
+    const protocolConfig = new Contract(c.ProtocolConfig, CONFIG_V6_ABI, runner);
 
     const [
       usdt,
@@ -151,7 +156,8 @@ async function getUserAuditDetailedV6({
       reserved,
       automatic,
       profile,
-      required
+      required,
+      paymentConfig
     ] = await Promise.all([
       usdtContract.balanceOf(wallet),
       blueContract.balanceOf(wallet),
@@ -165,7 +171,8 @@ async function getUserAuditDetailedV6({
       vaultContract.exchangeReserved(wallet),
       vaultContract.automaticExchangeCollateral(wallet),
       riskContract.profile(wallet),
-      engineContract.requiredCollateral(wallet)
+      engineContract.requiredCollateral(wallet),
+      protocolConfig.activeConfig()
     ]);
 
     if (BigInt(red) !== BigInt(outstanding)) {
@@ -213,6 +220,10 @@ async function getUserAuditDetailedV6({
       blockHash: block.hash,
       chainId: String(config.chainId),
       finality,
+      paymentTerms: {
+        commissionBps: paymentConfig.commissionBps.toString(),
+        maxPayment: formatUnits(paymentConfig.maxPayment, 6)
+      },
       usdtWalletBalance: formatUnits(usdt, 6),
       blueBalance: formatUnits(blue, 6),
       blueLocked: formatUnits(blueLocked, 6),
@@ -226,6 +237,10 @@ async function getUserAuditDetailedV6({
         automaticAtMaturity: Boolean(automatic)
       },
       credit: {
+        paymentCapacity: formatUnits(blockedByOverdue ? 0n : (
+          coverage + BigInt(blue) > BigInt(outstanding)
+            ? coverage + BigInt(blue) - BigInt(outstanding) : 0n
+        ), 6),
         baseLimit: formatUnits(baseLimit, 6),
         availableCapacity: formatUnits(availableCapacity, 6),
         requiredCollateral: formatUnits(required, 6),
@@ -378,10 +393,10 @@ const V6_MODE_ACTIONS = {
 /**
  * Construye el plan de administración del propietario para V6:
  * 1) Control de emergencia y modos en ProtocolModeController (`setMode`).
- * 2) Perfiles de cumplimiento/riesgo en RiskRegistry (`setProfile`),
- *    conservando los campos existentes del perfil que no se están editando.
+ * 2) Perfiles de cumplimiento/riesgo en RiskRegistry (`setKycStatus`, `setCreditLimit`, `setLevel`)
+ *    y sincronización inicial por política RED (`policy_credit_init` sin escribir override manual).
  */
-async function buildV6OwnerActionPlan(provider, config, action, input) {
+async function buildV6OwnerActionPlan(provider, config, action, input, { pool = null, creditScoringService = null } = {}) {
   const { error } = require('./chainOperationStore');
 
   // --- Rama 1: Control de Modos y Parada de Emergencia en ProtocolModeController V6 ---
@@ -429,40 +444,166 @@ async function buildV6OwnerActionPlan(provider, config, action, input) {
   const riskAddress = getAddress(config.contracts.RiskRegistry);
   const riskContract = new Contract(riskAddress, RISK_V6_ABI, provider);
 
-  if (!['kyc', 'credit_limit', 'user_benefits'].includes(action)) {
+  if (!['kyc', 'credit_limit', 'policy_credit_init', 'user_benefits'].includes(action)) {
     throw error('En V6 los parámetros globales usan timelock en ProtocolConfig/ExtensionManager; usa el control de modos V6 o perfiles de RiskRegistry.', 409);
   }
 
+  if (action === 'policy_credit_init') {
+    // Inicialización autoritativa de límite de compromiso RED por política (CODEX-227):
+    // calcula el límite exclusivamente en servidor y NO escribe red_credit_limit_override.
+    if (!pool || typeof pool.query !== 'function') {
+      throw error('Conexión de base de datos requerida para inicializar límite por política RED.', 503);
+    }
+    const rawUserId = input?.userId;
+    if (!/^\d+$/.test(String(rawUserId ?? '')) || !Number.isSafeInteger(Number(rawUserId)) || Number(rawUserId) <= 0) {
+      throw error('Identificador de usuario inválido para inicialización por política RED.', 400);
+    }
+    const userId = Number(rawUserId);
+
+    const userRes = await pool.query(
+      'SELECT id, username, web3_wallet_address, red_credit_limit_override, mora_penalty_base_limit, mora_target_limit FROM users WHERE id = $1',
+      [userId]
+    );
+    const userRow = userRes.rows?.[0];
+    if (!userRow) {
+      throw error('Usuario no encontrado.', 404);
+    }
+    if (!userRow.web3_wallet_address || !ethers.isAddress(userRow.web3_wallet_address)) {
+      throw error('El usuario no tiene una billetera Web3 válida vinculada.', 409);
+    }
+    const wallet = getAddress(userRow.web3_wallet_address);
+    // Unicidad estricta de billetera (paridad con contractAdmin.resolveUser)
+    const walletOwnersRes = await pool.query(
+      'SELECT id FROM users WHERE LOWER(web3_wallet_address) = LOWER($1)',
+      [wallet]
+    );
+    if (walletOwnersRes.rows.length !== 1 || Number(walletOwnersRes.rows[0].id) !== userId) {
+      throw error('La billetera requiere conciliación de identidad antes de modificarla.', 409);
+    }
+    if (input?.walletAddress != null && String(input.walletAddress).trim() !== '') {
+      let providedWallet;
+      try {
+        providedWallet = getAddress(input.walletAddress);
+      } catch {
+        throw error('Dirección de billetera inválida.', 400);
+      }
+      if (providedWallet.toLowerCase() !== wallet.toLowerCase()) {
+        throw error('La billetera proporcionada no coincide con la billetera vinculada al usuario.', 409);
+      }
+    }
+    if (userRow.red_credit_limit_override != null) {
+      throw error('El usuario ya tiene una excepción manual de compromiso RED; usa credit_limit manual para preservar o modificar excepciones.', 409);
+    }
+    if (userRow.mora_penalty_base_limit != null) {
+      throw error('No se puede inicializar límite por política mientras exista mora o penalización activa de compromiso RED.', 409);
+    }
+
+    // Verificación on-chain fail-closed de perfil actual (trinquete) y mora vencida en CommitmentLedger
+    const ledgerAddress = config?.contracts?.CommitmentLedger;
+    if (!ledgerAddress) {
+      throw error('Dirección de CommitmentLedger no disponible para verificar mora on-chain.', 503);
+    }
+    let onChainProfile;
+    let maturedUnits;
+    try {
+      const ledgerContract = new Contract(getAddress(ledgerAddress), LEDGER_V6_ABI, provider);
+      [onChainProfile, maturedUnits] = await Promise.all([
+        riskContract.profile(wallet),
+        ledgerContract.matured(wallet)
+      ]);
+    } catch (rpcErr) {
+      throw error(`No se pudo verificar estado on-chain en RiskRegistry/CommitmentLedger: ${rpcErr?.message || 'RPC_ERROR'}`, 503);
+    }
+    if (BigInt(maturedUnits) > 0n) {
+      throw error('No se puede inicializar límite por política mientras exista mora o penalización activa de compromiso RED.', 409);
+    }
+    const previousOnChainLimitUnits = BigInt(onChainProfile.creditLimit);
+
+    const versionRes = await pool.query('SELECT id FROM credit_policy_versions ORDER BY id DESC LIMIT 1');
+    const activeVersion = versionRes.rows?.[0];
+    if (!activeVersion) {
+      throw error('No existe una versión vigente de política RED.', 409);
+    }
+    const policyVersionId = Number(activeVersion.id);
+    if (input?.policyVersionId != null && String(input.policyVersionId) !== String(policyVersionId)) {
+      throw error('La versión de política RED solicitada no coincide con la versión vigente.', 409);
+    }
+
+    if (await riskContract.profileUpdateVersion() !== 1n) {
+      throw error('RiskRegistry requiere la versión con cambios independientes de perfil.', 409);
+    }
+
+    const scoring = creditScoringService || require('./creditScoringService');
+    const computedScore = await scoring.calculateUserScore(userId, pool);
+    if (!Number.isFinite(Number(computedScore)) || Number(computedScore) < 0) {
+      throw error('El límite calculado por política RED es inválido.', 409);
+    }
+    const expectedLimit = Number(computedScore).toFixed(6);
+    const amountUnits = parseUnits(expectedLimit, 6);
+    if (amountUnits > 100_000_000n * 1_000_000n) {
+      throw error('El límite calculado por política RED supera el máximo permitido.', 409);
+    }
+
+    // Trinquete económico (High-Water Mark, CODEX-228 P1): preservar derecho adquirido sin mora
+    if (previousOnChainLimitUnits > amountUnits) {
+      throw error('No se puede reducir un límite de compromiso RED ya adquirido sin mora (trinquete activo).', 409);
+    }
+    if (previousOnChainLimitUnits === amountUnits) {
+      throw error('El límite de compromiso RED on-chain ya coincide con la política vigente.', 409);
+    }
+
+    return {
+      target: riskAddress,
+      method: 'setCreditLimit',
+      data: riskIface.encodeFunctionData('setCreditLimit', [wallet, amountUnits]),
+      projection: {
+        type: 'credit_policy_sync',
+        userId,
+        wallet,
+        policyVersionId,
+        expectedLimit,
+        expectedLimitUnits: amountUnits.toString(),
+        previousOnChainLimitUnits: previousOnChainLimitUnits.toString(),
+        requireKycVerified: true
+      },
+      resource: `external-owner:policy_credit_init:${userId}:${wallet.toLowerCase()}`
+    };
+  }
+
   const wallet = getAddress(input.walletAddress);
-  const current = await riskContract.profile(wallet);
-  let verified = Boolean(current.kycVerified);
-  let creditLimit = BigInt(current.creditLimit);
-  let level = Number(current.level);
+  if (await riskContract.profileUpdateVersion() !== 1n) {
+    throw error('RiskRegistry requiere la versión con cambios independientes de perfil.', 409);
+  }
+  let method;
+  let args;
   let projection = {};
 
   if (action === 'kyc') {
     if (typeof input.status !== 'boolean') throw error('Estado KYC inválido.', 400);
-    verified = input.status;
-    projection = { type: 'kyc', wallet, value: verified };
+    method = 'setKycStatus';
+    args = [wallet, input.status];
+    projection = { type: 'kyc', wallet, value: input.status };
   } else if (action === 'credit_limit') {
     const raw = String(input.limit ?? '');
     if (!/^\d+(?:\.\d{1,6})?$/.test(raw)) throw error('Importe inválido.', 400);
     const amount = parseUnits(raw, 6);
     if (amount > 100_000_000n * 1_000_000n) throw error('Importe fuera de límite.', 400);
-    creditLimit = amount;
+    method = 'setCreditLimit';
+    args = [wallet, amount];
     projection = { type: 'credit_manual', wallet, value: raw };
   } else if (action === 'user_benefits') {
     const nextLevel = Number(input.level);
     if (!/^\d+$/.test(String(input.level)) || !Number.isSafeInteger(nextLevel) || nextLevel < 0 || nextLevel > 6) {
       throw error('Nivel fuera de límite para V6 (0 a 6).', 400);
     }
-    level = nextLevel;
+    method = 'setLevel';
+    args = [wallet, nextLevel];
   }
 
   return {
     target: riskAddress,
-    method: 'setProfile',
-    data: riskIface.encodeFunctionData('setProfile', [wallet, verified, creditLimit, level]),
+    method,
+    data: riskIface.encodeFunctionData(method, args),
     projection,
     resource: `external-owner:${action}:${wallet.toLowerCase()}`
   };

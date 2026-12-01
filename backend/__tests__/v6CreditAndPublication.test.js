@@ -8,7 +8,7 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
         jest.resetModules();
     });
 
-    test('durableAdministration.credit en V6 escribe en RiskRegistry.setProfile conservando kycVerified y level', async () => {
+    test('durableAdministration.credit cambia exclusivamente el límite RED en V6', async () => {
         const adminWallet = Wallet.createRandom();
         const userWallet = Wallet.createRandom().address;
         const riskAddress = Wallet.createRandom().address;
@@ -18,7 +18,8 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
 
         const riskIface = new Interface([
             'function profile(address) view returns (tuple(uint128 creditLimit, uint8 level, bool kycVerified))',
-            'function setProfile(address account, bool verified, uint128 newCreditLimit, uint8 level)',
+            'function setCreditLimit(address account, uint128 newCreditLimit)',
+            'function profileUpdateVersion() view returns (uint256)',
             'function owner() view returns (address)'
         ]);
 
@@ -57,6 +58,9 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
 
         const provider = {
             call: jest.fn(async ({ data }) => {
+                if (data.startsWith(riskIface.getFunction('profileUpdateVersion').selector)) {
+                    return riskIface.encodeFunctionResult('profileUpdateVersion', [1]);
+                }
                 if (data.startsWith(riskIface.getFunction('profile').selector)) {
                     return riskIface.encodeFunctionResult('profile', [{ creditLimit: 0n, level: 2, kycVerified: true }]);
                 }
@@ -73,14 +77,13 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
         expect(res.success).toBe(true);
         expect(prepareSpy).toHaveBeenCalledTimes(1);
         const prepArg = prepareSpy.mock.calls[0][0];
-        expect(prepArg.kind).toBe('setProfile');
+        expect(prepArg.kind).toBe('setCreditLimit');
         expect(prepArg.resource).toBe('credit:' + userWallet.toLowerCase());
         expect(prepArg.payload.to.toLowerCase()).toBe(riskAddress.toLowerCase());
-        const decoded = riskIface.decodeFunctionData('setProfile', prepArg.payload.data);
+        const decoded = riskIface.decodeFunctionData('setCreditLimit', prepArg.payload.data);
         expect(decoded[0].toLowerCase()).toBe(userWallet.toLowerCase());
-        expect(decoded[1]).toBe(true); // kycVerified conservado
-        expect(decoded[2]).toBe(parseUnits('100', 6)); // nuevo límite 100
-        expect(Number(decoded[3])).toBe(2); // level conservado
+        expect(decoded[1]).toBe(parseUnits('100', 6));
+        expect(decoded.length).toBe(2);
     });
 
     test('creditPolicyJobs.enqueueUserSync registra de forma durable el usuario recién activado', async () => {
@@ -178,6 +181,11 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
             commissionPct = '5',
             creditCapacity = '100.0',
             blueAvailable = '0.0',
+            blueParking = '0.0',
+            onChainFeeBps = 500,
+            maxPayment = '100000',
+            omitPaymentTerms = false,
+            transactionClient = null,
             alreadyLocked = '0',
             authorId = 8,
             responsibleUserId = 8,
@@ -188,6 +196,11 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
             const client = {
                 query: jest.fn(async (sql, params) => {
                     queries.push({ sql, params });
+                    if (transactionClient && (
+                        ['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql.trim()) ||
+                        sql.includes('SELECT red_balance, liquid_blue_balance, web3_wallet_address FROM users') ||
+                        sql.includes('FROM web3_escrow_holds') || sql.includes('INSERT INTO web3_escrow_holds')
+                    )) return transactionClient.query(sql, params);
                     if (sql.includes('FROM app_settings')) {
                         return {
                             rows: [
@@ -234,7 +247,10 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
             }));
             jest.doMock('../src/services/web3BridgeService', () => ({
                 getUserAuditDetailed: jest.fn(async () => auditSuccess
-                    ? { success: true, blueAvailable, credit: { availableCapacity: creditCapacity } }
+                    ? { success: true, blueAvailable,
+                        paymentTerms: omitPaymentTerms ? undefined : { commissionBps: String(onChainFeeBps), maxPayment },
+                        credit: { availableCapacity: creditCapacity,
+                            paymentCapacity: require('ethers').formatUnits(parseUnits(creditCapacity, 6) + parseUnits(blueAvailable, 6) + parseUnits(blueParking, 6), 6) } }
                     : { success: false, error: 'RPC down' })
             }));
             jest.doMock('../src/services/auditService', () => ({
@@ -284,6 +300,116 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
             };
             return { controller: { createPublication }, req, res, queries };
         }
+
+        test('acepta BLUE en parking para una publicación con pago mixto', async () => {
+            const { controller, req, res } = buildControllerFixture({
+                blueCost: 50, creditCapacity: '0', blueAvailable: '0', blueParking: '52.5'
+            });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(201);
+        });
+
+        test.each(['1junk', '1.0000001', 'Infinity', '-1', '1e2'])('rechaza importe ambiguo %s sin reservar capacidad', async blueCost => {
+            const { controller, req, res, queries } = buildControllerFixture({ blueCost });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(400);
+            expect(queries.some(q => q.sql.includes('INSERT INTO publications'))).toBe(false);
+        });
+
+        test.each(['2x', '1.5', 0, '2147483648'])('rechaza cupos inválidos %s', async slots => {
+            const { controller, req, res, queries } = buildControllerFixture({ slots });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(400);
+            expect(queries.some(q => q.sql.includes('INSERT INTO web3_escrow_holds'))).toBe(false);
+        });
+
+        test('rechaza repetición fraccionaria sin truncarla', async () => {
+            const { controller, req, res } = buildControllerFixture({ maxRepeat: 2.5 });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(400);
+        });
+
+        test('persiste precio y base idénticos con seis decimales', async () => {
+            const { controller, req, res, queries } = buildControllerFixture({ blueCost: '1,234567' });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(201);
+            const inserted = queries.find(q => q.sql.includes('INSERT INTO publications'));
+            expect(inserted.params[2]).toBe('1.234567');
+            expect(inserted.params[3]).toBe('1.234567');
+        });
+
+        const localPostgresTest = process.env.WINTON_LOCAL_PG_TEST === '1' ? test : test.skip;
+        localPostgresTest('20 publicaciones simultáneas de tutelados comparten capacidad real PostgreSQL sin sobrerreservar', async () => {
+            const { Client } = require('pg');
+            const options = { host: '127.0.0.1', port: 55471, user: 'v6test', database: 'postgres' };
+            const admin = new Client(options);
+            const clients = [];
+            await admin.connect();
+            const schema = `publication_race_${process.pid}_${Date.now()}`;
+            let created = false;
+            try {
+                const directory = (await admin.query('SHOW data_directory')).rows[0].data_directory.replaceAll('\\', '/');
+                expect(directory).toMatch(/\/v6-pg-isolated$/);
+                await admin.query(`CREATE SCHEMA ${schema}`);
+                created = true;
+                await admin.query(`SET search_path TO ${schema}`);
+                await admin.query('CREATE TABLE publications(base_blue_cost NUMERIC(15,4),goal_amount NUMERIC(15,4))');
+                await admin.query('INSERT INTO publications VALUES(1.2345,10)');
+                const precisionMigration = require('../migrations/131_publication_base_precision');
+                await precisionMigration.up(admin);
+                await precisionMigration.up(admin);
+                await admin.query('INSERT INTO publications VALUES(1.234567,10.000001)');
+                const prices = (await admin.query('SELECT * FROM publications ORDER BY base_blue_cost')).rows;
+                expect(prices[0].base_blue_cost).toBe('1.234500');
+                expect(prices[1].base_blue_cost).toBe('1.234567');
+                expect(prices[1].goal_amount).toBe('10.000001');
+                await admin.query(`CREATE TABLE ${schema}.users(id INTEGER PRIMARY KEY, red_balance NUMERIC, liquid_blue_balance NUMERIC, web3_wallet_address TEXT)`);
+                await admin.query(`INSERT INTO ${schema}.users VALUES(10,0,0,'0x375fccc338df9b0d654449cc7688d763f54f96a8')`);
+                await admin.query(`CREATE TABLE ${schema}.web3_escrow_holds(publication_id INTEGER,author_id INTEGER,responsible_user_id INTEGER,amount_locked NUMERIC(30,6),commission_rate_locked NUMERIC,status TEXT)`);
+                const cases = [];
+                for (let i = 0; i < 20; i++) {
+                    const db = new Client(options);
+                    await db.connect();
+                    clients.push(db);
+                    await db.query(`SET search_path TO ${schema}`);
+                    jest.resetModules();
+                    cases.push(buildControllerFixture({ transactionClient: db, authorId: i + 20, responsibleUserId: 10 }));
+                }
+                await Promise.all(cases.map(c => c.controller.createPublication(c.req, c.res)));
+                expect(cases.filter(c => c.res.statusCode === 201)).toHaveLength(1);
+                expect(cases.filter(c => c.res.statusCode === 402)).toHaveLength(19);
+                const result = (await admin.query(`SELECT COUNT(*) AS count,SUM(amount_locked) AS total FROM ${schema}.web3_escrow_holds`)).rows[0];
+                expect(result.count).toBe('1');
+                expect(result.total).toBe('52.500000');
+            } finally {
+                await Promise.all(clients.map(c => c.end()));
+                if (created) await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+                await admin.end();
+            }
+        }, 30000);
+
+        test.each([
+            [{ onChainFeeBps: -1 }, 503],
+            [{ onChainFeeBps: 10001 }, 503],
+            [{ omitPaymentTerms: true }, 503],
+            [{ maxPayment: '49.999999' }, 402]
+        ])('falla cerrado si términos V6 no permiten pago %j', async (options, status) => {
+            const { controller, req, res, queries } = buildControllerFixture(options);
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(status);
+            expect(queries.some(q => q.sql.includes('INSERT INTO publications'))).toBe(false);
+        });
+
+        test('usa comisión contractual y trunca igual que PaymentEngine al sexto decimal', async () => {
+            const { controller, req, res, queries } = buildControllerFixture({
+                blueCost: '0.000001', creditCapacity: '0.000001', commissionPct: '99', onChainFeeBps: 500
+            });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(201);
+            const hold = queries.find(q => q.sql.includes('INSERT INTO web3_escrow_holds'));
+            expect(hold.params[3]).toBe('0.000001');
+            expect(hold.params[4]).toBe(5);
+        });
 
         test('rechaza con 402 cuando capacidad=0, BLUE=100 y reservas=100 (sin doble conteo de BLUE)', async () => {
             const { controller, req, res } = buildControllerFixture({

@@ -100,6 +100,9 @@ test('getUserAuditDetailedV6 lee estado V6 anclado a bloque y valida invariante 
       if (to === contracts.PaymentEngine.toLowerCase()) {
         return coder.encode(['uint256'], [state.required]);
       }
+      if (to === contracts.ProtocolConfig.toLowerCase()) {
+        return coder.encode(['tuple(uint128,uint48,uint16)'], [[100000000000n, 2592000, 500]]);
+      }
       throw new Error('Contrato inesperado: ' + to);
     }
   };
@@ -123,11 +126,22 @@ test('getUserAuditDetailedV6 lee estado V6 anclado a bloque y valida invariante 
   assert.equal(audit.credit.baseLimit, '100.0');
   // coverage = 100 + 50 = 150; outstanding = 40 => availableCapacity = 110
   assert.equal(audit.credit.availableCapacity, '110.0');
+  assert.equal(audit.credit.paymentCapacity, '135.0');
+  assert.equal(audit.paymentTerms.commissionBps, '500');
   assert.equal(audit.credit.isKYCVerified, true);
   assert.equal(audit.debtLots.length, 1);
   assert.equal(audit.debtLots[0].id, '7');
   assert.equal(audit.debtLots[0].remainingAmount, '40.0');
 
+  // Outstanding above credit+collateral must consume BLUE coverage before
+  // offering capacity; clipping the debt deficit first would overstate it.
+  state.outstanding = state.red = 160_000_000n;
+  let coverage = await getUserAuditDetailedV6({ provider, config: { chainId: '11155420', contracts }, walletAddress: user });
+  assert.equal(coverage.credit.paymentCapacity, '15.0');
+  state.matured = 26_000_000n;
+  coverage = await getUserAuditDetailedV6({ provider, config: { chainId: '11155420', contracts }, walletAddress: user });
+  assert.equal(coverage.credit.paymentCapacity, '0.0');
+  state.outstanding = 40_000_000n;
   // Si hay desbalance entre RedTokenV6 y CommitmentLedger falla cerrado
   state.red = 41_000_000n;
   const corrupted = await getUserAuditDetailedV6({
@@ -139,19 +153,19 @@ test('getUserAuditDetailedV6 lee estado V6 anclado a bloque y valida invariante 
   assert.match(corrupted.error, /Inconsistencia contable V6/);
 });
 
-test('buildV6OwnerActionPlan codifica RiskRegistry.setProfile preservando campos existentes', async () => {
+test('buildV6OwnerActionPlan codifica cambios independientes del perfil', async () => {
   const provider = {
-    call: async () => coder.encode(['tuple(uint128,uint8,bool)'], [[75_000_000n, 4, true]])
+    call: async () => coder.encode(['uint256'], [1n])
   };
   const config = { contracts };
-  const iface = new Interface(['function setProfile(address,bool,uint128,uint8)']);
+  const iface = new Interface(['function setKycStatus(address,bool)', 'function setCreditLimit(address,uint128)', 'function setLevel(address,uint8)']);
 
   const kycPlan = await buildV6OwnerActionPlan(provider, config, 'kyc', { walletAddress: user, status: false });
   assert.equal(kycPlan.target.toLowerCase(), contracts.RiskRegistry.toLowerCase());
-  assert.deepEqual([...iface.parseTransaction({ data: kycPlan.data }).args], [user, false, 75_000_000n, 4n]);
+  assert.deepEqual([...iface.parseTransaction({ data: kycPlan.data }).args], [user, false]);
 
   const limitPlan = await buildV6OwnerActionPlan(provider, config, 'credit_limit', { walletAddress: user, limit: '250.5' });
-  assert.deepEqual([...iface.parseTransaction({ data: limitPlan.data }).args], [user, true, 250_500_000n, 4n]);
+  assert.deepEqual([...iface.parseTransaction({ data: limitPlan.data }).args], [user, 250_500_000n]);
 
   await assert.rejects(
     buildV6OwnerActionPlan(provider, config, 'user_benefits', { walletAddress: user, level: '7' }),

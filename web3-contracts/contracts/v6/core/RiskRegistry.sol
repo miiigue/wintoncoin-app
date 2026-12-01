@@ -7,6 +7,7 @@ import "@openzeppelin/contracts/access/Ownable2Step.sol";
 /// Legal KYC/AML evidence remains off-chain; this registry only exposes the
 /// currently approved protocol decision.
 contract RiskRegistry is Ownable2Step {
+    uint256 public constant profileUpdateVersion = 1;
     struct Profile { uint128 creditLimit; uint8 level; bool kycVerified; }
     mapping(address => Profile) private _profiles;
     address public riskOperator;
@@ -46,6 +47,31 @@ contract RiskRegistry is Ownable2Step {
     }
 
     function profile(address account) external view returns (Profile memory) { return _profiles[account]; }
+
+    // Field-specific intents preserve concurrent updates to the other fields.
+    function setCreditLimit(address account, uint128 newCreditLimit) external onlyRiskOperator {
+        if (account == address(0)) revert ZeroAddress();
+        _profiles[account].creditLimit = newCreditLimit;
+        _emitProfile(account);
+    }
+
+    function setKycStatus(address account, bool verified) external onlyRiskOperator {
+        if (account == address(0)) revert ZeroAddress();
+        _profiles[account].kycVerified = verified;
+        _emitProfile(account);
+    }
+
+    function setLevel(address account, uint8 level) external onlyRiskOperator {
+        if (account == address(0)) revert ZeroAddress();
+        if (level > 6) revert InvalidLevel();
+        _profiles[account].level = level;
+        _emitProfile(account);
+    }
+
+    function _emitProfile(address account) private {
+        Profile memory current = _profiles[account];
+        emit ProfileUpdated(account, current.kycVerified, current.creditLimit, current.level);
+    }
     function isKYCVerified(address account) external view returns (bool) { return _profiles[account].kycVerified; }
     function verificationPair(address first, address second) external view returns (bool, bool) {
         return (_profiles[first].kycVerified, _profiles[second].kycVerified);

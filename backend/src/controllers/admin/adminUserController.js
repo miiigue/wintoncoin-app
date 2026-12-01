@@ -252,68 +252,12 @@ async function getUserKycStatus(req, res) {
         }
 
         const Web3BridgeService = require('../../services/web3BridgeService');
-        const kycResult = await Web3BridgeService.checkUserKYCDetailed(walletAddress);
-
-        const synced = kycResult.success
-            ? (kycResult.verified === kycInDatabase)
-            : null;
-
-        if (kycResult.success && kycResult.verified !== kycInDatabase) {
-            await pool.query(
-                'UPDATE users SET kyc_verified = $1 WHERE id = $2',
-                [kycResult.verified, userId]
-            );
-            console.log(`[ADMIN KYC-STATUS] ✅ Sincronización automática: DB actualizada de ${kycInDatabase} a ${kycResult.verified} para usuario #${userId}`);
-
-            if (kycResult.verified === true) {
-                const creditScoringService = require('../../services/creditScoringService');
-                const creditPolicyJobs = require('../../services/creditPolicyJobs');
-                const notificationService = require('../../services/notificationService');
-
-                // 1. Encolar de forma durable la sincronización del usuario recién verificado
-                await creditPolicyJobs.enqueueUserSync(pool, userId, 'KYC_VERIFIED').catch(e => {
-                    console.error(`[ADMIN KYC-STATUS] Error encolando sincronización para usuario #${userId}:`, e.message);
-                });
-                creditScoringService.syncCreditLimitOnChain(userId)
-                    .catch(e => console.error(`[ADMIN KYC-STATUS] Error al sincronizar compromiso on-chain para usuario #${userId}:`, e.message));
-
-                // 2. Verificar si el usuario fue invitado por un referente para encolar su recálculo durable
-                pool.query("SELECT referrer_id, username FROM users WHERE id = $1", [userId])
-                    .then(async res => {
-                        const referrerId = res.rows[0]?.referrer_id;
-                        const verifiedUsername = res.rows[0]?.username;
-                        if (referrerId) {
-                            await creditPolicyJobs.enqueueUserSync(pool, referrerId, 'REFERRAL_KYC_VERIFIED').catch(e => {
-                                console.error(`[ADMIN KYC-STATUS] Error encolando sincronización para referente #${referrerId}:`, e.message);
-                            });
-                            const syncRes = await creditScoringService.syncCreditLimitOnChain(referrerId).catch(e => {
-                                console.error(`[ADMIN KYC-STATUS] Sincronización de referente #${referrerId} diferida a cola durable:`, e.message);
-                                return null;
-                            });
-                            // Notificar verazmente: solo anunciar límite confirmado si la operación ya confirmó on-chain.
-                            if (syncRes?.success === true && !syncRes?.pending) {
-                                const newScore = await creditScoringService.calculateUserScore(referrerId).catch(() => null);
-                                notificationService.sendNotificationToUser(
-                                    referrerId,
-                                    {
-                                        title: '🎉 ¡Bonificación de Compromiso RED Confirmada!',
-                                        body: newScore != null
-                                            ? `Tu referido @${verifiedUsername} verificó su KYC. Tu límite de compromiso RED confirmado es ${newScore} RED.`
-                                            : `Tu referido @${verifiedUsername} verificó su KYC y tu bonificación de límite RED fue confirmada en blockchain.`
-                                    },
-                                    'TRANSACTIONAL'
-                                ).catch(nErr => console.error('[ADMIN KYC-STATUS] Error enviando notificación a referente:', nErr.message));
-                            }
-                        }
-                    })
-                    .catch(rErr => console.error('[ADMIN KYC-STATUS] Error al consultar referente:', rErr.message));
-
-                const humanitarianService = require('../../services/humanitarianService');
-                humanitarianService.processAndSendEmailsForReleasedDonations(userId)
-                    .catch(e => console.error(`[ADMIN KYC-STATUS] Error al procesar correos de liberación tras KYC para usuario #${userId}:`, e.message));
-            }
-        }
-
+        // A read must not revoke a newer projected approval or grant bonuses from
+        // an older snapshot. Confirmed KYC operations own the SQL projection.
+        const snapshot = await Web3BridgeService.getUserAuditDetailed(walletAddress, 0, 1, 'safe');
+        const success = snapshot?.success === true && typeof snapshot.credit?.isKYCVerified === 'boolean';
+        const kycResult = { success, verified: success ? snapshot.credit.isKYCVerified : null };
+        const synced = success ? kycResult.verified === kycInDatabase : null;
         await logAuditEvent(pool, req, {
             eventType: 'KYC_STATUS_QUERIED',
             actorId: req.user?.userId || req.user?.id || null,
@@ -327,7 +271,7 @@ async function getUserKycStatus(req, res) {
                 kycInDatabase: kycInDatabase,
                 blockchainQuerySuccess: kycResult.success,
                 synced: synced,
-                autoSynced: kycResult.success && kycResult.verified !== kycInDatabase
+                autoSynced: false
             }
         });
 
@@ -336,15 +280,16 @@ async function getUserKycStatus(req, res) {
             username: user.username,
             walletAddress: walletAddress,
             kycOnChain: kycResult.success ? kycResult.verified : null,
-            kycInDatabase: kycResult.success && kycResult.verified !== kycInDatabase
-                ? kycResult.verified
-                : kycInDatabase,
-            synced: kycResult.success ? true : null,
+            kycInDatabase,
+            synced,
+            blockNumber: success ? snapshot.blockNumber : null,
+            blockHash: success ? snapshot.blockHash : null,
+            finality: success ? snapshot.finality : null,
             blockchainQuerySuccess: kycResult.success,
             message: !kycResult.success
                 ? 'No se pudo conectar con la blockchain. Se muestra el estado almacenado en la base de datos.'
                 : (synced === false
-                    ? 'Se detectó discrepancia y se sincronizó la base de datos automáticamente.'
+                    ? 'El estado local difiere del bloque consultado. Revisa las operaciones KYC confirmadas o pendientes; esta consulta no modifica aprobaciones.'
                     : 'Estado KYC consultado exitosamente.')
         });
 
