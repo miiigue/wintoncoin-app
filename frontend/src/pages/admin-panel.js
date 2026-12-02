@@ -3191,7 +3191,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }) : 'Sin fecha';
         const typeText = pub.is_sell_post ? 'Venta' : 'Solicitud';
         const typeBadgeClass = pub.is_sell_post ? 'sell' : 'request';
-        const costText = formatBalance(pub.blue_cost);
+        const pricingUnit = escapeHtml(pub.pricing_unit || (pub.is_booster_task ? 'BLUE IOU' : 'BLUE'));
+        const costText = formatBalance(pub.effective_blue_cost ?? pub.blue_cost);
+        const baseCostText = pub.base_blue_cost !== null && pub.base_blue_cost !== undefined
+            ? formatBalance(pub.base_blue_cost)
+            : 'N/A';
+        const multValue = Number(pub.active_multiplier);
+        const activeMultText = Number.isFinite(multValue) && multValue > 0 ? `${multValue}x` : '1x';
         const statusText = getPublicationStatusText(pub);
         const statusClass = getPublicationStatusClass(pub);
         const slotsText = Number.isFinite(Number(pub.available_slots)) ? `${pub.available_slots}` : 'N/A';
@@ -3257,7 +3263,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="history-item-meta">
                     <span><strong>ID:</strong> ${escapeHtml(pub.id)}</span>
                     <span><strong>Tipo:</strong> <span class="status-badge ${typeBadgeClass}">${typeText}</span></span>
-                    <span><strong>Precio:</strong> ${costText} BLUE</span>
+                    <span><strong>Precio vigente:</strong> ${costText} ${pricingUnit}</span>
+                    <span><strong>Precio base:</strong> ${baseCostText} ${pricingUnit}</span>
+                    <span><strong>Multiplicador vigente:</strong> ${escapeHtml(activeMultText)}</span>
                     <span><strong>Cupos:</strong> ${escapeHtml(slotsText)}</span>
                     <span><strong>Participantes:</strong> ${escapeHtml(participantsCount)}</span>
                     <span><strong>Repetible:</strong> ${escapeHtml(repeatText)}</span>
@@ -3765,6 +3773,17 @@ document.addEventListener('DOMContentLoaded', () => {
             ? `<span class="participant-accepted-at">Solicitó: ${formatDateTime(participant.accepted_at)}</span>`
             : '';
 
+        // Trazabilidad histórica estricta (CODEX-231): JAMÁS sustituir campos locked ausentes con el precio base/unidad vigente.
+        const hasCompleteLockedSnapshot =
+            participant.locked_base_cost !== null && participant.locked_base_cost !== undefined && String(participant.locked_base_cost).trim() !== '' &&
+            participant.locked_multiplier !== null && participant.locked_multiplier !== undefined && String(participant.locked_multiplier).trim() !== '' &&
+            participant.locked_reward_amount !== null && participant.locked_reward_amount !== undefined && String(participant.locked_reward_amount).trim() !== '' &&
+            (participant.locked_unit === 'BLUE' || participant.locked_unit === 'BLUE IOU');
+
+        const lockedPricingHTML = hasCompleteLockedSnapshot
+            ? `<span class="participant-locked-pricing" style="display: inline-block; margin-top: 4px; font-size: 0.78rem; color: #a5f3fc; background: rgba(6, 182, 212, 0.12); border: 1px solid rgba(6, 182, 212, 0.35); border-radius: 6px; padding: 2px 8px;">🔒 Congelado al aceptar: <strong>${formatBalance(participant.locked_reward_amount)} ${escapeHtml(participant.locked_unit)}</strong> (Base ${formatBalance(participant.locked_base_cost)} × ${escapeHtml(Number(participant.locked_multiplier))}x)</span>`
+            : `<span class="participant-locked-pricing unavailable" style="display: inline-block; margin-top: 4px; font-size: 0.78rem; color: var(--admin-text-secondary); background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px; padding: 2px 8px;">🔒 Precio congelado: dato histórico no disponible</span>`;
+
         if (participant.status === 'pending_approval') {
             actionButton = `
                 <button class="action-button-admin approve" data-pub-id="${escapeHtml(pubId)}" data-action="approve" data-user="${escapeHtml(participant.acceptor_username)}">Aprobar</button>
@@ -3823,6 +3842,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <strong><a href="profile.html?user=${escapeHtml(participant.acceptor_username)}" target="_blank">${escapeHtml(participant.acceptor_username)}</a></strong>
                         <span class="rating-display">${ratingHTML}</span>
                         ${acceptedAtHTML}
+                        ${lockedPricingHTML}
                     </div>
                     <div class="participant-status-admin">
                         <span class="status-badge ${escapeHtml(participant.status)}">${escapeHtml(statusText)}</span>

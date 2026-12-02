@@ -30,6 +30,24 @@ async function getDashboardStats(req, res) {
     const client = await pool.connect();
     try {
         const platformUsername = process.env.PLATFORM_USERNAME || 'Plataforma WintonCoin';
+        const { buildEffectivePricingSqlExpression } = require('../../services/publicationPricing');
+        const boosterService = require('../../services/boosterService');
+
+        const [preLaunchRes, multInfo] = await Promise.all([
+            client.query(`SELECT setting_value FROM app_settings WHERE setting_key = 'pre_launch_mode_enabled'`),
+            boosterService.calculateMultipliedAmount(1)
+        ]);
+        const preLaunchMode = preLaunchRes.rows[0]?.setting_value === 'true';
+        const activeMultiplier = Number(multInfo?.multiplier ?? 1);
+        if (!Number.isFinite(activeMultiplier) || activeMultiplier <= 0) {
+            throw new RangeError('Multiplicador vigente inválido para cálculo de métricas.');
+        }
+
+        // Fuente única SQL (DRY con publicationPricing.js):
+        // - Cupos libres: precio vigente de etapa actual
+        // - Compromisos aceptados/en ejecución/pendientes de pago: snapshot congelado (locked_reward_amount) con fallback controlado para registros previos a 132
+        const freeSlotUnitSql = buildEffectivePricingSqlExpression({ pubAlias: 'p', acceptanceAlias: null, multiplierParam: '$2', preLaunchParam: '$3' });
+        const acceptedUnitSql = buildEffectivePricingSqlExpression({ pubAlias: 'p', acceptanceAlias: 'pa', multiplierParam: '$2', preLaunchParam: '$3' });
 
         const [usersData, publicationsData, tokensData, platformWalletData, boosterFundsData, platformEscrow, platformInExecution, platformPendingPayment, eligibleBoosterFundsData, levelDebtResult] = await Promise.all([
             client.query('SELECT COUNT(*) AS total_users FROM users WHERE username != $1', [platformUsername]),
@@ -47,7 +65,7 @@ async function getDashboardStats(req, res) {
             client.query('SELECT total_blue_commission_balance FROM platform_wallet WHERE id = 1'),
             client.query('SELECT SUM(bbl.amount) AS total_booster_funds FROM booster_blue_ledger bbl JOIN users u ON bbl.user_id = u.id WHERE u.is_booster = TRUE'),
             client.query(`
-                SELECT COALESCE(SUM(p.available_slots * p.blue_cost), 0) AS total_platform_escrow
+                SELECT COALESCE(SUM(p.available_slots * (${freeSlotUnitSql})), 0) AS total_platform_escrow
                 FROM publications p
                 JOIN users u ON p.author_id = u.id
                 WHERE u.username = $1
@@ -55,23 +73,23 @@ async function getDashboardStats(req, res) {
                   AND (p.expires_at IS NULL OR p.expires_at >= NOW())
                   AND p.available_slots > 0
                   AND COALESCE(p.is_paused, FALSE) = FALSE
-            `, [platformUsername]),
+            `, [platformUsername, activeMultiplier, preLaunchMode]),
             client.query(`
-                SELECT COALESCE(SUM(p.blue_cost), 0) AS total_platform_in_execution
+                SELECT COALESCE(SUM(${acceptedUnitSql}), 0) AS total_platform_in_execution
                 FROM publication_acceptances pa
                 JOIN publications p ON pa.publication_id = p.id
                 JOIN users u ON p.author_id = u.id
                 WHERE u.username = $1
                   AND pa.status NOT IN ('completed', 'confirmed_paid', 'rejected', 'cancelled', 'abandoned')
-            `, [platformUsername]),
+            `, [platformUsername, activeMultiplier, preLaunchMode]),
             client.query(`
-                SELECT COALESCE(SUM(p.blue_cost), 0) AS total_platform_pending_payment
+                SELECT COALESCE(SUM(${acceptedUnitSql}), 0) AS total_platform_pending_payment
                 FROM publication_acceptances pa
                 JOIN publications p ON pa.publication_id = p.id
                 JOIN users u ON p.author_id = u.id
                 WHERE u.username = $1
                   AND pa.status = 'completed'
-            `, [platformUsername]),
+            `, [platformUsername, activeMultiplier, preLaunchMode]),
             client.query(`
                 SELECT COALESCE(SUM(bbl.amount), 0.0000) AS eligible_booster_funds 
                 FROM booster_blue_ledger bbl 

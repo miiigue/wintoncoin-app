@@ -191,59 +191,48 @@ async function processRequestCompletion(client, acceptance) {
  * Soporta autocustodia con PIN de 6 dígitos para autorización de pago Web3.
  */
 async function processRequestPayment(client, acceptance, pubId, preLaunchMode, settings, userPin = null) {
-    const { blue_cost, base_blue_cost, title, author_username: author, author_id: authorId, workerUsername, workerId: workerIdFromQuery } = acceptance;
-    let cost = parseFloat(blue_cost || 0);
-    const baseCost = parseFloat(base_blue_cost || 0);
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // AUDITORÍA FINTECH & ZERO-TRUST: Inicialización Segura de Outbox Pattern
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Se inicializa en null de forma defensiva para asegurar que la función
-    // siempre retorne un objeto consistente sin lanzar ReferenceError cuando
-    // opera en Modo Pre-Lanzamiento (off-chain virtual en booster_blue_ledger).
-    // Si la transacción se procesa en Modo Normal Web3, se le asignará el ID
-    // generado en la tabla web3_pending_transactions.
-    // ═══════════════════════════════════════════════════════════════════════════
+    const { resolvePaymentAmountForAcceptance } = require('./publicationPricing');
+    const { title, author_username: author, workerUsername } = acceptance;
     let web3IntentId = null;
 
-    // MOTOR TRANSACCIONAL HÍBRIDO (OPCIÓN A):
-    // Si la plataforma está en pre-lanzamiento o si la tarea en sí es una Tarea de Impulsor (is_booster_task = true),
-    // procesamos de forma virtual off-chain mediante el Libro de Impulsores (booster_blue_ledger).
-    const isBoosterTx = preLaunchMode || !!acceptance.is_booster_task;
-
-    // AUDITORÍA FINTECH & ZERO-TRUST:
-    // Las tareas de impulsor o en pre-lanzamiento (isBoosterTx = true) liquidan dinámicamente según la etapa activa vigente.
-    // Si el multiplicador cambia, la liquidación se actualiza de inmediato sin mantener valores congelados anteriores.
-    if (isBoosterTx) {
-        const effectiveBase = (baseCost > 0) ? baseCost : cost;
+    // MOTOR TRANSACCIONAL HÍBRIDO CON LOCK-ON-ACCEPTANCE (CODEX-231):
+    // 1) Si la aceptación cuenta con un snapshot congelado válido (migración 132: locked_base_cost,
+    //    locked_multiplier, locked_reward_amount, locked_unit), se liquida EXCLUSIVAMENTE ese importe exacto.
+    // 2) Solo para registros heredados sin snapshot, se calcula vía publicationPricing (fuente única DRY).
+    const isBoosterHint = preLaunchMode || !!acceptance.is_booster_task;
+    let activeMultiplier = 1;
+    if (isBoosterHint) {
         const boosterService = require('./boosterService');
         const currentMultiplierInfo = await boosterService.calculateMultipliedAmount(1);
-        const activeMultiplier = parseFloat(currentMultiplierInfo.multiplier || 1.0);
-        // Redondeo bancario estricto a 4 decimales para eliminar artefactos de coma flotante binaria
-        cost = parseFloat((effectiveBase * activeMultiplier).toFixed(4));
-    } else {
-        cost = parseFloat(((baseCost > 0) ? baseCost : cost).toFixed(4));
+        activeMultiplier = currentMultiplierInfo?.multiplier ?? 1;
     }
 
+    const resolvedPayment = resolvePaymentAmountForAcceptance(acceptance, {
+        preLaunchMode,
+        activeMultiplier
+    });
+    const isBoosterTx = resolvedPayment.isBoosterTx;
+    const cost = resolvedPayment.amountNumber;
+    const costExact = resolvedPayment.amountExact;
+
     if (isBoosterTx) {
-        // --- MODO PRE-LANZAMIENTO ---
-        console.log(`MODO PRE-LANZAMIENTO: Acumulando ${cost} BLUE para ${workerUsername} en perfil de impulsor.`);
+        // --- MODO PRE-LANZAMIENTO / TAREA DE IMPULSOR (BLUE IOU) ---
+        console.log(`MODO PRE-LANZAMIENTO: Acumulando ${costExact} ${resolvedPayment.unit} (${resolvedPayment.source}) para ${workerUsername} en perfil de impulsor.`);
         const workerResult = await client.query('SELECT id FROM users WHERE username = $1', [workerUsername]);
         const workerId = workerResult.rows[0].id;
-        await client.query('SELECT record_booster_event($1, \'task_reward\', $2, $3)', [workerId, cost, pubId]);
-        // ✅ FIX: Registrar también en booster_transactions para que el "Historial de Ganancias" cuadre con el total.
-        // Antes: el total subía (ledger) pero el historial solo mostraba bonos/referrals.
+        await client.query('SELECT record_booster_event($1, \'task_reward\', $2, $3)', [workerId, costExact, pubId]);
         await client.query(
             `INSERT INTO booster_transactions (user_id, type, amount, description, related_publication_id)
              VALUES ($1, 'task_reward', $2, $3, $4)`,
-            [workerId, cost, `Tarea de Impulsor: "${title}"`, pubId]
+            [workerId, costExact, `Tarea de Impulsor: "${title}"`, pubId]
         );
         await client.query('UPDATE users SET is_booster = TRUE WHERE id = $1', [workerId]);
         await updateUserBoosterLevel(client, workerId);
     } else {
+        // Modo Normal Web3 V6: conserva precisión exacta de 6 decimales (amountExact)
         return require('./marketplacePayments').service().begin(client,{
             publicationId:String(pubId),acceptanceId:String(acceptance.acceptance_id),category:'request',
-            payer:author,payee:workerUsername,amount:String(blue_cost),expectedFeeBps:acceptance.expectedFeeBps
+            payer:author,payee:workerUsername,amount:costExact,expectedFeeBps:acceptance.expectedFeeBps
         },userPin);
     }
 
@@ -253,10 +242,8 @@ async function processRequestPayment(client, acceptance, pubId, preLaunchMode, s
         const authorEmail = emailQuery.rows.find(u => u.username === author)?.email;
         const workerEmail = emailQuery.rows.find(u => u.username === workerUsername)?.email;
 
-        // Determinar la etiqueta de la moneda (BLUE vs BLUE iou)
-        // Regla: Si es modo pre-lanzamiento O es tarea de impulsor => "BLUE iou"
-        const isBoosterTx = (preLaunchMode || acceptance.is_booster_task);
-        const currencyLabel = isBoosterTx ? 'BLUE iou' : 'BLUE';
+        // Usar la unidad y el modo autoritativos resueltos por `resolvePaymentAmountForAcceptance` (sin sombrear `isBoosterTx`)
+        const currencyLabel = resolvedPayment.unit;
 
         // 1. Recibo para el TRABAJADOR (Recibió recompensa)
         if (workerEmail) {
@@ -323,7 +310,15 @@ async function processRequestPayment(client, acceptance, pubId, preLaunchMode, s
         : `¡Has recibido ${cost.toFixed(4)} BLUE (en depósito) por la tarea "${title}"!`;
     await client.query(`INSERT INTO notifications (recipient_username, message) VALUES ($1, $2)`, [workerUsername, notificationMessage]);
 
-    return { success: true, message: "Pago confirmado y tarea finalizada.", web3IntentId };
+    return {
+        success: true,
+        message: "Pago confirmado y tarea finalizada.",
+        web3IntentId,
+        paidAmount: costExact,
+        paidAmountNumber: cost,
+        pricingSource: resolvedPayment.source,
+        currencyLabel: resolvedPayment.unit
+    };
 }
 
 
@@ -333,16 +328,31 @@ async function processRequestPayment(client, acceptance, pubId, preLaunchMode, s
  * Soporta autocustodia con PIN de 6 dígitos para autorización de pago Web3.
  */
 async function processDirectPaymentCompletion(client, acceptance, pubId, preLaunchMode, settings, userPin = null) {
-    const { blue_cost, title, author_username: recipient, acceptance_id, category, completerUsername: payer } = acceptance;
-    const cost = parseFloat(blue_cost);
-    let resultMessage; // Usaremos una variable para el mensaje de retorno
-    // AUDITORÍA FINTECH: Inicialización de ID de intención Web3
+    const { resolvePaymentAmountForAcceptance } = require('./publicationPricing');
+    const { title, author_username: recipient, acceptance_id, category, completerUsername: payer } = acceptance;
+    let resultMessage;
     let web3IntentId = null;
 
-    // MOTOR TRANSACCIONAL HÍBRIDO (OPCIÓN A):
-    // Si la plataforma está en pre-lanzamiento o si la publicación es una Tarea de Impulsor (is_booster_task = true),
-    // procesamos de forma virtual off-chain mediante el Libro de Impulsores (booster_blue_ledger).
-    const isBoosterTx = preLaunchMode || !!acceptance.is_booster_task;
+    // Lock-on-Acceptance en ventas/pagos directos (CODEX-238 #3):
+    // Si la aceptación tiene snapshot congelado válido (p. ej. venta aceptada a 10 y luego editada a 20),
+    // liquida EXCLUSIVAMENTE `locked_reward_amount` y `locked_unit`. En donaciones (sin fila previa)
+    // o registros legacy totalmente NULL, usa el importe del request / cálculo canónico.
+    let activeMultiplier = 1;
+    if (category !== 'donation' && (preLaunchMode || !!acceptance.is_booster_task)) {
+        const boosterService = require('./boosterService');
+        const multInfo = await boosterService.calculateMultipliedAmount(1);
+        activeMultiplier = multInfo?.multiplier ?? 1;
+    }
+    const resolvedPayment = category === 'donation'
+        ? resolvePaymentAmountForAcceptance(
+            { base_blue_cost: acceptance.blue_cost, blue_cost: acceptance.blue_cost, is_booster_task: !!acceptance.is_booster_task },
+            { preLaunchMode, activeMultiplier: 1 }
+        )
+        : resolvePaymentAmountForAcceptance(acceptance, { preLaunchMode, activeMultiplier });
+
+    const isBoosterTx = resolvedPayment.isBoosterTx;
+    const cost = resolvedPayment.amountNumber;
+    const costExact = resolvedPayment.amountExact;
 
     if (isBoosterTx) {
         // --- MODO PRE-LANZAMIENTO: Transferencia desde el perfil de impulsor ---
@@ -353,18 +363,18 @@ async function processDirectPaymentCompletion(client, acceptance, pubId, preLaun
 
         const FinancialCoreService = require('./financialCoreService');
         const balanceInfo = await FinancialCoreService.getUserEligibleBalance(client, payerId);
-        const payerBalance = balanceInfo.totalBalance;
         const eligibleBalance = balanceInfo.eligibleBalance;
 
         if (eligibleBalance < cost) {
             throw { status: 400, message: `Saldo elegible insuficiente en tu perfil de impulsor. Dispones de ${eligibleBalance.toFixed(4)} BLUE IOU para transaccionar (excluyendo bonos por referidos sin KYC aprobados).` };
         }
 
-        await client.query('SELECT record_booster_event($1, \'payment_sent\', $2, $3)', [payerId, -cost, pubId]);
-        await client.query('SELECT record_booster_event($1, \'payment_received\', $2, $3)', [recipientId, cost, pubId]);
+        const negCostExact = costExact === '0.000000' ? '0.000000' : `-${costExact}`;
+        await client.query('SELECT record_booster_event($1, \'payment_sent\', $2, $3)', [payerId, negCostExact, pubId]);
+        await client.query('SELECT record_booster_event($1, \'payment_received\', $2, $3)', [recipientId, costExact, pubId]);
 
-        await client.query('INSERT INTO booster_transactions (user_id, type, amount, description) VALUES ($1, $2, $3, $4)', [payerId, `${category}_sent`, -cost, `Envío para: "${title}"`]);
-        await client.query('INSERT INTO booster_transactions (user_id, type, amount, description) VALUES ($1, $2, $3, $4)', [recipientId, `${category}_received`, cost, `Recibido de ${payer} para: "${title}"`]);
+        await client.query('INSERT INTO booster_transactions (user_id, type, amount, description) VALUES ($1, $2, $3, $4)', [payerId, `${category}_sent`, negCostExact, `Envío para: "${title}"`]);
+        await client.query('INSERT INTO booster_transactions (user_id, type, amount, description) VALUES ($1, $2, $3, $4)', [recipientId, `${category}_received`, costExact, `Recibido de ${payer} para: "${title}"`]);
 
         await client.query('UPDATE users SET is_booster = TRUE WHERE id IN ($1, $2)', [payerId, recipientId]);
         await updateUserBoosterLevel(client, payerId);
@@ -379,7 +389,7 @@ async function processDirectPaymentCompletion(client, acceptance, pubId, preLaun
     } else {
         return require('./marketplacePayments').service().begin(client,{
             publicationId:String(pubId),acceptanceId:acceptance_id?String(acceptance_id):null,category,
-            payer,payee:recipient,amount:String(blue_cost),requestId:acceptance.paymentRequestId||null,
+            payer,payee:recipient,amount:costExact,requestId:acceptance.paymentRequestId||null,
             expectedFeeBps:acceptance.expectedFeeBps,completion:acceptance.chainCompletion||null
         },userPin);
     }

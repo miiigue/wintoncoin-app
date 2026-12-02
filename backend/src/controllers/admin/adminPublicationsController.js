@@ -96,7 +96,7 @@ async function getAdminPublications(req, res) {
 
         const query = `
             SELECT
-                p.id, p.title, p.description, p.blue_cost, p.status, p.created_at, p.is_paused, p.is_sell_post, p.available_slots, p.category,
+                p.id, p.title, p.description, p.blue_cost, p.base_blue_cost, p.is_booster_task, p.status, p.created_at, p.is_paused, p.is_sell_post, p.available_slots, p.category,
                 p.expires_at, p.deleted_at, p.deleted_by_username, p.is_quick_sale,
                 u.username AS author_username,
                 (SELECT COUNT(*) FROM publication_acceptances pa WHERE pa.publication_id = p.id) AS participants_count,
@@ -117,8 +117,30 @@ async function getAdminPublications(req, res) {
             ${filterCondition}
             ORDER BY p.created_at DESC
         `;
-        const result = await pool.query(query, [`%${searchTerm}%`]);
-        res.json(result.rows);
+        const { resolveEffectivePublicationPricing } = require('../../services/publicationPricing');
+        const boosterService = require('../../services/boosterService');
+        const [result, preLaunchRes, multInfo] = await Promise.all([
+            pool.query(query, [`%${searchTerm}%`]),
+            pool.query(`SELECT setting_value FROM app_settings WHERE setting_key = 'pre_launch_mode_enabled'`),
+            boosterService.calculateMultipliedAmount(1)
+        ]);
+        const preLaunchMode = preLaunchRes.rows[0]?.setting_value === 'true';
+        const activeMultiplier = multInfo?.multiplier ?? 1;
+
+        const enriched = result.rows.map(p => {
+            const pricing = resolveEffectivePublicationPricing(p, { preLaunchMode, activeMultiplier });
+            return {
+                ...p,
+                blue_cost: pricing.effectiveCostNumber,
+                base_blue_cost: pricing.baseCostNumber,
+                effective_blue_cost: pricing.effectiveCost,
+                base_blue_cost_exact: pricing.baseCost,
+                active_multiplier: pricing.appliedMultiplierNumber,
+                active_multiplier_exact: pricing.appliedMultiplier,
+                pricing_unit: pricing.unit
+            };
+        });
+        res.json(enriched);
     } catch (error) {
         console.error('[AdminPublicationsController] Error fetching all publications for admin:', error);
         res.status(500).json({ message: 'Error interno del servidor.' });
@@ -502,7 +524,7 @@ async function getPlatformPublicationsWithParticipants(req, res) {
         const query = `
             SELECT
                 p.id, p.title, p.description, p.created_at, p.status, p.is_paused,
-                p.blue_cost, p.available_slots, p.is_sell_post, p.allow_repeat_participation, p.max_repeat_per_user, p.repeat_cooldown_hours,
+                p.blue_cost, p.base_blue_cost, p.available_slots, p.is_sell_post, p.allow_repeat_participation, p.max_repeat_per_user, p.repeat_cooldown_hours,
                 p.expires_at, p.deleted_at, p.deleted_by_username, p.is_quick_sale, p.auto_approve, p.is_booster_task, p.target_username, p.form_fields,
                 p.image_urls, p.requires_evidence,
                 u.username as author_username,
@@ -514,7 +536,12 @@ async function getPlatformPublicationsWithParticipants(req, res) {
                         'average_rating', u_participant.average_rating,
                         'ratings_count', u_participant.ratings_count,
                         'form_responses', pa.form_responses,
-                        'evidence_urls', pa.evidence_urls
+                        'evidence_urls', pa.evidence_urls,
+                        'locked_base_cost', pa.locked_base_cost,
+                        'locked_multiplier', pa.locked_multiplier,
+                        'locked_reward_amount', pa.locked_reward_amount,
+                        'locked_unit', pa.locked_unit,
+                        'locked_at', pa.locked_at
                     ) ORDER BY 
                         CASE WHEN pa.status = 'pending' THEN 1 ELSE 2 END ASC,
                         CASE WHEN pa.status = 'pending' THEN pa.created_at END ASC,
@@ -543,12 +570,30 @@ async function getPlatformPublicationsWithParticipants(req, res) {
             ORDER BY
                 p.created_at DESC;
         `;
-        const result = await pool.query(query, [platformUsername]);
+        const { resolveEffectivePublicationPricing } = require('../../services/publicationPricing');
+        const boosterService = require('../../services/boosterService');
+        const [result, preLaunchRes, multInfo] = await Promise.all([
+            pool.query(query, [platformUsername]),
+            pool.query(`SELECT setting_value FROM app_settings WHERE setting_key = 'pre_launch_mode_enabled'`),
+            boosterService.calculateMultipliedAmount(1)
+        ]);
+        const preLaunchMode = preLaunchRes.rows[0]?.setting_value === 'true';
+        const activeMultiplier = multInfo?.multiplier ?? 1;
 
-        const publications = result.rows.map(p => ({
-            ...p,
-            participants: p.participants || [],
-        }));
+        const publications = result.rows.map(p => {
+            const pricing = resolveEffectivePublicationPricing(p, { preLaunchMode, activeMultiplier });
+            return {
+                ...p,
+                blue_cost: pricing.effectiveCostNumber,
+                base_blue_cost: pricing.baseCostNumber,
+                effective_blue_cost: pricing.effectiveCost,
+                base_blue_cost_exact: pricing.baseCost,
+                active_multiplier: pricing.appliedMultiplierNumber,
+                active_multiplier_exact: pricing.appliedMultiplier,
+                pricing_unit: pricing.unit,
+                participants: p.participants || [],
+            };
+        });
 
         res.json(publications);
     } catch (error) {

@@ -50,7 +50,10 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
                 authorize: authorizeSpy
             })),
             locked: jest.fn(async (_pool, _key, fn) => fn()),
-            publicResult: jest.fn(x => x)
+            publicResult: jest.fn(x => x),
+            creditLimitLockKey: jest.fn(w => 'credit:' + String(w || '').toLowerCase()),
+            findActiveCreditLimitOperation: jest.fn(async () => null),
+            error: jest.fn((msg, status = 409) => Object.assign(new Error(msg), { status }))
         }));
         jest.doMock('../src/services/chainSigning', () => ({
             signStep: jest.fn(async () => ({ raw: '0x00', hash: '0x11', label: 'setProfile', nonce: 1 }))

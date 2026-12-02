@@ -47,26 +47,18 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
      * @returns {{ baseCost: number, multiplierUsed: number, finalBlueCost: number, isBoosterTx: boolean }}
      */
     function calculatePublicationEffectiveCost(publication, preLaunchMode, activeMultiplier) {
-        // Costo base original sin multiplicador (inmutable, almacenado al crear la publicación)
-        const baseCost = parseFloat(publication.base_blue_cost || publication.blue_cost || 0);
-
-        // Determinar si esta transacción califica para multiplicador de etapa.
-        // Misma regla que publicationService.processRequestPayment() línea 202:
-        // isBoosterTx = preLaunchMode || !!acceptance.is_booster_task
-        const isBoosterTx = preLaunchMode || !!publication.is_booster_task;
-
-        // Si NO califica como transacción de impulsor, multiplicador efectivo = 1.0
-        // (el usuario ve y paga el precio base directo en BLUE real)
-        const effectiveMultiplier = isBoosterTx ? activeMultiplier : 1.0;
-
-        // Costo final = base × multiplicador efectivo (redondeo bancario a 4 decimales)
-        const finalBlueCost = parseFloat((baseCost * effectiveMultiplier).toFixed(4));
-
+        // Fuente Única de Verdad (CODEX-238 #1): delega en publicationPricing.js (BigInt 6 decimales)
+        // para que feed, detalle, panel admin y motor de pagos coincidan 1:1 incluso en microimportes (0.000001).
+        const { resolveEffectivePublicationPricing } = require('../services/publicationPricing');
+        const resolved = resolveEffectivePublicationPricing(publication, { preLaunchMode, activeMultiplier });
         return {
-            baseCost,                    // Precio base sin multiplicar
-            multiplierUsed: effectiveMultiplier, // Multiplicador realmente aplicado (1.0 o Nx)
-            finalBlueCost,               // Precio final que el usuario ve y paga
-            isBoosterTx                  // Flag para auditoría y frontend (controla etiqueta y desglose)
+            baseCost: resolved.baseCostNumber,
+            baseCostExact: resolved.baseCost,
+            multiplierUsed: resolved.appliedMultiplierNumber,
+            finalBlueCost: resolved.effectiveCostNumber,
+            finalBlueCostExact: resolved.effectiveCost,
+            unit: resolved.unit,
+            isBoosterTx: resolved.isBoosterTx
         };
     }
 
@@ -1193,11 +1185,39 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 throw { status: 403, message: "Como menor sin tutor asignado, no puedes aceptar publicaciones que generen compromisos RED." };
             }
 
+            // Lock-on-Acceptance (CODEX-231): congelar atómicamente precio base, multiplicador vigente,
+            // importe comprometido y unidad histórica en el instante exacto de aceptar la tarea.
+            const { buildAcceptancePricingSnapshot } = require('../services/publicationPricing');
+            const isBoosterAccept = preLaunchMode || !!pub.is_booster_task;
+            let acceptMultiplier = 1;
+            if (isBoosterAccept) {
+                const boosterService = require('../services/boosterService');
+                const multInfo = await boosterService.calculateMultipliedAmount(1);
+                acceptMultiplier = multInfo?.multiplier ?? 1;
+            }
+            const lockedSnapshot = buildAcceptancePricingSnapshot(pub, {
+                preLaunchMode,
+                activeMultiplier: acceptMultiplier
+            });
+
             // Descontar cupo
             await client.query(`UPDATE publications SET available_slots = available_slots - 1 WHERE id = $1`, [id]);
 
             if (pub.auto_approve) {
-                await client.query(`INSERT INTO publication_acceptances (publication_id, acceptor_username, status, blue_cost) VALUES ($1, $2, 'approved', $3)`, [id, acceptorUsername, pub.blue_cost]);
+                await client.query(
+                    `INSERT INTO publication_acceptances
+                        (publication_id, acceptor_username, status, blue_cost, locked_base_cost, locked_multiplier, locked_reward_amount, locked_unit, locked_at)
+                     VALUES ($1, $2, 'approved', $3, $4, $5, $6, $7, NOW())`,
+                    [
+                        id,
+                        acceptorUsername,
+                        lockedSnapshot.locked_reward_amount,
+                        lockedSnapshot.locked_base_cost,
+                        lockedSnapshot.locked_multiplier,
+                        lockedSnapshot.locked_reward_amount,
+                        lockedSnapshot.locked_unit
+                    ]
+                );
                 await client.query(`INSERT INTO notifications (recipient_username, message) VALUES ($1, $2)`, [acceptorUsername, `¡Has sido aprobado automáticamente para 🎉 "${pub.title}"!`]);
 
                 // PUSH NOTIFICATION (Auto-Aprobación)
@@ -1213,13 +1233,33 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     actorUsername: acceptorUsername,
                     publicationId: parseInt(id, 10),
                     category: pub.category,
-                    metadata: { initial_status: 'approved', auto_approve: true }
+                    metadata: {
+                        initial_status: 'approved',
+                        auto_approve: true,
+                        locked_base_cost: lockedSnapshot.locked_base_cost,
+                        locked_multiplier: lockedSnapshot.locked_multiplier,
+                        locked_reward_amount: lockedSnapshot.locked_reward_amount,
+                        locked_unit: lockedSnapshot.locked_unit
+                    }
                 });
 
                 await client.query('COMMIT');
                 res.status(200).json({ message: "¡Aceptaste y fuiste aprobado automáticamente!" });
             } else {
-                await client.query(`INSERT INTO publication_acceptances (publication_id, acceptor_username, status, blue_cost) VALUES ($1, $2, 'pending_approval', $3)`, [id, acceptorUsername, pub.blue_cost]);
+                await client.query(
+                    `INSERT INTO publication_acceptances
+                        (publication_id, acceptor_username, status, blue_cost, locked_base_cost, locked_multiplier, locked_reward_amount, locked_unit, locked_at)
+                     VALUES ($1, $2, 'pending_approval', $3, $4, $5, $6, $7, NOW())`,
+                    [
+                        id,
+                        acceptorUsername,
+                        lockedSnapshot.locked_reward_amount,
+                        lockedSnapshot.locked_base_cost,
+                        lockedSnapshot.locked_multiplier,
+                        lockedSnapshot.locked_reward_amount,
+                        lockedSnapshot.locked_unit
+                    ]
+                );
                 await client.query(`INSERT INTO notifications (recipient_username, message) VALUES ($1, $2)`, [pub.author_username, `El usuario ${acceptorUsername} quiere realizar la tarea 📩 "${pub.title}".`]);
 
                 // PUSH NOTIFICATION (Solicitud de Tarea)
@@ -1235,7 +1275,14 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     actorUsername: acceptorUsername,
                     publicationId: parseInt(id, 10),
                     category: pub.category,
-                    metadata: { initial_status: 'pending_approval', auto_approve: false }
+                    metadata: {
+                        initial_status: 'pending_approval',
+                        auto_approve: false,
+                        locked_base_cost: lockedSnapshot.locked_base_cost,
+                        locked_multiplier: lockedSnapshot.locked_multiplier,
+                        locked_reward_amount: lockedSnapshot.locked_reward_amount,
+                        locked_unit: lockedSnapshot.locked_unit
+                    }
                 });
 
                 await client.query('COMMIT');
@@ -1538,10 +1585,15 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             // 2. FETCH ACCEPTANCE DATA
             // AUDITORÍA FINTECH: Agregamos 'p.is_booster_task' a la consulta SQL para recuperar el tipo de tarea y modularizar el comportamiento transaccional de pagos.
             const acceptanceResult = await client.query(
-                `SELECT p.blue_cost, p.is_sell_post, p.title, p.category, p.form_fields, p.is_booster_task, p.requires_evidence,
+                `SELECT p.blue_cost, p.base_blue_cost, p.is_sell_post, p.title, p.category, p.form_fields, p.is_booster_task, p.requires_evidence,
                             u.username as author_username,
                             pa.id as acceptance_id,
-                            pa.form_responses_submitted_at
+                            pa.form_responses_submitted_at,
+                            pa.locked_base_cost,
+                            pa.locked_multiplier,
+                            pa.locked_reward_amount,
+                            pa.locked_unit,
+                            pa.locked_at
                      FROM publications p
                      JOIN users u ON p.author_id = u.id
                      JOIN publication_acceptances pa ON p.id = pa.publication_id
@@ -1732,7 +1784,12 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     u.username as author_username,
                     w.id as worker_id,
                     pa.id as acceptance_id,
-                    pa.acceptor_username
+                    pa.acceptor_username,
+                    pa.locked_base_cost,
+                    pa.locked_multiplier,
+                    pa.locked_reward_amount,
+                    pa.locked_unit,
+                    pa.locked_at
                      FROM publications p
                      JOIN users u ON p.author_id = u.id
                      JOIN publication_acceptances pa ON p.id = pa.publication_id
@@ -1790,10 +1847,13 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             await client.query(`UPDATE publication_acceptances SET status = 'confirmed_paid' WHERE id = $1`, [acceptance.acceptance_id]);
             console.log(`[DEBUG] UPDATE publication_acceptances finalizado.`);
 
+            const effectivePaidAmount = result?.paidAmount ?? acceptance.locked_reward_amount ?? acceptance.blue_cost;
+            const effectiveUnit = result?.currencyLabel ?? acceptance.locked_unit ?? ((preLaunchMode || acceptance.is_booster_task) ? 'BLUE IOU' : 'BLUE');
+
             console.log(`[DEBUG] Enviando push notification...`);
             await notificationService.sendNotificationToUser(acceptance.worker_id, {
                 title: '¡Pago Recibido! 🏆',
-                body: `Tu trabajo en "${acceptance.title}" ha sido pagado. +${parseFloat(acceptance.blue_cost).toFixed(2)} BLUE IOU acreditados.`,
+                body: `Tu trabajo en "${acceptance.title}" ha sido pagado. +${parseFloat(effectivePaidAmount).toFixed(2)} ${effectiveUnit} acreditados.`,
                 icon: '/assets/icons/icon-192x192.png',
                 data: { url: '/history.html' }
             }, 'TRANSACTIONAL');
@@ -1807,7 +1867,12 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 category: 'request',
                 metadata: {
                     acceptance_id: acceptance.acceptance_id,
-                    blue_cost: acceptance.blue_cost,
+                    blue_cost: effectivePaidAmount,
+                    locked_reward_amount: acceptance.locked_reward_amount ?? null,
+                    locked_base_cost: acceptance.locked_base_cost ?? null,
+                    locked_multiplier: acceptance.locked_multiplier ?? null,
+                    locked_unit: acceptance.locked_unit ?? null,
+                    pricing_source: result?.pricingSource || null,
                     is_booster_task: !!acceptance.is_booster_task
                 }
             });
