@@ -88,6 +88,8 @@ function makeStatefulPool(initialState = {}) {
     };
 
     let snapshot = null;
+    const heldLocks = new Set();
+    let lockHooks = { onAcquire: null, onRelease: null };
 
     async function runQuery(sqlRaw, params = []) {
         const sql = String(sqlRaw).replace(/\s+/g, ' ').trim();
@@ -106,9 +108,22 @@ function makeStatefulPool(initialState = {}) {
             return { rowCount: 0, rows: [] };
         }
         if (sql.startsWith('SELECT pg_try_advisory_lock')) {
+            const key = String(params[0]);
+            if (heldLocks.has(key)) {
+                return { rowCount: 1, rows: [{ acquired: false }] };
+            }
+            heldLocks.add(key);
+            if (typeof lockHooks.onAcquire === 'function') {
+                await lockHooks.onAcquire(key);
+            }
             return { rowCount: 1, rows: [{ acquired: true }] };
         }
         if (sql.startsWith('SELECT pg_advisory_unlock')) {
+            const key = String(params[0]);
+            heldLocks.delete(key);
+            if (typeof lockHooks.onRelease === 'function') {
+                await lockHooks.onRelease(key);
+            }
             return { rowCount: 1, rows: [{ pg_advisory_unlock: true }] };
         }
 
@@ -218,6 +233,34 @@ function makeStatefulPool(initialState = {}) {
         }
         if (sql.startsWith('SELECT * FROM chain_operations WHERE request_key=$1')) {
             const op = state.chain_operations.find(o => o.request_key === params[0]);
+            return op ? { rowCount: 1, rows: [clone(op)] } : { rowCount: 0, rows: [] };
+        }
+        if (sql.startsWith("SELECT id, resource_key, kind, state") && sql.includes("FROM chain_operations WHERE state IN ('prepared','pending','conflict')")) {
+            const [exactCredit, exactManual, likePolicy, excludeResource] = params;
+            const policySuffix = String(likePolicy || '').split('%').pop() || '';
+            const op = state.chain_operations.find(o =>
+                ['prepared', 'pending', 'conflict'].includes(o.state) &&
+                (!excludeResource || o.resource_key !== excludeResource) &&
+                (
+                    o.resource_key === exactCredit ||
+                    o.resource_key === exactManual ||
+                    (o.resource_key.startsWith('external-owner:policy_credit_init:') && o.resource_key.endsWith(policySuffix))
+                )
+            );
+            return op ? { rowCount: 1, rows: [clone(op)] } : { rowCount: 0, rows: [] };
+        }
+        if (sql.startsWith('SELECT id, resource_key, kind, state FROM chain_operations WHERE chain_id=$1')) {
+            const [chainId, currentResource, walletLower] = params;
+            const op = state.chain_operations.find(o =>
+                String(o.chain_id) === String(chainId) &&
+                ['prepared', 'pending', 'conflict'].includes(o.state) &&
+                o.resource_key !== currentResource &&
+                (
+                    o.resource_key === `external-owner:credit_limit:${walletLower}` ||
+                    o.resource_key === `credit:${walletLower}` ||
+                    (o.resource_key.startsWith('external-owner:policy_credit_init:') && o.resource_key.endsWith(`:${walletLower}`))
+                )
+            );
             return op ? { rowCount: 1, rows: [clone(op)] } : { rowCount: 0, rows: [] };
         }
         if (sql.startsWith("SELECT * FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict')")) {
@@ -337,6 +380,8 @@ function makeStatefulPool(initialState = {}) {
 
     const pool = {
         getState: () => state,
+        getHeldLocks: () => new Set(heldLocks),
+        setLockHooks: hooks => { lockHooks = { onAcquire: null, onRelease: null, ...(hooks || {}) }; },
         query: jest.fn(runQuery),
         connect: jest.fn(async () => client)
     };
@@ -638,7 +683,7 @@ describe('CODEX-227 (P1) — Integración end-to-end de policy_credit_init (cred
             const syncResult = await creditScoringService.syncCreditLimitOnChain(7);
             expect(syncResult).toEqual({ success: true, operationId: 'op-dynamic-150' });
             expect(syncResult.skipped).not.toBe(true);
-            expect(setLimitSpy).toHaveBeenCalledWith(user7Wallet.address, 150, { manual: false, alreadyLocked: true });
+            expect(setLimitSpy).toHaveBeenCalledWith(user7Wallet.address, 150, expect.objectContaining({ manual: false, alreadyLocked: true, client: expect.anything() }));
         } finally {
             web3BridgeService.provider = origBridgeProvider;
         }
@@ -1248,7 +1293,12 @@ describe('CODEX-227 (P1) — Integración end-to-end de policy_credit_init (cred
                 previousState: 'conflict',
                 state: 'abandoned',
                 errorCode: 'RECONCILED_SUPERSEDED_POST_CONFIRMATION',
+                displayStatus: 'reconciled',
+                onChainEffect: 'confirmed_not_cancelled',
                 txHash: txHash100,
+                receiptBlockHash: '0x' + 'cc'.repeat(32),
+                receiptBlockNumber: 1000,
+                fingerprint: VALID_FINGERPRINT,
                 observedOnChainCreditLimitUnits: '100000000',
                 observedKycVerified: true
             });
@@ -1357,6 +1407,324 @@ describe('CODEX-227 (P1) — Integración end-to-end de policy_credit_init (cred
             expect(rec.errorCode).toBe('RECONCILED_SUPERSEDED_POST_CONFIRMATION');
             expect(provider.getProfile(altWallet.address).creditLimit).toBe(0n);
             expect(pool.getState().credit_policy_issues[0].status).toBe('open');
+        });
+
+        test('14. [CODEX-232 C — Intercalado determinista real con mutex por billetera] TOCTOU, owner<->auto, auto<->owner y liberación tras fallo RPC 503', async () => {
+            const frozenInspector = async () => ({ configured: true, mode: 'PRELAUNCH_FROZEN' });
+
+            // --- Sub-escenario 1: Eliminación de TOCTOU (B adquiere lock, prepara/confirma 150 mientras A intenta concurrentemente y luego reintenta) ---
+            const pool1 = makeStatefulPool({
+                users: [{ id: 7, username: 'u7', web3_wallet_address: user7Wallet.address, kyc_verified: true, red_credit_limit_override: null }]
+            });
+            const provider1 = makeSimulatedProvider(ownerWallet.address);
+            provider1.setProfile(user7Wallet.address, { kycVerified: true, creditLimit: 0n });
+
+            let releaseB;
+            let bInsideLock;
+            const bInsideLockPromise = new Promise(resolve => { bInsideLock = resolve; });
+            const bCanProceedPromise = new Promise(resolve => { releaseB = resolve; });
+            let pausedOnce = false;
+            pool1.setLockHooks({
+                onAcquire: async (key) => {
+                    if (!pausedOnce && key === `credit:${user7Wallet.address.toLowerCase()}`) {
+                        pausedOnce = true;
+                        bInsideLock();
+                        await bCanProceedPromise;
+                    }
+                }
+            });
+
+            // B inicia prepare(credit_limit 150) y queda pausado DENTRO del lock `credit:<wallet>`
+            const bPreparePromise = externalOwnerAdministration.prepare({
+                pool: pool1,
+                provider: provider1,
+                action: 'credit_limit',
+                input: { walletAddress: user7Wallet.address, limit: '150' },
+                v6Config,
+                deployment: mockDeployment,
+                v6StatusInspector: frozenInspector
+            });
+            await bInsideLockPromise;
+
+            // Mientras B sostiene el lock, A intenta prepare(policy_credit_init 100) -> rechazado 409 inmediatamente por mutex
+            await expect(
+                externalOwnerAdministration.prepare({
+                    pool: pool1,
+                    provider: provider1,
+                    action: 'policy_credit_init',
+                    input: { userId: 7 },
+                    creditScoringService,
+                    v6Config,
+                    deployment: mockDeployment,
+                    v6StatusInspector: frozenInspector
+                })
+            ).rejects.toMatchObject({ status: 409 });
+
+            // B completa prepare(150), libera el lock y confirma 150 on-chain (sin override para probar trinquete puro)
+            releaseB();
+            const bPrep = await bPreparePromise;
+            const bRaw = await signOwnerTx(ownerWallet, { to: bPrep.to, data: bPrep.data, nonce: 0 });
+            const bHash = provider1.registerMinedTx(bRaw);
+            await externalOwnerAdministration.confirm({
+                pool: pool1,
+                provider: provider1,
+                id: bPrep.operationId,
+                hash: bHash,
+                v6Config,
+                deployment: mockDeployment,
+                v6StatusInspector: frozenInspector
+            });
+            // Simular cuenta sin override (trinquete puro) con límite on-chain ya en 150
+            pool1.getState().users[0].red_credit_limit_override = null;
+
+            // Ahora A adquiere el lock, lee on-chain 150 DENTRO del lock y es rechazado 409 por trinquete sin crear calldata 100
+            await expect(
+                externalOwnerAdministration.prepare({
+                    pool: pool1,
+                    provider: provider1,
+                    action: 'policy_credit_init',
+                    input: { userId: 7 },
+                    creditScoringService,
+                    v6Config,
+                    deployment: mockDeployment,
+                    v6StatusInspector: frozenInspector
+                })
+            ).rejects.toMatchObject({ status: 409 });
+            expect(pool1.getState().chain_operations.filter(o => o.kind === 'owner:policy_credit_init')).toHaveLength(0);
+
+            // --- Sub-escenario 2: Owner policy_credit_init (prepared) bloquea a productor automático (syncCreditLimitOnChain) ---
+            const pool2 = makeStatefulPool({
+                users: [{ id: 7, username: 'u7', web3_wallet_address: user7Wallet.address, kyc_verified: true, red_credit_limit_override: null }]
+            });
+            mockDbPoolHolder.current = pool2;
+            const provider2 = makeSimulatedProvider(ownerWallet.address);
+            provider2.setProfile(user7Wallet.address, { kycVerified: true, creditLimit: 0n });
+
+            const prepPolicy2 = await externalOwnerAdministration.prepare({
+                pool: pool2,
+                provider: provider2,
+                action: 'policy_credit_init',
+                input: { userId: 7 },
+                creditScoringService,
+                v6Config,
+                deployment: mockDeployment,
+                v6StatusInspector: frozenInspector
+            });
+            const setLimitSpy = jest.spyOn(web3BridgeService, 'setCreditLimit').mockResolvedValue({ success: true, operationId: 'should-not-run' });
+            const autoRes = await creditScoringService.syncCreditLimitOnChain(7);
+            expect(autoRes).toEqual({
+                pending: true,
+                operationId: prepPolicy2.operationId,
+                kind: 'owner:policy_credit_init',
+                state: 'prepared'
+            });
+            expect(setLimitSpy).not.toHaveBeenCalled();
+            setLimitSpy.mockRestore();
+
+            // --- Sub-escenario 3: Productor automático (`credit:<wallet>` en pending) bloquea a externalOwnerAdministration.prepare(policy_credit_init) ---
+            const pool3 = makeStatefulPool({
+                users: [{ id: 7, username: 'u7', web3_wallet_address: user7Wallet.address, kyc_verified: true, red_credit_limit_override: null }],
+                chain_operations: [{
+                    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                    user_id: null,
+                    request_key: 'auto-credit-req-1',
+                    chain_id: CHAIN_ID,
+                    sender: ownerWallet.address.toLowerCase(),
+                    resource_key: `credit:${user7Wallet.address.toLowerCase()}`,
+                    kind: 'credit_limit',
+                    payload: { to: RISK_REGISTRY, data: '0x1234', value: '0', fingerprint: VALID_FINGERPRINT },
+                    projection: { type: 'credit_auto' },
+                    state: 'pending',
+                    steps: [],
+                    error_code: null,
+                    created_at: new Date().toISOString()
+                }]
+            });
+            const provider3 = makeSimulatedProvider(ownerWallet.address);
+            provider3.setProfile(user7Wallet.address, { kycVerified: true, creditLimit: 0n });
+
+            await expect(
+                externalOwnerAdministration.prepare({
+                    pool: pool3,
+                    provider: provider3,
+                    action: 'policy_credit_init',
+                    input: { userId: 7 },
+                    creditScoringService,
+                    v6Config,
+                    deployment: mockDeployment,
+                    v6StatusInspector: frozenInspector
+                })
+            ).rejects.toMatchObject({ status: 409 });
+            expect(pool3.getState().chain_operations).toHaveLength(1);
+
+            // --- Sub-escenario 4: Liberación tras fallo RPC 503 dentro del lock -> B adquiere el lock y prepara limpiamente ---
+            const pool4 = makeStatefulPool({
+                users: [{ id: 7, username: 'u7', web3_wallet_address: user7Wallet.address, kyc_verified: true, red_credit_limit_override: null }]
+            });
+            const provider4 = makeSimulatedProvider(ownerWallet.address);
+            provider4.setProfile(user7Wallet.address, { kycVerified: true, creditLimit: 0n });
+            provider4.setProfileReadError(new Error('RPC_TIMEOUT_IN_LOCK'));
+
+            await expect(
+                externalOwnerAdministration.prepare({
+                    pool: pool4,
+                    provider: provider4,
+                    action: 'policy_credit_init',
+                    input: { userId: 7 },
+                    creditScoringService,
+                    v6Config,
+                    deployment: mockDeployment,
+                    v6StatusInspector: frozenInspector
+                })
+            ).rejects.toMatchObject({ status: 503 });
+            expect(pool4.getHeldLocks().size).toBe(0);
+
+            provider4.setProfileReadError(null);
+            const prepAfterRecover = await externalOwnerAdministration.prepare({
+                pool: pool4,
+                provider: provider4,
+                action: 'policy_credit_init',
+                input: { userId: 7 },
+                creditScoringService,
+                v6Config,
+                deployment: mockDeployment,
+                v6StatusInspector: frozenInspector
+            });
+            expect(prepAfterRecover.operationId).toBeDefined();
+            expect(pool4.getHeldLocks().size).toBe(0);
+        });
+
+        test('15. [CODEX-229 #2 Revalidación canónica en reconcilePolicyInitConflict] rechaza fingerprint distinto (409), reorg/recibo nulo (409), status=0 (409), fallo RPC (503) y valida éxito', async () => {
+            const frozenInspector = async () => ({ configured: true, mode: 'PRELAUNCH_FROZEN' });
+            const pool = makeStatefulPool({
+                users: [{ id: 7, username: 'u7', web3_wallet_address: user7Wallet.address, kyc_verified: true, red_credit_limit_override: null }],
+                credit_policy_issues: [{ version_id: 1, user_id: 7, operation_id: null, reason: 'INIT', status: 'open', retry_requested: false }]
+            });
+            const provider = makeSimulatedProvider(ownerWallet.address);
+            provider.setProfile(user7Wallet.address, { kycVerified: true, creditLimit: 0n });
+
+            const prep = await externalOwnerAdministration.prepare({
+                pool,
+                provider,
+                action: 'policy_credit_init',
+                input: { userId: 7 },
+                creditScoringService,
+                v6Config,
+                deployment: mockDeployment,
+                v6StatusInspector: frozenInspector
+            });
+            const raw = await signOwnerTx(ownerWallet, { to: prep.to, data: prep.data, nonce: 0 });
+            const txHash = provider.registerMinedTx(raw);
+
+            pool.getState().credit_policy_versions.push({ id: 2, settings: { red_credit_base_limit: '150' }, actor_id: 1 });
+            pool.getState().app_settings.red_credit_base_limit = '150';
+
+            await expect(
+                externalOwnerAdministration.confirm({
+                    pool,
+                    provider,
+                    id: prep.operationId,
+                    hash: txHash,
+                    creditScoringService,
+                    v6Config,
+                    deployment: mockDeployment,
+                    v6StatusInspector: frozenInspector
+                })
+            ).rejects.toMatchObject({ status: 409, code: 'POLICY_CHANGED_POST_CONFIRMATION', state: 'conflict' });
+
+            // 1) Fingerprint distinto -> 409
+            const changedDeployment = {
+                ...mockDeployment,
+                configuration: jest.fn(() => ({ ...v6Config, fingerprint: '0x' + 'ff'.repeat(32) }))
+            };
+            await expect(
+                externalOwnerAdministration.reconcilePolicyInitConflict({
+                    pool,
+                    provider,
+                    operationId: prep.operationId,
+                    v6Config: { ...v6Config, fingerprint: '0x' + 'ff'.repeat(32) },
+                    deployment: changedDeployment
+                })
+            ).rejects.toMatchObject({ status: 409 });
+
+            // 2) Reorg (receipt.blockHash distinto) -> 409
+            provider.getTransactionReceipt.mockResolvedValueOnce({
+                hash: txHash,
+                blockNumber: 1000,
+                blockHash: '0x' + 'ee'.repeat(32),
+                status: 1
+            });
+            await expect(
+                externalOwnerAdministration.reconcilePolicyInitConflict({
+                    pool,
+                    provider,
+                    operationId: prep.operationId,
+                    v6Config,
+                    deployment: mockDeployment
+                })
+            ).rejects.toMatchObject({ status: 409 });
+
+            // 3) Recibo nulo -> 409
+            provider.getTransactionReceipt.mockResolvedValueOnce(null);
+            await expect(
+                externalOwnerAdministration.reconcilePolicyInitConflict({
+                    pool,
+                    provider,
+                    operationId: prep.operationId,
+                    v6Config,
+                    deployment: mockDeployment
+                })
+            ).rejects.toMatchObject({ status: 409 });
+
+            // 4) receipt.status === 0 -> 409
+            provider.getTransactionReceipt.mockResolvedValueOnce({
+                hash: txHash,
+                blockNumber: 1000,
+                blockHash: '0x' + 'cc'.repeat(32),
+                status: 0
+            });
+            await expect(
+                externalOwnerAdministration.reconcilePolicyInitConflict({
+                    pool,
+                    provider,
+                    operationId: prep.operationId,
+                    v6Config,
+                    deployment: mockDeployment
+                })
+            ).rejects.toMatchObject({ status: 409 });
+
+            // 5) Fallo RPC en getTransactionReceipt -> 503 fail-closed
+            provider.getTransactionReceipt.mockRejectedValueOnce(new Error('RPC_DOWN'));
+            await expect(
+                externalOwnerAdministration.reconcilePolicyInitConflict({
+                    pool,
+                    provider,
+                    operationId: prep.operationId,
+                    v6Config,
+                    deployment: mockDeployment
+                })
+            ).rejects.toMatchObject({ status: 503 });
+
+            // 6) Éxito con recibo canónico verificado -> displayStatus, onChainEffect y receiptBlockHash
+            const ok = await externalOwnerAdministration.reconcilePolicyInitConflict({
+                pool,
+                provider,
+                operationId: prep.operationId,
+                actorId: 1,
+                actorUsername: 'miguel_admin',
+                v6Config,
+                deployment: mockDeployment
+            });
+            expect(ok).toMatchObject({
+                success: true,
+                state: 'abandoned',
+                errorCode: 'RECONCILED_SUPERSEDED_POST_CONFIRMATION',
+                displayStatus: 'reconciled',
+                onChainEffect: 'confirmed_not_cancelled',
+                receiptBlockHash: '0x' + 'cc'.repeat(32),
+                receiptBlockNumber: 1000,
+                fingerprint: VALID_FINGERPRINT
+            });
         });
     });
 });

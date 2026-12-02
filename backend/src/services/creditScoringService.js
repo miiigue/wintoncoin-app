@@ -212,7 +212,7 @@ class CreditScoringService {
      * @param {number} userId ID numérico del usuario
      */
     async syncCreditLimitOnChain(userId) {
-        const { locked } = require('./chainOperationStore');
+        const { locked, creditLimitLockKey, findActiveCreditLimitOperation } = require('./chainOperationStore');
         const userRes = await pool.query(
             `SELECT web3_wallet_address, red_credit_limit_override,
                     last_mora_cured_at, mora_penalty_base_limit, mora_target_limit,
@@ -224,8 +224,11 @@ class CreditScoringService {
         let userRow = userRes.rows[0];
         if (!userRow?.web3_wallet_address) return { skipped: true };
         const wallet = userRow.web3_wallet_address;
+        const lockKey = typeof creditLimitLockKey === 'function'
+            ? creditLimitLockKey(wallet)
+            : ('credit:' + wallet.toLowerCase());
 
-        return locked(pool, 'credit:' + wallet.toLowerCase(), async client => {
+        return locked(pool, lockKey, async client => {
             // Persist the entire episode transition atomically. A failed cure
             // log/clear must never leave an already-added bonus to be added again.
             await client.query('BEGIN');
@@ -239,13 +242,55 @@ class CreditScoringService {
             if (!userRow || userRow.web3_wallet_address?.toLowerCase() !== wallet.toLowerCase()) {
                 throw new Error('La billetera cambió durante la sincronización del límite.');
             }
-            const outstanding = await client.query(
-                "SELECT id FROM chain_operations WHERE resource_key=$1 AND state IN ('pending','conflict') LIMIT 1",
-                ['credit:' + wallet.toLowerCase()]
-            );
-            if (outstanding.rowCount) return { pending: true, operationId: outstanding.rows[0].id };
+            const ownResourceKey = lockKey;
+            const outstanding = typeof findActiveCreditLimitOperation === 'function'
+                ? await findActiveCreditLimitOperation(client, wallet)
+                : (await client.query(
+                    "SELECT id, resource_key, kind, state, steps, projection FROM chain_operations WHERE resource_key=$1 AND state IN ('pending','conflict') LIMIT 1",
+                    [ownResourceKey]
+                )).rows?.[0] || null;
+            let resumableOwnPrepared = null;
+            if (outstanding) {
+                // CODEX-235: diferenciar propia fila automática `prepared` sin pasos (recuperable)
+                // de reservas ajenas (owner:*), `pending`/`conflict`, o filas ya firmadas.
+                const isOwnRecoverableAutoPrepared =
+                    outstanding.resource_key === ownResourceKey &&
+                    outstanding.state === 'prepared' &&
+                    outstanding.kind === 'setCreditLimit' &&
+                    outstanding.projection?.type === 'credit_auto' &&
+                    (!Array.isArray(outstanding.steps) || outstanding.steps.length === 0);
+                if (!isOwnRecoverableAutoPrepared) {
+                    const pendingResult = { pending: true, operationId: outstanding.id };
+                    if (outstanding.kind !== undefined) pendingResult.kind = outstanding.kind;
+                    if (outstanding.state !== undefined) pendingResult.state = outstanding.state;
+                    return pendingResult;
+                }
+                const crossActive = typeof findActiveCreditLimitOperation === 'function'
+                    ? await findActiveCreditLimitOperation(client, wallet, { excludeResource: ownResourceKey })
+                    : null;
+                if (crossActive) {
+                    const pendingResult = { pending: true, operationId: crossActive.id };
+                    if (crossActive.kind !== undefined) pendingResult.kind = crossActive.kind;
+                    if (crossActive.state !== undefined) pendingResult.state = crossActive.state;
+                    return pendingResult;
+                }
+                resumableOwnPrepared = outstanding;
+            }
 
-            if (userRow.red_credit_limit_override != null) return { skipped: true, reason: 'individual_exception' };
+            if (userRow.red_credit_limit_override != null) {
+                if (resumableOwnPrepared) {
+                    await client.query('COMMIT');
+                    transactionOpen = false;
+                    await require('./durableAdministration').cancelUnsentPreparedAdminOperation({
+                        operationId: resumableOwnPrepared.id,
+                        actor: 'credit_scoring_auto',
+                        reason: 'AUTO_SUPERSEDED_BY_INDIVIDUAL_EXCEPTION',
+                        alreadyLocked: true,
+                        client
+                    });
+                }
+                return { skipped: true, reason: 'individual_exception' };
+            }
 
             // 1. Calcular el score dinámico del usuario según las políticas y actividad
             const score = await this.calculateUserScore(userId, client);
@@ -422,18 +467,39 @@ class CreditScoringService {
 
             // 4. Si el límite efectivo ya es idéntico al on-chain (dentro de 6 decimales), se omite la llamada Web3
             const effectiveUnits = ethers.parseUnits(String(effectiveLimit), 6);
-            if (effectiveUnits === onChainUnits) {
-                return { skipped: true, reason: 'already_current' };
-            }
-
-            // Si no está en mora y el límite efectivo calculado no supera el actual on-chain,
-            // se preserva el límite adquirido (trinquete de derechos adquiridos)
-            if (!isDelinquent && effectiveUnits <= onChainUnits) {
+            if (effectiveUnits === onChainUnits || (!isDelinquent && effectiveUnits <= onChainUnits)) {
+                if (resumableOwnPrepared) {
+                    await require('./durableAdministration').cancelUnsentPreparedAdminOperation({
+                        operationId: resumableOwnPrepared.id,
+                        actor: 'credit_scoring_auto',
+                        reason: 'AUTO_POLICY_ALREADY_CURRENT',
+                        alreadyLocked: true,
+                        client
+                    });
+                    return { skipped: true, reason: 'already_current', cancelledPreparedOperationId: resumableOwnPrepared.id };
+                }
                 return { skipped: true, reason: 'already_current' };
             }
 
             // 5. Sincronizar el nuevo límite en el Smart Contract (Optimism Sepolia)
-            return bridge.setCreditLimit(wallet, effectiveLimit, { manual: false, alreadyLocked: true });
+            //    Reutiliza el `client` del advisory lock `credit:<wallet>` sin re-adquirir el lock.
+            //    Si existe una fila `prepared` automática propia que discrepa tras cambio de política/mora,
+            //    la cancela auditadamente (sin borrar historial) y prepara la nueva intención vigente.
+            try {
+                return await bridge.setCreditLimit(wallet, effectiveLimit, { manual: false, alreadyLocked: true, client });
+            } catch (syncErr) {
+                if (resumableOwnPrepared && syncErr?.status === 409 && syncErr?.code === 'EXISTING_PREPARED_INTENT_MISMATCH') {
+                    await require('./durableAdministration').cancelUnsentPreparedAdminOperation({
+                        operationId: resumableOwnPrepared.id,
+                        actor: 'credit_scoring_auto',
+                        reason: 'AUTO_POLICY_SUPERSEDED_BEFORE_SIGN',
+                        alreadyLocked: true,
+                        client
+                    });
+                    return bridge.setCreditLimit(wallet, effectiveLimit, { manual: false, alreadyLocked: true, client });
+                }
+                throw syncErr;
+            }
             } finally {
                 if (transactionOpen) await client.query('ROLLBACK');
             }

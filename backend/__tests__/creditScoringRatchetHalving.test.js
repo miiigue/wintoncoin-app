@@ -256,7 +256,7 @@ describe('Integración On-Chain: Fail-Closed ante fallos de RPC y red (CODEX-091
         const result = await creditScoringService.syncCreditLimitOnChain(777);
 
         // Se sincroniza on-chain con 50 RED (halving del 50% de 100)
-        expect(bridge.setCreditLimit).toHaveBeenCalledWith(mockWallet, 50, { manual: false, alreadyLocked: true });
+        expect(bridge.setCreditLimit).toHaveBeenCalledWith(mockWallet, 50, expect.objectContaining({ manual: false, alreadyLocked: true, client: expect.anything() }));
         expect(result.operationId).toBe('test-halving-op');
     });
 
@@ -297,7 +297,7 @@ describe('Integración On-Chain: Fail-Closed ante fallos de RPC y red (CODEX-091
     test('Una operación pendiente impide enviar otro límite y libera la conexión', async () => {
         pool.query = jest.fn(async sql => {
             if (sql.includes('FROM users')) return {rows:[{web3_wallet_address:'0x'+'5'.repeat(40)}]};
-            if (sql.includes('SELECT id FROM chain_operations')) return {rowCount:1,rows:[{id:'pending-limit'}]};
+            if (sql.includes('FROM chain_operations')) return {rowCount:1,rows:[{id:'pending-limit'}]};
             return {rows:[]};
         });
         bridge._getProtocol = jest.fn();

@@ -85,6 +85,7 @@ async function setCreditLimit(req, res) {
     }
 
     let confirmedResult;
+    res.set('Cache-Control', 'no-store');
     try {
         const result = await web3BridgeService.setCreditLimit(walletAddress, parsedLimit);
         if (result.pending) return res.status(202).json({...result,success:false,accepted:true});
@@ -117,9 +118,23 @@ async function setCreditLimit(req, res) {
         });
     } catch (error) {
         console.error('[AdminWeb3Controller] Error en setCreditLimit:', error);
+        res.set('Cache-Control', 'no-store');
         if (confirmedResult) return res.status(202).json({ success: true, pendingReconciliation: true,
             txHash: confirmedResult.txHash,
             message: 'El límite se confirmó en blockchain, pero falta registrar la excepción. No repitas la transacción; revisa su sincronización antes de recalcular el límite.' });
+        const status = Number(error?.status);
+        if ([400, 409, 503].includes(status)) {
+            const payload = {
+                success: false,
+                message: typeof error.message === 'string' && error.message.length <= 300
+                    ? error.message
+                    : 'No se pudo completar la operación administrativa.'
+            };
+            if (error.code) payload.code = error.code;
+            if (error.operationId) payload.operationId = error.operationId;
+            if (error.state) payload.state = error.state;
+            return res.status(status).json(payload);
+        }
         return res.status(500).json({ success: false, message: 'Error interno del servidor.' });
     }
 }

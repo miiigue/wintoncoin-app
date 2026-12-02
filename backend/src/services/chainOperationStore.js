@@ -48,6 +48,33 @@ function publicResult(row) {
 function gateOperation(kind) {
     return kind==='accountRecoveryCancel'?'recovery_cancel':kind;
 }
+function creditLimitLockKey(wallet) {
+    return 'credit:'+String(wallet||'').toLowerCase();
+}
+async function findActiveCreditLimitOperation(client,wallet,{excludeResource=null}={}) {
+    const w=String(wallet||'').toLowerCase();
+    if(!w)return null;
+    const res=await client.query(
+        `SELECT id, resource_key, kind, state, steps, projection
+         FROM chain_operations
+         WHERE state IN ('prepared','pending','conflict')
+           AND (
+             resource_key=$1
+             OR resource_key=$2
+             OR resource_key LIKE $3
+           )
+           AND ($4::text IS NULL OR resource_key<>$4)
+         ORDER BY created_at ASC
+         LIMIT 1`,
+        [
+            `credit:${w}`,
+            `external-owner:credit_limit:${w}`,
+            `external-owner:policy_credit_init:%:${w}`,
+            excludeResource||null
+        ]
+    );
+    return res.rows?.[0]||null;
+}
 const addressOf=value=>typeof value==='string'?value:value?.address;
 const lower=value=>typeof value==='string'?value.toLowerCase():'';
 const PAUSE_SELECTOR=signatureId('pause()').slice(0,10).toLowerCase();
@@ -243,14 +270,15 @@ class ChainOperationStore {
         const result=await this.pool.query('SELECT * FROM chain_operations WHERE id=$1 AND ($2::integer IS NULL OR user_id=$2)',[id,userId??null]);
         if(!result.rows[0])throw error('Operación no encontrada.',404);return result.rows[0];
     }
-    async prepare({id=randomUUID(),userId=null,key,chainId,sender,resource,kind,payload,projection={}}) {
-        const previous=await this.pool.query('SELECT * FROM chain_operations WHERE request_key=$1',[key]);
+    async prepare({id=randomUUID(),userId=null,key,chainId,sender,resource,kind,payload,projection={},client=null}) {
+        const db=client||this.pool;
+        const previous=await db.query('SELECT * FROM chain_operations WHERE request_key=$1',[key]);
         if(previous.rows[0]) {
             const row=previous.rows[0];
             if(row.user_id!==userId || !require('util').isDeepStrictEqual(row.payload,payload))throw error('La referencia ya pertenece a otra operación.');
             return row;
         }
-        return (await this.pool.query(`INSERT INTO chain_operations(id,user_id,request_key,chain_id,sender,resource_key,kind,payload,projection,state)
+        return (await db.query(`INSERT INTO chain_operations(id,user_id,request_key,chain_id,sender,resource_key,kind,payload,projection,state)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'prepared') RETURNING *`,[id,userId,key,chainId,sender.toLowerCase(),resource,kind,JSON.stringify(payload),JSON.stringify(projection)])).rows[0];
     }
     async authorize(id,userId,build) {
@@ -278,7 +306,9 @@ class ChainOperationStore {
             }
             const steps=[...row.steps,...additions];
             // Autocommit must succeed before broadcasting. On uncertain DB response, retry by id.
-            await client.query("UPDATE chain_operations SET steps=$2,state='pending',updated_at=NOW() WHERE id=$1 AND state='prepared'",[id,JSON.stringify(steps)]);
+            // CAS guard (CODEX-235): verificar rowCount antes de advanceLocked para garantizar 0 broadcast tras cancelación concurrente.
+            const updated=await client.query("UPDATE chain_operations SET steps=$2,state='pending',updated_at=NOW() WHERE id=$1 AND state='prepared' RETURNING id",[id,JSON.stringify(steps)]);
+            if(!updated.rowCount)throw error('La operación dejó de estar disponible para firma (cambio o cancelación concurrente).',409);
             return this.advanceLocked({...row,state:'pending',steps},client);
         });
     }
@@ -521,11 +551,36 @@ class ChainOperationStore {
             if(!p.wallet)throw error('La operación no contiene una billetera auditable.',409);
             const walletChecksum=getAddress(p.wallet);
             if(!this.provider)throw error('Proveedor RPC no disponible para verificar el efecto on-chain.',503);
-            let cfg;
-            try { cfg=this.deployment.configuration(this.env); }
+            let currentConfig;
+            try { currentConfig=this.deployment?.configuration(this.env); }
             catch { throw error('Configuración de despliegue V6 no disponible para conciliar.',503); }
-            const riskAddress=addressOf(cfg?.contracts?.RiskRegistry);
+            if(!row.payload?.fingerprint||!currentConfig?.fingerprint
+                ||lower(row.payload.fingerprint)!==lower(currentConfig.fingerprint)
+                ||String(row.chain_id)!==String(currentConfig.chainId)) {
+                throw error('La suite o despliegue V6 cambió respecto a la operación firmada; conciliación bloqueada.',409);
+            }
+            const riskAddress=addressOf(currentConfig?.contracts?.RiskRegistry);
             if(!riskAddress)throw error('Dirección de RiskRegistry no disponible para conciliar.',503);
+            let receipt;
+            let tx;
+            try {
+                [receipt,tx]=await Promise.all([
+                    this.provider.getTransactionReceipt(txHash),
+                    this.provider.getTransaction(txHash)
+                ]);
+            } catch(rpcErr) {
+                throw error(`No se pudo revalidar el recibo on-chain de la transacción: ${rpcErr?.message||'RPC_ERROR'}`,503);
+            }
+            if(!receipt||Number(receipt.status)!==1||!/^0x[0-9a-f]{64}$/i.test(String(receipt.blockHash||''))) {
+                throw error('El recibo on-chain no existe o no confirmó con éxito; no se puede conciliar como superada.',409);
+            }
+            if(confirmedStep.blockHash&&lower(receipt.blockHash)!==lower(confirmedStep.blockHash)) {
+                throw error('El hash de bloque del recibo on-chain no coincide con el bloque registrado (posible reorganización).',409);
+            }
+            if(!tx||lower(tx.to)!==lower(riskAddress)||lower(tx.data)!==lower(row.payload?.data)
+                ||BigInt(tx.value??0)!==0n||String(tx.chainId)!==String(row.chain_id)||lower(tx.from)!==lower(row.sender)) {
+                throw error('La transacción on-chain no coincide con la intención firmada registrada.',409);
+            }
             let onChainProfile;
             try {
                 const riskContract=new Contract(riskAddress,[
@@ -537,6 +592,8 @@ class ChainOperationStore {
             }
             const observedOnChainCreditLimitUnits=BigInt(onChainProfile.creditLimit).toString();
             const observedKycVerified=Boolean(onChainProfile.kycVerified);
+            const receiptBlockHash=lower(receipt.blockHash);
+            const receiptBlockNumber=Number(receipt.blockNumber??0);
             const previousConflictCode=row.error_code;
             const resolvedActorUsername=actorUsername||'admin';
 
@@ -571,7 +628,12 @@ class ChainOperationStore {
                         observedOnChainCreditLimitUnits,
                         observedKycVerified,
                         wallet:walletChecksum,
-                        confirmIdentityReconciled:Boolean(confirmIdentityReconciled)
+                        confirmIdentityReconciled:Boolean(confirmIdentityReconciled),
+                        fingerprint:currentConfig.fingerprint,
+                        receiptBlockHash,
+                        receiptBlockNumber,
+                        displayStatus:'reconciled',
+                        onChainEffect:'confirmed_not_cancelled'
                     })
                 ]);
                 await client.query('COMMIT');
@@ -585,7 +647,12 @@ class ChainOperationStore {
                 previousState:'conflict',
                 state:'abandoned',
                 errorCode:RECONCILED_SUPERSEDED_CODE,
+                displayStatus:'reconciled',
+                onChainEffect:'confirmed_not_cancelled',
                 txHash,
+                receiptBlockHash,
+                receiptBlockNumber,
+                fingerprint:currentConfig.fingerprint,
                 observedOnChainCreditLimitUnits,
                 observedKycVerified
             };
@@ -636,7 +703,7 @@ class ChainOperationStore {
         return {checked:rows.rowCount,confirmed};
     }
 }
-module.exports={ChainOperationStore,locked,publicResult,error,gateOperation,SAFE_CONTAINMENT_KINDS,
+module.exports={ChainOperationStore,locked,publicResult,error,gateOperation,creditLimitLockKey,findActiveCreditLimitOperation,SAFE_CONTAINMENT_KINDS,
     PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE,DEPLOYMENT_QUARANTINE,CONTAINMENT_INTENT_QUARANTINE,
     POST_CONFIRMATION_POLICY_CONFLICT_CODES,RECONCILED_SUPERSEDED_CODE,
     SET_KYC_STATUS_SELECTOR,SET_CREDIT_LIMIT_SELECTOR};

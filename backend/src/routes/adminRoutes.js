@@ -200,8 +200,9 @@ router.post('/web3/owner/prepare', web3RpcLimiter, (req,res,next)=>{
     finally{rpc.destroy();}
 });
 router.post('/web3/owner/confirm', web3RpcLimiter, async(req,res)=>{
+    res.set('Cache-Control','no-store');
     if(!/^[a-f0-9-]{36}$/i.test(String(req.body?.operationId)))return res.status(400).json({success:false,message:'Referencia inválida.'});
-    const deployment=require('../services/chainDeployment');
+    const deployment=require('../services/marketplaceDeployment');
     const rpc=deployment.provider();
     try{
         const result=await require('../services/externalOwnerAdministration').confirm({pool:require('../config/db'),provider:rpc,id:req.body.operationId,hash:req.body.txHash});
@@ -211,7 +212,17 @@ router.post('/web3/owner/confirm', web3RpcLimiter, async(req,res)=>{
             metadata:{operationId:req.body.operationId,txHash:req.body.txHash,state:result.state||null,success:result.success===true}
         });
         res.status(result.success?200:202).json(result);
-    }catch(e){res.status(e.status||503).json({success:false,message:e.status?e.message:'No se pudo verificar la transacción; conserva su identificador y consulta nuevamente.'});}
+    }catch(e){
+        const payload={
+            success:false,
+            message:e.status?e.message:'No se pudo verificar la transacción; conserva su identificador y consulta nuevamente.'
+        };
+        if(e.code)payload.code=String(e.code);
+        if(e.operationId)payload.operationId=String(e.operationId);
+        if(e.state)payload.state=String(e.state);
+        if(e.reconciliationRequired===true)payload.reconciliationRequired=true;
+        res.status(e.status||503).json(payload);
+    }
     finally{rpc.destroy();}
 });
 router.post('/web3/owner/reconcile-conflict', web3RpcLimiter, async(req,res)=>{

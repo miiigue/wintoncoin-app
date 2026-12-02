@@ -1,8 +1,8 @@
 'use strict';
-const { Contract, Interface, Transaction, getAddress, parseUnits, keccak256 }=require('ethers');
+const { Contract, Interface, Transaction, getAddress, isAddress, parseUnits, keccak256 }=require('ethers');
 const { randomUUID }=require('crypto');
 const deployment=require('./chainDeployment');
-const { ChainOperationStore, locked, publicResult, error }=require('./chainOperationStore');
+const { ChainOperationStore, locked, publicResult, error, creditLimitLockKey, findActiveCreditLimitOperation }=require('./chainOperationStore');
 
 const abi=[
   'function owner() view returns(address)',
@@ -65,27 +65,93 @@ async function validatePausePreparation({contract,provider,owner,plan}) {
   try{await provider.call({from:owner,to:plan.target,data:plan.data,value:0n});}
   catch{throw error('La simulación desde la billetera propietaria revertiría; no se preparó la operación.',409);}
 }
+/**
+ * Prepara una operación administrativa firmada por el propietario externo del contrato.
+ *
+ * Protocolo unificado de exclusión mutua (CODEX-232):
+ * - Todos los productores de límite de compromiso RED (`externalOwnerAdministration.prepare` para
+ *   `policy_credit_init`/`credit_limit`/`kyc`/`user_benefits` y `creditScoringService.syncCreditLimitOnChain`)
+ *   comparten el mismo advisory lock por billetera (`credit:<wallet>` vía `creditLimitLockKey`),
+ *   eliminando deadlocks y la ventana TOCTOU de `buildV6OwnerActionPlan` (las lecturas SQL y on-chain
+ *   ocurren DENTRO del lock).
+ * - Dentro del lock se verifica `findActiveCreditLimitOperation(client, targetWallet, { excludeResource })`
+ *   para impedir cualquier intercalado entre `credit:<w>`, `external-owner:credit_limit:<w>` y
+ *   `external-owner:policy_credit_init:<userId>:<w>`.
+ * - Límite residual declarado: protege todas las operaciones originadas por el backend/panel;
+ *   frente a firmas directas del EOA `owner` fuera de la plataforma la garantía es operativa
+ *   (ventana contenida sin firmas paralelas), no contractual atómica en `RiskRegistry.sol`.
+ */
+async function resolvePreLockProfileWallet(pool,action,input){
+  if(!['policy_credit_init','credit_limit','kyc','user_benefits'].includes(action))return null;
+  if(input?.walletAddress!=null&&isAddress(String(input.walletAddress).trim())){
+    return getAddress(String(input.walletAddress).trim());
+  }
+  if(action==='policy_credit_init'&&pool&&typeof pool.query==='function'){
+    const rawUserId=input?.userId;
+    if(/^\d+$/.test(String(rawUserId??''))&&Number.isSafeInteger(Number(rawUserId))&&Number(rawUserId)>0){
+      const res=await pool.query('SELECT web3_wallet_address FROM users WHERE id = $1',[Number(rawUserId)]);
+      const addr=res.rows?.[0]?.web3_wallet_address;
+      if(addr&&isAddress(String(addr)))return getAddress(String(addr));
+    }
+  }
+  return null;
+}
 async function prepare({pool,provider,action,input,creditScoringService=null,v6StatusInspector=null,v6Config:injectedV6Config=undefined,deployment:injectedDeployment=null,writeGate=null,env=process.env}){
   const v6Bridge=require('./v6ChainBridge');
   const v6Config=injectedV6Config!==undefined?injectedV6Config:v6Bridge.activeV6Config(env);
   const v6Deployment=injectedDeployment||require('./marketplaceDeployment');
   const gate=writeGate||require('./economicWriteGate');
-  let config,plan;
+  let config;
   if(v6Config){
     await v6Deployment.validate(provider,v6Config);
     config=v6Config;
-    plan=await v6Bridge.buildV6OwnerActionPlan(provider,v6Config,action,input,{pool,creditScoringService});
   }else{
     config=await deployment.validate(provider);
-    plan=actionPlan(action,input,config.contracts);
   }
-  await gate.assertOperational({pool,env,config,operation:action,inspectV6:v6StatusInspector});
-  const contract=new Contract(plan.target,abi,provider);
-  const owner=getAddress(await contract.owner());
-  await validatePausePreparation({contract,provider,owner,plan});
   const storeOpts={env,...(v6Config?{deployment:v6Deployment}:{}),...(v6StatusInspector?{v6StatusInspector}:{}),...(creditScoringService?{creditScoringService}:{}),...(writeGate?{writeGate}:{})};
   const store=new ChainOperationStore(pool,provider,storeOpts);
+
+  const executeLocked=async(client,lockedWallet)=>{
+    const plan=v6Config
+      ?await v6Bridge.buildV6OwnerActionPlan(provider,v6Config,action,input,{pool:client,creditScoringService})
+      :actionPlan(action,input,config.contracts);
+    const resolvedWallet=plan.projection?.wallet||(isAddress(String(input?.walletAddress||''))?getAddress(String(input.walletAddress)):null);
+    if(lockedWallet&&resolvedWallet&&lockedWallet.toLowerCase()!==resolvedWallet.toLowerCase()){
+      throw error('La billetera del usuario cambió concurrentemente; reintenta la preparación.',409);
+    }
+    await gate.assertOperational({pool:client,env,config,operation:action,inspectV6:v6StatusInspector});
+    const contract=new Contract(plan.target,abi,provider);
+    const owner=getAddress(await contract.owner());
+    await validatePausePreparation({contract,provider,owner,plan});
+    const active=await client.query("SELECT * FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict') ORDER BY created_at LIMIT 1",[config.chainId,plan.resource]);
+    if(active.rows[0]){
+      const old=active.rows[0];
+      if(old.sender!==owner.toLowerCase()||old.payload.to.toLowerCase()!==plan.target.toLowerCase()||old.payload.data!==plan.data)throw error('Ya existe un cambio pendiente sobre este parámetro (referencia '+old.id+'). Comprueba su estado; si la billetera lo envió, verifica su transacción.',409);
+      return {operationId:old.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:old.state!=='prepared',txHash:old.steps?.[0]?.hash||null};
+    }
+    if(['policy_credit_init','credit_limit'].includes(action)&&(lockedWallet||resolvedWallet)){
+      const crossLimitActive=await findActiveCreditLimitOperation(client,lockedWallet||resolvedWallet,{excludeResource:plan.resource});
+      if(crossLimitActive){
+        throw error('Existe otra operación de límite de compromiso RED activa sobre esta billetera; concíliala o espera su confirmación antes de preparar una nueva.',409);
+      }
+    }
+    const row=await store.prepare({key:'external-owner:'+randomUUID(),chainId:config.chainId,sender:owner,resource:plan.resource,kind:'owner:'+action,
+      payload:{to:plan.target,data:plan.data,value:'0',fingerprint:config.fingerprint},projection:plan.projection,client});
+    return {operationId:row.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:false};
+  };
+
+  const preLockWallet=await resolvePreLockProfileWallet(pool,action,input);
+  if(preLockWallet){
+    return locked(pool,creditLimitLockKey(preLockWallet),client=>executeLocked(client,preLockWallet));
+  }
+  const plan=v6Config
+    ?await v6Bridge.buildV6OwnerActionPlan(provider,v6Config,action,input,{pool,creditScoringService})
+    :actionPlan(action,input,config.contracts);
   return locked(pool,plan.resource,async client=>{
+    await gate.assertOperational({pool:client,env,config,operation:action,inspectV6:v6StatusInspector});
+    const contract=new Contract(plan.target,abi,provider);
+    const owner=getAddress(await contract.owner());
+    await validatePausePreparation({contract,provider,owner,plan});
     const active=await client.query("SELECT * FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict') ORDER BY created_at LIMIT 1",[config.chainId,plan.resource]);
     if(active.rows[0]){
       const old=active.rows[0];
@@ -93,7 +159,7 @@ async function prepare({pool,provider,action,input,creditScoringService=null,v6S
       return {operationId:old.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:old.state!=='prepared',txHash:old.steps?.[0]?.hash||null};
     }
     const row=await store.prepare({key:'external-owner:'+randomUUID(),chainId:config.chainId,sender:owner,resource:plan.resource,kind:'owner:'+action,
-      payload:{to:plan.target,data:plan.data,value:'0',fingerprint:config.fingerprint},projection:plan.projection});
+      payload:{to:plan.target,data:plan.data,value:'0',fingerprint:config.fingerprint},projection:plan.projection,client});
     return {operationId:row.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:false};
   });
 }
