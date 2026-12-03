@@ -38,6 +38,7 @@ export default function AdminWeb3Panel() {
   const [pauseProgress,setPauseProgress]=useState('');
 
   // Form states - Gobernanza
+  const [policyInitUser, setPolicyInitUser] = useState('');
   const [creditLimitWallet, setCreditLimitWallet] = useState('');
   const [creditLimitAmount, setCreditLimitAmount] = useState('');
 
@@ -165,12 +166,19 @@ export default function AdminWeb3Panel() {
       setActionLoading(true);
       if (body.username) {
         const identityResponse = await fetch(`${API_URL}/api/admin/web3/identity?username=${encodeURIComponent(body.username)}`, {credentials:'include',cache:'no-store'});
-        const identity = await identityResponse.json();
+        const identity = await identityResponse.json().catch(() => ({}));
         if (!identityResponse.ok || !identity.success) throw new Error(identity.message || 'No se pudo verificar al usuario.');
-        if (!window.confirm(`Confirmar cambio para @${identity.username}\nBilletera asociada: ${identity.walletAddress}`)) return;
-        body = {...body, walletAddress:identity.walletAddress};
+        if (endpoint === '/api/admin/web3/policy-credit-init' && !/^[1-9]\d*$/.test(String(identity.userId ?? ''))) {
+          throw new Error('No se pudo verificar el identificador interno del usuario en el servidor.');
+        }
+        const confirmHeader = endpoint === '/api/admin/web3/policy-credit-init'
+          ? `Inicializar límite de compromiso RED por política oficial para @${identity.username} (ID #${identity.userId})\n(Sin crear excepción manual)`
+          : `Confirmar cambio para @${identity.username}`;
+        if (!window.confirm(`${confirmHeader}\nBilletera asociada: ${identity.walletAddress}`)) return;
+        body = {...body, userId:identity.userId, walletAddress:identity.walletAddress};
       }
       const ownerActions={
+        '/api/admin/web3/policy-credit-init':['policy_credit_init',{userId:body.userId,walletAddress:body.walletAddress}],
         '/api/admin/web3/credit-limit':['credit_limit',body],
         '/api/admin/web3/kyc':['kyc',body],
         '/api/admin/web3/max-tx':['max_transaction',{amount:body.maxAmount}],
@@ -213,7 +221,22 @@ export default function AdminWeb3Panel() {
     }
   };
 
-  // 1. Asignar Límite de Crédito
+  // 0. Inicializar Límite de Compromiso RED según Política Vigente (sin excepción manual)
+  const handleInitPolicyCreditLimit = async (e) => {
+    e.preventDefault();
+    const cleaned = policyInitUser.trim();
+    if (!cleaned) return;
+    const result = await executeAdminPost(
+      '/api/admin/web3/policy-credit-init',
+      { username: cleaned },
+      `Límite de compromiso RED inicializado por política vigente para ${cleaned}`
+    );
+    if (result?.success) {
+      setPolicyInitUser('');
+    }
+  };
+
+  // 1. Asignar Límite de Crédito (Excepción individual)
   const handleSetCreditLimit = (e) => {
     e.preventDefault();
     if (!creditLimitWallet || !creditLimitAmount) return;
@@ -581,6 +604,32 @@ export default function AdminWeb3Panel() {
         <div className={styles.actionsGrid}>
 <ContractConfiguration onUpdated={fetchStatus} />
 <IdentityDocumentReview />
+
+          {/* Inicializar Límite de Compromiso RED por Política Oficial (sin excepción manual) */}
+          <div className={styles.actionPanel}>
+            <h3 className={styles.actionPanelTitle}>⚖️ Inicializar Límite de Compromiso RED por Política</h3>
+            <p className={styles.actionPanelDesc}>
+              Aplica on-chain el límite calculado por la política vigente sin crear una excepción manual. Recomendado para activar usuarios tras KYC o migraciones a V6.
+            </p>
+            <form onSubmit={handleInitPolicyCreditLimit}>
+              <div className={styles.formGroup}>
+                <label className={styles.formLabel} htmlFor="policy-init-user">Nombre de usuario</label>
+                <input
+                  id="policy-init-user"
+                  type="text"
+                  placeholder="Nombre de usuario"
+                  value={policyInitUser}
+                  onChange={(e) => setPolicyInitUser(e.target.value)}
+                  disabled={actionLoading}
+                  className={styles.formInput}
+                  required
+                />
+              </div>
+              <button type="submit" disabled={actionLoading || loadingStatus || !statusData} className={styles.submitBtn}>
+                {actionLoading ? 'Procesando...' : 'Preparar y Firmar por Política'}
+              </button>
+            </form>
+          </div>
 
           {/* Asignar Límite de Crédito */}
           <div className={styles.actionPanel}>

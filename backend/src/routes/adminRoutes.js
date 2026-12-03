@@ -176,8 +176,9 @@ router.get('/web3/operations/:id', async(req,res)=>{
 });
 router.get('/web3/configuration', contractAdmin.getConfiguration);
 router.get('/web3/identity', (req,res,next) => {
+    res.set('Cache-Control','no-store');
     req.body = {username:req.query.username};
-    return contractAdmin.resolveUser(req,res,()=>res.json({success:true,username:req.targetUser.username,walletAddress:req.targetUser.web3_wallet_address}));
+    return contractAdmin.resolveUser(req,res,()=>res.json({success:true,userId:req.targetUser.id,username:req.targetUser.username,walletAddress:req.targetUser.web3_wallet_address}));
 });
 // The contract owner signs in their own wallet. The administrative session
 // authorizes the request; only a matching, confirmed chain transaction applies it.
