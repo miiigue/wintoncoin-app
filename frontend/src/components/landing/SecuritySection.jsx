@@ -16,7 +16,6 @@ function SecuritySection() {
           <h2>
             Seguridad y Transparencia <span className="text-green">Verificable</span>
           </h2>
-          <p>Reglas registradas y verificables en blockchain, sujetas a auditoría y a los riesgos técnicos informados.</p>
         </div>
 
         <div className="security-grid">
@@ -58,7 +57,7 @@ function SecuritySection() {
                 </div>
               </div>
               <p>
-                El diseño pareado y los controles del protocolo buscan reducir desequilibrios y dificultar abusos; no eliminan todos los riesgos técnicos, económicos o de mercado.
+                Acaparar tokens BLUE solo logra financiar los compromisos (RED) de la comunidad, dificultando el drenaje de liquidez y la manipulación del mercado.
               </p>
             </div>
           </div>
