@@ -1950,6 +1950,7 @@ h2 {
         font-size: 0.9rem;
         color: var(--text-secondary);
     }
+}
 
     /* --- Marketplace Galaxy Section --- */
     .marketplace-galaxy {
@@ -3179,35 +3180,11 @@ footer {
     flex-direction: column; /* Dirección vertical */
 }
 
-/* Contenedor específico para la ilustración premium */
-.integrity-visual-container {
-    margin: 2rem 0; /* Separación vertical de 32px */
-    display: flex; /* Flexbox */
-    justify-content: flex-start; /* Alinea a la izquierda en escritorio */
-}
-
-.integrity-visual-container img {
-    width: 100%;
-    max-width: 480px;
-    height: auto;
-    object-fit: contain;
-    border-radius: 16px;
-    filter: drop-shadow(0 15px 35px rgba(6, 182, 212, 0.25));
-}
-
 /* Ajustes responsivos para tablets y pantallas medianas (Grid a 1 columna) */
 @media (max-width: 992px) {
     .integrity-grid {
         grid-template-columns: 1fr; /* Pasa a 1 columna vertical */
         gap: 3rem; /* Reduce la separación a 48px */
-    }
-    
-    .integrity-visual-container {
-        justify-content: center; /* Centra la ilustración en tabletas y móviles */
-    }
-    
-    .integrity-visual-container img {
-        max-width: 320px; /* Limita el ancho de la ilustración en móviles */
     }
 }
 
@@ -3537,6 +3514,4 @@ footer {
     .careers-landing-section {
         padding: 60px 0;
     }
-}
-/* Cierre del bloque responsive iniciado para las nuevas secciones. */
 }
