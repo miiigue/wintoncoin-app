@@ -167,6 +167,82 @@ async function retryIssue(pool, version, user) {
 }
 
 /**
+ * Captura de forma inmutable (antes de invocar operaciones asíncronas) la billetera vigente y el
+ * `smart_account_state` asociado exactamente a esa dirección en `smart_accounts`.
+ * Evita la condición de carrera TOCTOU (CODEX-252): si la billetera del usuario cambia durante el
+ * `await syncCreditLimitOnChain`, nunca se etiqueta la billetera nueva con un resultado anterior.
+ * @param {import('pg').PoolClient} client
+ * @param {number} userId
+ * @returns {Promise<{ wallet_address: string, smart_account_state: string } | null>}
+ */
+async function readUserEvaluationSnapshot(client, userId) {
+    const stateRow = (await client.query(`
+        SELECT LOWER(u.web3_wallet_address) AS wallet_address,
+               COALESCE(
+                   (
+                       SELECT sa.state
+                       FROM account_identities ai
+                       JOIN smart_accounts sa ON sa.identity_id = ai.id
+                       WHERE ai.user_id = u.id
+                         AND sa.address = LOWER(u.web3_wallet_address)
+                       ORDER BY CASE sa.state
+                           WHEN 'active' THEN 0
+                           WHEN 'deployed' THEN 1
+                           WHEN 'prepared' THEN 2
+                           ELSE 3
+                       END, sa.created_at DESC
+                       LIMIT 1
+                   ),
+                   'none'
+               ) AS smart_account_state
+        FROM users u
+        WHERE u.id = $1
+    `, [userId])).rows[0];
+
+    if (!stateRow?.wallet_address) return null;
+    return {
+        wallet_address: stateRow.wallet_address,
+        smart_account_state: stateRow.smart_account_state || 'none'
+    };
+}
+
+/**
+ * Registra de forma durable la evaluación completada de una cuenta para una versión de política RED,
+ * utilizando exclusivamente el snapshot capturado ANTES de la evaluación (o la billetera explícita
+ * devuelta por el scorer). Jamás relee `users.web3_wallet_address` tras el `await` cuando se provee
+ * snapshot (cierre TOCTOU CODEX-252).
+ * @param {import('pg').PoolClient} client
+ * @param {number} versionId
+ * @param {number} userId
+ * @param {string} outcome
+ * @param {{ wallet_address?: string, smart_account_state?: string } | null} [preSnapshot]
+ */
+async function recordEvaluation(client, versionId, userId, outcome = 'skipped', preSnapshot = undefined) {
+    const stateRow = preSnapshot !== undefined
+        ? preSnapshot
+        : await readUserEvaluationSnapshot(client, userId);
+
+    if (!stateRow?.wallet_address) return;
+
+    await client.query(`
+        INSERT INTO credit_policy_evaluations(
+            version_id, user_id, wallet_address, smart_account_state, outcome, evaluated_at
+        ) VALUES($1, $2, $3, $4, $5, NOW())
+        ON CONFLICT(version_id, user_id) DO UPDATE SET
+            wallet_address = EXCLUDED.wallet_address,
+            smart_account_state = EXCLUDED.smart_account_state,
+            outcome = EXCLUDED.outcome,
+            evaluated_at = NOW()
+    `, [
+        versionId,
+        userId,
+        String(stateRow.wallet_address).toLowerCase(),
+        stateRow.smart_account_state || 'none',
+        String(outcome || 'skipped').slice(0, 120)
+    ]);
+}
+
+/**
  * Encola de forma durable la sincronización de política RED para un usuario específico
  * (ej. al activar una billetera nueva o recuperar una cuenta ya activa sin perfil on-chain).
  * Se ejecuta dentro de la misma transacción SQL del llamador para garantizar atomicidad.
@@ -272,8 +348,19 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
 
             if (!wait) {
                 try {
+                    const preSnapshot = await readUserEvaluationSnapshot(client, issue.user_id);
                     const result = await scoreService.syncCreditLimitOnChain(issue.user_id);
                     if (result?.skipped) {
+                        const evalSnapshot = result.walletAddress
+                            ? {
+                                wallet_address: String(result.walletAddress).toLowerCase(),
+                                smart_account_state:
+                                    preSnapshot && preSnapshot.wallet_address === String(result.walletAddress).toLowerCase()
+                                        ? preSnapshot.smart_account_state
+                                        : 'none'
+                            }
+                            : preSnapshot;
+                        await recordEvaluation(client, job.version_id, issue.user_id, result.reason || 'skipped', evalSnapshot);
                         await client.query(
                             "UPDATE credit_policy_issues SET status = 'resolved', retry_requested = FALSE, updated_at = NOW() WHERE version_id = $1 AND user_id = $2",
                             [job.version_id, issue.user_id]
@@ -297,8 +384,10 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
             }
         }
 
-        // 3. Si el job principal ya culminó su recorrido inicial, recuperar cuentas ya activadas sin política aplicada
-        //    y verificar si todas las incidencias están resueltas.
+        // 3. Si el job principal ya culminó su recorrido inicial, recuperar cuentas activas que aún
+        //    no fueron evaluadas en estado 'active' para esta versión ni tienen incidencia u operación
+        //    crediticia vigente. No depende de fechas mutables (`updated_at` / `backup_confirmed_at`),
+        //    por lo que múltiples lotes `LIMIT 5` y activaciones tardías conservan 100% de cobertura (CODEX-249).
         if (job.state !== 'pending') {
             if (!issue) {
                 const unassigned = await client.query(`
@@ -310,7 +399,14 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
                       AND u.red_credit_limit_override IS NULL
                       AND NOT EXISTS (
                           SELECT 1 FROM credit_policy_issues i
-                          WHERE i.version_id = $1 AND i.user_id = u.id
+                          WHERE i.version_id = $1 AND i.user_id = u.id AND i.status <> 'resolved'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM credit_policy_evaluations e
+                          WHERE e.version_id = $1
+                            AND e.user_id = u.id
+                            AND e.wallet_address = LOWER(u.web3_wallet_address)
+                            AND e.smart_account_state = 'active'
                       )
                       AND NOT EXISTS (
                           SELECT 1 FROM chain_operations o
@@ -337,9 +433,26 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
         // 4. Procesar el cursor secuencial de cuentas ordinarias
         let cursor = job.cursor_id;
         if (job.operation_id) {
-            const op = (await client.query('SELECT state FROM chain_operations WHERE id = $1', [job.operation_id])).rows[0];
+            const op = (await client.query('SELECT state, resource_key FROM chain_operations WHERE id = $1', [job.operation_id])).rows[0];
             if (['pending', 'prepared'].includes(op?.state)) return;
-            if (op?.state !== 'confirmed') {
+            if (op?.state === 'confirmed' && job.pending_user_id) {
+                const opWallet = typeof op.resource_key === 'string' && op.resource_key.startsWith('credit:')
+                    ? op.resource_key.slice('credit:'.length).toLowerCase()
+                    : null;
+                if (opWallet) {
+                    const saStateRow = (await client.query(`
+                        SELECT sa.state
+                        FROM account_identities ai
+                        JOIN smart_accounts sa ON sa.identity_id = ai.id
+                        WHERE ai.user_id = $1 AND sa.address = $2
+                        LIMIT 1
+                    `, [job.pending_user_id, opWallet])).rows[0];
+                    await recordEvaluation(client, job.version_id, job.pending_user_id, 'confirmed', {
+                        wallet_address: opWallet,
+                        smart_account_state: saStateRow?.state || 'none'
+                    });
+                }
+            } else if (op?.state !== 'confirmed') {
                 await recordIssue(
                     client,
                     job.version_id,
@@ -378,6 +491,7 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
 
         // 6. Ejecutar sincronización de límite on-chain
         try {
+            const preSnapshot = await readUserEvaluationSnapshot(client, user.id);
             const result = await scoreService.syncCreditLimitOnChain(user.id);
             if (result?.operationId) {
                 await client.query(
@@ -386,6 +500,16 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
                 );
                 return;
             } else if (result?.skipped) {
+                const evalSnapshot = result.walletAddress
+                    ? {
+                        wallet_address: String(result.walletAddress).toLowerCase(),
+                        smart_account_state:
+                            preSnapshot && preSnapshot.wallet_address === String(result.walletAddress).toLowerCase()
+                                ? preSnapshot.smart_account_state
+                                : 'none'
+                    }
+                    : preSnapshot;
+                await recordEvaluation(client, job.version_id, user.id, result.reason || 'skipped', evalSnapshot);
                 await client.query(
                     'UPDATE credit_policy_jobs SET cursor_id = $2, updated_at = NOW() WHERE version_id = $1',
                     [job.version_id, user.id]
@@ -409,4 +533,4 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
     });
 }
 
-module.exports = { savePolicy, tick, retryIssue, recordIssue, enqueueUserSync };
+module.exports = { savePolicy, tick, retryIssue, recordIssue, readUserEvaluationSnapshot, recordEvaluation, enqueueUserSync };

@@ -108,11 +108,102 @@ jobs:
           fi
           grep -Eq '37 passing' postgres-integration-results.log
 
+      - name: Run 10 adversarial credit policy recovery PostgreSQL scenarios (CODEX-250/252)
+        working-directory: web3-contracts
+        run: |
+          set -euo pipefail
+          npx hardhat test test/CreditPolicyRecoveryPG.test.js \
+            2>&1 | tee credit-policy-recovery-pg-results.log
+          if grep -Eq '[1-9][0-9]* pending' credit-policy-recovery-pg-results.log; then
+            echo 'CreditPolicyRecoveryPG scenarios were skipped.' >&2
+            exit 1
+          fi
+          grep -Eq '10 passing' credit-policy-recovery-pg-results.log
+
       - name: Preserve failure evidence
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: demo-web3-postgres-${{ github.run_id }}
-          path: web3-contracts/postgres-integration-results.log
+          path: |
+            web3-contracts/postgres-integration-results.log
+            web3-contracts/credit-policy-recovery-pg-results.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  v6-concurrency-pg:
+    name: V6 concurrent publication capacity (32/32, 0 skipped - CODEX-251)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WINTON_LOCAL_PG_TEST: '1'
+      PGHOST: 127.0.0.1
+      PGPORT: '55471'
+      PGUSER: v6test
+      PGPASSWORD: demo-ci-v6-disposable-password
+      PGDATABASE: postgres
+      NODE_ENV: test
+      JWT_SECRET: ci-test-jwt-secret-isolated
+      ADMIN_SECRET_KEY: ci-test-admin-secret-isolated
+      ENCRYPTION_SECRET: 12345678901234567890123456789012
+      OTP_SECRET: ci-test-otp-secret-isolated
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: v6test
+          POSTGRES_PASSWORD: demo-ci-v6-disposable-password
+          POSTGRES_DB: postgres
+          PGDATA: /var/lib/postgresql/data/v6-pg-isolated
+        ports:
+          - 55471:5432
+        options: >-
+          --health-cmd "pg_isready -U v6test -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout Demo candidate
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+
+      - name: Install locked dependencies
+        run: |
+          npm ci --ignore-scripts
+          npm --prefix backend ci --ignore-scripts
+
+      - name: Verify disposable v6-pg-isolated identity
+        run: |
+          set -euo pipefail
+          test "$WINTON_LOCAL_PG_TEST" = "1"
+          test "$(psql -Atqc 'SHOW data_directory')" = "/var/lib/postgresql/data/v6-pg-isolated"
+
+      - name: Run v6CreditAndPublication with 20 concurrent minor publications (0 skipped)
+        run: |
+          set -euo pipefail
+          npx --prefix backend jest backend/__tests__/v6CreditAndPublication.test.js --runInBand \
+            2>&1 | tee v6-concurrency-results.log
+          if grep -Eq '[1-9][0-9]* skipped' v6-concurrency-results.log; then
+            echo 'v6CreditAndPublication had skipped tests.' >&2
+            exit 1
+          fi
+          grep -Eq '32 passed, 32 total' v6-concurrency-results.log
+
+      - name: Preserve concurrency failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-v6-concurrency-pg-${{ github.run_id }}
+          path: v6-concurrency-results.log
           if-no-files-found: ignore
           retention-days: 14

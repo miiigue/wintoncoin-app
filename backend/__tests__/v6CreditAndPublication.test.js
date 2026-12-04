@@ -137,6 +137,41 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
         expect(queries.some(q => q.sql.includes('INSERT INTO credit_policy_issues') && q.params[1] === 7 && q.params[2] === 'ACTIVE_WALLET_POLICY_RECOVERY')).toBe(true);
     });
 
+    test('creditPolicyJobs.tick usa credit_policy_evaluations (sin fronteras de fecha mutable) y recordEvaluation guarda smart_account_state real (CODEX-249)', async () => {
+        const queries = [];
+        const client = {
+            query: jest.fn(async (sql, params) => {
+                queries.push({ sql, params });
+                if (sql.includes('SELECT LOWER(u.web3_wallet_address) AS wallet_address')) {
+                    return { rows: [{ wallet_address: '0xabc0000000000000000000000000000000000001', smart_account_state: 'active' }], rowCount: 1 };
+                }
+                if (sql.includes('SELECT * FROM credit_policy_jobs')) {
+                    return { rows: [{ version_id: 3, state: 'complete', cursor_id: 2 }], rowCount: 1 };
+                }
+                return { rows: [], rowCount: 0 };
+            })
+        };
+        jest.doMock('../src/services/chainOperationStore', () => ({
+            locked: jest.fn(async (_pool, _key, fn) => fn(client))
+        }));
+        const { tick, recordEvaluation } = require('../src/services/creditPolicyJobs');
+        await recordEvaluation(client, 3, 2, 'already_current');
+        const evalInsert = queries.find(q => q.sql.includes('INSERT INTO credit_policy_evaluations'));
+        expect(evalInsert).toBeDefined();
+        expect(evalInsert.params).toEqual([3, 2, '0xabc0000000000000000000000000000000000001', 'active', 'already_current']);
+
+        const scoreService = { syncCreditLimitOnChain: jest.fn() };
+        await tick({}, scoreService, { writeGate: { operationalStatus: async () => ({ enabled: true }) } });
+
+        const recoveryQuery = queries.find(q => q.sql.includes("sa.state = 'active'"));
+        expect(recoveryQuery).toBeDefined();
+        expect(recoveryQuery.sql).toContain('FROM credit_policy_evaluations e');
+        expect(recoveryQuery.sql).toContain("e.smart_account_state = 'active'");
+        expect(recoveryQuery.sql).not.toContain('backup_confirmed_at');
+        expect(recoveryQuery.params).toEqual([3]);
+        expect(scoreService.syncCreditLimitOnChain).not.toHaveBeenCalled();
+    });
+
     test('chainOperationStore.advanceLocked al confirmar proyección kyc=true encola de forma durable al usuario y a su referente', async () => {
         jest.dontMock('../src/services/chainOperationStore');
         const enqueueSpy = jest.fn(async () => ({ versionId: 1 }));

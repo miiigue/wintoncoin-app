@@ -34,6 +34,7 @@ function safeRunner(safe,owner,executor) {
   await require('../../backend/migrations/117_payment_recovery_controls').up(pool);
   await require('../../backend/migrations/119_credit_policy_exponential_backoff').up(pool);
   await require('../../backend/migrations/121_recoverable_accounts').up(pool);
+  await require('../../backend/migrations/133_credit_policy_evaluations').up(pool);
   for(const [key,value] of Object.entries({gas_sponsor_enabled:'true',gas_sponsor_daily_user_operations:'100',gas_sponsor_daily_budget_wei:ethers.parseEther('100').toString(),gas_sponsor_max_topup_wei:ethers.parseEther('.1').toString()}))await pool.query('UPDATE app_settings SET setting_value=$2 WHERE setting_key=$1',[key,value]);
   f=await fixture();
   async function deploy(name){const a=safeArtifact(name);return (await new ethers.ContractFactory(a.abi,a.bytecode,f.owner).deploy()).waitForDeployment();}
