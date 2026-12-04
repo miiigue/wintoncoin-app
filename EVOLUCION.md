@@ -13,6 +13,15 @@ Para el detalle “tipo release”, ver `CHANGELOG.md`.
 - **Evidencia**: commits (hash corto) que anclan cada cambio al historial real.
 - **Impacto**: qué problema resolvió y qué habilita hacer.
 
+### 2026-12-04 — Landing Hero: Nueva Propuesta de Valor (Pago con BLUE al Instante y Compromiso en RED)
+* **Contexto de Producto y Comunicación**:
+  - Se reemplazó el titular y subtítulo previos del Hero (`¿Necesitas ayuda y no tienes dinero?` / `tu capacidad de cumplir promesas es tu moneda...`) por un mensaje directo sobre cómo funciona el pago instantáneo con tokens BLUE respaldado por un compromiso en tokens RED.
+* **Cambios Implementados (Paridad React + HTML Estático + Responsividad)**:
+  - **`frontend/src/components/landing/HeroSection.jsx`**, **`frontend/index.html`** y **`frontend/landing-legacy.html`**: Actualizados `h1.hero-title`, `p.hero-subtitle` y añadida la lista destacada `ul.hero-key-points` con las dos claves: `No necesitas dinero` y `Tampoco necesitas tokens BLUE al momento de pagar`.
+  - **`frontend/landing.css`**: Definidas globalmente las clases semánticas `.text-blue` y `.text-red`, además de `.hero-key-points` y `.hero-key-check` con alineación responsiva para escritorio y móviles (`<= 768px`).
+* **Impacto**:
+  - Claridad inmediata para nuevos visitantes sobre la ausencia de requisito de dinero fiduciario o saldo BLUE previo al momento de pagar.
+
 ### 2026-11-21 — Tarjetas de Saldo Abren la Billetera Web3 y Retiro del Estado de Cuenta Legado
 * **Diagnóstico**:
   - Las tarjetas `LIQUIDEZ` y `TU COMPROMISO` del Dashboard navegaban a `estado-cuenta.html`, una vista vanilla obsoleta (sin migrar a React) que duplicaba información ya presente en la Billetera Web3.

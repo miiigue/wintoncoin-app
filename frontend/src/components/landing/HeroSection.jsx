@@ -18,14 +18,28 @@ function HeroSection() {
           <div className="badge-new">
             <span className="pulse"></span> Ecosistema Colaborativo
           </div>
+          {/* Propuesta de valor principal actualizada: pago instantáneo en BLUE respaldado por compromiso en RED */}
           <h1 className="hero-title">
-            ¿Necesitas ayuda y <span className="gradient-text">no tienes dinero?</span>
+            ¿Necesitas pagar pero <span className="gradient-text">no tienes dinero?</span>
           </h1>
           <p className="hero-subtitle">
-            En WintonCoin, tu capacidad de cumplir promesas es tu moneda.
-            Solicita servicios y paga con <span className="text-blue">BLUE</span> sin necesidad de dinero,
-            respaldando el intercambio con tu <span className="text-red">Compromiso (RED)</span>.
+            En WintonCoin pagas con tokens <span className="text-blue">BLUE</span> al instante y
+            quedas con un compromiso en tokens <span className="text-red">RED</span> que después
+            cancelas trabajando o ayudando a otros miembros de la comunidad.
           </p>
+          {/* Pilares clave de accesibilidad inmediata (sin liquidez fiduciaria ni saldo previo requerido) */}
+          <ul className="hero-key-points">
+            <li>
+              <span className="hero-key-check" aria-hidden="true">✓</span>
+              <span>No necesitas dinero</span>
+            </li>
+            <li>
+              <span className="hero-key-check" aria-hidden="true">✓</span>
+              <span>
+                Tampoco necesitas tokens <span className="text-blue">BLUE</span> al momento de pagar
+              </span>
+            </li>
+          </ul>
           <div className="cta-group">
             <Link to="/login" className="btn-primary">
               Iniciar Sesión <span className="arrow">→</span>
