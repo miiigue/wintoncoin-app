@@ -137,14 +137,39 @@ router.post('/web3/v6-mode/prepare', web3RpcLimiter, async(req,res)=>{
     res.set('Cache-Control','no-store');
     let provider;
     try { provider=require('../services/chainDeployment').provider(); res.json(await require('../services/v6ModeGovernance').prepare({pool:require('../config/db'),provider})); }
-    catch(e) { res.status(e.status||503).json({success:false,message:e.status?e.message:'No se pudo preparar la operación V6.'}); }
+    catch(e) {
+        const payload={success:false,message:e.status?e.message:'No se pudo preparar la operación V6.'};
+        if(e.code)payload.code=String(e.code);
+        if(e.operationId)payload.operationId=String(e.operationId);
+        if(e.state)payload.state=String(e.state);
+        res.status(e.status||503).json(payload);
+    }
+    finally { if(provider) provider.destroy(); }
+});
+router.get('/web3/v6-mode/operation/:operationId', web3RpcLimiter, async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    let provider;
+    try { provider=require('../services/chainDeployment').provider(); res.json(await require('../services/v6ModeGovernance').inspectOperation({pool:require('../config/db'),provider,operationId:req.params.operationId})); }
+    catch(e) {
+        const payload={success:false,message:e.status?e.message:'No se pudo consultar la operación V6.'};
+        if(e.code)payload.code=String(e.code);
+        if(e.state)payload.state=String(e.state);
+        res.status(e.status||503).json(payload);
+    }
     finally { if(provider) provider.destroy(); }
 });
 router.post('/web3/v6-mode/confirm', web3RpcLimiter, async(req,res)=>{
     res.set('Cache-Control','no-store');
     let provider;
     try { provider=require('../services/chainDeployment').provider(); res.json(await require('../services/v6ModeGovernance').confirm({pool:require('../config/db'),provider,operationId:req.body?.operationId,txHash:req.body?.txHash})); }
-    catch(e) { res.status(e.status||503).json({success:false,message:e.status?e.message:'No se pudo verificar la operación V6.'}); }
+    catch(e) {
+        const payload={success:false,message:e.status?e.message:'No se pudo verificar la operación V6.'};
+        if(e.code)payload.code=String(e.code);
+        if(e.state)payload.state=String(e.state);
+        if(e.operationId)payload.operationId=String(e.operationId);
+        if(typeof e.suiteMatches==='boolean')payload.suiteMatches=e.suiteMatches;
+        res.status(e.status||503).json(payload);
+    }
     finally { if(provider) provider.destroy(); }
 });
 router.get('/web3/v6-candidate', web3RpcLimiter, async(req,res)=>{

@@ -35,3 +35,119 @@ test('consulta permite firmar solo si readiness está congelada',async()=>{const
 test('confirmación rechaza identificadores inválidos sin consultar DB ni RPC', async()=>{
   await assert.rejects(governance.confirm({pool:{},provider:{},operationId:'bad',txHash:'bad'}),/Referencia inválida/);
 });
+
+// === Pruebas CODEX-244 / CODEX-245: persistencia pending, anti doble firma, rejectSignature e inspectOperation ===
+test('CODEX-245 P1: confirm pendiente persiste state=pending + txHash y bloquea 409 en prepare de segunda pestaña', async () => {
+  const { state, provider } = setup();
+  const dbRow = { id: operationId, kind: 'v6-owner:normal', chain_id: '11155420', sender: owner.toLowerCase(), payload: { to: target, data }, state: 'prepared', steps: [] };
+  const pool = {
+    query: async (sql, params) => {
+      if (sql.startsWith('SELECT id')) {
+        return ['prepared', 'pending', 'conflict'].includes(dbRow.state) ? { rowCount: 1, rows: [dbRow] } : { rowCount: 0, rows: [] };
+      }
+      if (sql.includes("SET state='pending'")) {
+        dbRow.state = 'pending';
+        dbRow.steps = JSON.parse(params[1]);
+        return { rowCount: 1, rows: [{ id: dbRow.id }] };
+      }
+      return { rowCount: 1, rows: [] };
+    }
+  };
+  const pendingProvider = {
+    ...provider,
+    getTransaction: async () => ({ from: owner, to: target, data, value: 0n, chainId: 11155420n }),
+    getTransactionReceipt: async () => null
+  };
+  class LiveStore {
+    async prepare() { throw new Error('No debe preparar segunda firma mientras TX sigue en vuelo'); }
+    async get() { return { ...dbRow }; }
+  }
+  const gov = governance.createGovernance({ readiness: async () => state.c, ContractClass: class { async owner() { return owner; } }, Store: LiveStore, lock: async (_p, _k, fn) => fn(pool) });
+
+  const conf = await gov.confirm({ pool, provider: pendingProvider, operationId, txHash });
+  assert.equal(conf.pending, true);
+  assert.equal(conf.state, 'pending');
+  assert.equal(dbRow.state, 'pending');
+  assert.equal(dbRow.steps[0].hash, txHash.toLowerCase());
+
+  // Segunda pestaña intenta prepare() -> BLOQUEADO 409 con operationId y txHash
+  await assert.rejects(
+    gov.prepare({ pool, provider: pendingProvider }),
+    (err) => err.status === 409 && err.code === 'V6_MODE_OPERATION_ACTIVE' && err.operationId === operationId && err.txHash === txHash.toLowerCase()
+  );
+});
+
+test('CODEX-245 P1: caída post-envío/prerregistro (prepared con steps=[]) bloquea 409 en segunda pestaña sin reautorizar firma', async () => {
+  const { state, provider } = setup();
+  const preparedRow = { id: operationId, state: 'prepared', sender: owner.toLowerCase(), payload: { to: target, data }, steps: [] };
+  const pool = {
+    query: async (sql) => (sql.startsWith('SELECT id') ? { rowCount: 1, rows: [preparedRow] } : { rowCount: 1, rows: [] })
+  };
+  const gov = governance.createGovernance({ readiness: async () => state.c, ContractClass: class { async owner() { return owner; } }, Store: class {}, lock: async (_p, _k, fn) => fn(pool) });
+  await assert.rejects(
+    gov.prepare({ pool, provider }),
+    (err) => err.status === 409 && err.code === 'V6_MODE_OPERATION_ACTIVE' && err.operationId === operationId && err.state === 'prepared'
+  );
+});
+
+test('CODEX-245 P1: fila de suite antigua (prepared o pending/conflict) bloquea 409 sin abandonarla silenciosamente', async () => {
+  const { state, provider } = setup();
+  const oldController = '0x3333333333333333333333333333333333333333';
+  const oldOpId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  for (const oldState of ['prepared', 'pending', 'conflict']) {
+    const pool = {
+      query: async (sql) => {
+        if (sql.startsWith('SELECT id')) {
+          return { rowCount: 1, rows: [{ id: oldOpId, state: oldState, sender: owner.toLowerCase(), payload: { to: oldController, data }, steps: [] }] };
+        }
+        throw new Error('No debe modificar ni abandonar fila de suite antigua automáticamente');
+      }
+    };
+    const gov = governance.createGovernance({ readiness: async () => state.c, ContractClass: class { async owner() { return owner; } }, Store: class {}, lock: async (_p, _k, fn) => fn(pool) });
+    await assert.rejects(
+      gov.prepare({ pool, provider }),
+      (err) => err.status === 409 && err.code === 'SUPERSEDED_SUITE_RECONCILIATION_REQUIRED' && err.operationId === oldOpId && err.state === oldState
+    );
+  }
+});
+
+test('CODEX-244: inspectOperation distingue suite actual, suite anterior reemplazada y not_found sin borrar evidencia', async () => {
+  const { state, provider } = setup();
+  const oldController = '0x3333333333333333333333333333333333333333';
+  const oldOpId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  const missingOpId = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  const storeRows = {
+    [operationId]: { id: operationId, kind: 'v6-owner:normal', chain_id: '11155420', state: 'prepared', payload: { to: target, data }, steps: [] },
+    [oldOpId]: { id: oldOpId, kind: 'v6-owner:normal', chain_id: '11155420', state: 'abandoned', payload: { to: oldController, data }, steps: [{ hash: txHash }] }
+  };
+  class InspectStore {
+    async get(id) {
+      if (!storeRows[id]) throw Object.assign(new Error('No encontrado'), { status: 404 });
+      return storeRows[id];
+    }
+  }
+  const gov = governance.createGovernance({ readiness: async () => state.c, Store: InspectStore });
+
+  const cur = await gov.inspectOperation({ pool: {}, provider, operationId });
+  assert.equal(cur.resolution, 'active_current_suite');
+  assert.equal(cur.suiteMatches, true);
+  assert.equal(cur.scope, target.toLowerCase());
+
+  const sup = await gov.inspectOperation({ pool: {}, provider, operationId: oldOpId });
+  assert.equal(sup.resolution, 'superseded_suite');
+  assert.equal(sup.suiteMatches, false);
+  assert.equal(sup.targetController, oldController.toLowerCase());
+
+  const nf = await gov.inspectOperation({ pool: {}, provider, operationId: missingOpId });
+  assert.equal(nf.resolution, 'not_found');
+  assert.equal(nf.suiteMatches, null);
+});
+
+test('CODEX-244: confirm devuelve error estructurado SUPERSEDED_SUITE cuando cambia ProtocolModeController', async () => {
+  const { api, pool, provider, row } = setup();
+  row.payload = { to: '0x3333333333333333333333333333333333333333', data };
+  await assert.rejects(
+    api.confirm({ pool, provider, operationId, txHash }),
+    (err) => err.status === 409 && err.code === 'SUPERSEDED_SUITE' && err.suiteMatches === false
+  );
+});

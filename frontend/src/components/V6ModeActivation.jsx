@@ -1,6 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrowserProvider, Contract, Interface, getAddress } from 'ethers';
 import { getApiUrl } from '../modules/config.js';
+import {
+  PENDING_STORAGE_KEY,
+  ARCHIVED_STORAGE_KEY,
+  readValidReference,
+  deriveCandidateScope,
+  resolveStoredPendingReference,
+  evaluateRecoverError,
+  runV6Activation
+} from '../modules/v6ModeActivationState.js';
 
 // The backend must explicitly advertise readiness after validating Demo,
 // prelaunch policy, the pinned candidate and the owner. Absence fails closed.
@@ -8,13 +17,49 @@ export default function V6ModeActivation({ candidate, onVerified }) {
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [pending, setPending] = useState(() => {
-    try { return JSON.parse(window.sessionStorage.getItem('winton_v6_demo_pending') || 'null'); }
-    catch { return null; }
-  });
+  const [pending, setPending] = useState(() => readValidReference(window.sessionStorage, PENDING_STORAGE_KEY));
+  const [archived, setArchived] = useState(() => readValidReference(window.sessionStorage, ARCHIVED_STORAGE_KEY));
   const demo = ['demo.wintoncoin.com', 'www.demo.wintoncoin.com'].includes(window.location.hostname);
+  const candidateScope = deriveCandidateScope(candidate);
   const ready = demo && candidate?.configured === true && candidate?.mode === 'PRELAUNCH_FROZEN'
     && candidate?.activationReady === true && candidate?.chainId === '11155420';
+
+  async function inspectOperationOnServer(operationId) {
+    const response = await fetch(`${getApiUrl()}/api/admin/web3/v6-mode/operation/${encodeURIComponent(operationId)}`, {
+      method: 'GET', credentials: 'include', cache: 'no-store'
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.success !== true) {
+      const err = new Error(result.message || 'No se pudo consultar la operación en el servidor.');
+      err.status = response.status;
+      err.code = result.code || null;
+      err.state = result.state || null;
+      throw err;
+    }
+    return result;
+  }
+
+  // Resolución autorizada en servidor para referencias legacy (sin scope) o de suite distinta.
+  // Jamás borra una referencia sin verificación estructurada del backend (`CODEX-244`).
+  useEffect(() => {
+    if (!demo || !pending || !candidateScope) return;
+    if (pending.scope && pending.scope === candidateScope) return;
+    let cancelled = false;
+    resolveStoredPendingReference({
+      pending,
+      candidateScope,
+      inspectOperation: inspectOperationOnServer,
+      storage: window.sessionStorage
+    }).then((outcome) => {
+      if (cancelled) return;
+      if (outcome.pending !== pending) setPending(outcome.pending);
+      if (outcome.archived) setArchived(outcome.archived);
+      if (outcome.message) setMessage(outcome.message);
+      if (outcome.action === 'cleared_confirmed') onVerified?.();
+    });
+    return () => { cancelled = true; };
+  }, [demo, pending, candidateScope]);
+
   async function post(path, body) {
     const response = await fetch(`${getApiUrl()}/api/admin/web3/v6-mode/${path}`, {
       method: 'POST', credentials: 'include', cache: 'no-store',
@@ -22,14 +67,21 @@ export default function V6ModeActivation({ candidate, onVerified }) {
     });
     const result = await response.json().catch(() => ({}));
     if (result.pending === true) return result;
-    if (!response.ok || result.success !== true) throw new Error(result.message || 'No se pudo verificar la operación.');
+    if (!response.ok || result.success !== true) {
+      const err = new Error(result.message || 'No se pudo verificar la operación.');
+      err.status = response.status;
+      err.code = result.code || null;
+      err.state = result.state || null;
+      if (typeof result.suiteMatches === 'boolean') err.suiteMatches = result.suiteMatches;
+      throw err;
+    }
     return result;
   }
   async function reconcile(reference) {
     const result = await post('confirm', {operationId: reference.operationId, txHash: reference.txHash});
     if (result.pending === true) throw new Error('La operación sigue pendiente de confirmación.');
     if (result.state !== 'confirmed' || result.mode !== 'NORMAL') throw new Error('La operación aún no está confirmada como activa.');
-    window.sessionStorage.removeItem('winton_v6_demo_pending'); setPending(null);
+    window.sessionStorage.removeItem(PENDING_STORAGE_KEY); setPending(null);
     setMessage(`V6 activada y verificada en Demo. Transacción: ${reference.txHash}`);
     setConfirmation(''); onVerified?.();
   }
@@ -37,7 +89,12 @@ export default function V6ModeActivation({ candidate, onVerified }) {
     if (!demo || !pending || busy) return;
     setBusy(true);
     try { await reconcile(pending); }
-    catch (error) { setMessage(`No se pudo confirmar ${pending.txHash}. No repitas la firma. ${error.message}`); }
+    catch (error) {
+      const outcome = evaluateRecoverError({ error, pending, storage: window.sessionStorage });
+      setPending(outcome.pending);
+      if (outcome.archived) setArchived(outcome.archived);
+      setMessage(outcome.message);
+    }
     finally { setBusy(false); }
   }
   async function activate() {
@@ -45,30 +102,38 @@ export default function V6ModeActivation({ candidate, onVerified }) {
     setBusy(true); setMessage('Verificando las condiciones de Demo…');
     let sentHash;
     try {
-      if (!window.ethereum) throw new Error('Conecta la billetera propietaria de Demo.');
-      const prepared = await post('prepare', {});
-      const controller = getAddress(candidate.contracts.ProtocolModeController);
-      if (String(prepared.chainId) !== '11155420' || getAddress(prepared.to) !== controller)
-        throw new Error('La red o el contrato no corresponden al candidato verificado.');
-      const expected = new Interface(['function setMode(uint8)']).encodeFunctionData('setMode', [0]);
-      if (String(prepared.data).toLowerCase() !== expected.toLowerCase()) throw new Error('La operación preparada no corresponde a la activación V6.');
-      if (!prepared.operationId) throw new Error('Falta la referencia de la operación.');
-      const provider = new BrowserProvider(window.ethereum);
-      if (String((await provider.getNetwork()).chainId) !== '11155420') throw new Error('Selecciona Optimism Sepolia en la billetera.');
-      const signer = await provider.getSigner();
-      const owner = await new Contract(controller, ['function owner() view returns(address)', 'function mode() view returns(uint8)'], provider).owner();
-      const currentMode = await new Contract(controller, ['function mode() view returns(uint8)'], provider).mode();
-      if (getAddress(owner) !== getAddress(prepared.owner) || getAddress(owner) !== getAddress(await signer.getAddress()))
-        throw new Error('La billetera conectada no es la propietaria verificada.');
-      if (currentMode !== 1n) throw new Error('El contrato ya no está en Prelanzamiento congelado.');
-      setMessage('Confirma la operación en la billetera propietaria.');
-      const tx = await signer.sendTransaction({ to: controller, data: expected, value: 0n });
-      sentHash = tx.hash;
-      const reference = {operationId: prepared.operationId, txHash: sentHash};
-      setPending(reference);
-      window.sessionStorage.setItem('winton_v6_demo_pending', JSON.stringify(reference));
-      setMessage(`Transacción enviada: ${sentHash}. Verificando; no repitas la firma.`);
-      await reconcile(reference);
+      const expectedData = new Interface(['function setMode(uint8)']).encodeFunctionData('setMode', [0]);
+      const walletClient = window.ethereum ? (() => {
+        const provider = new BrowserProvider(window.ethereum);
+        let cachedSigner = null;
+        const getSigner = async () => {
+          if (!cachedSigner) cachedSigner = await provider.getSigner();
+          return cachedSigner;
+        };
+        return {
+          getChainId: async () => (await provider.getNetwork()).chainId,
+          getSignerAddress: async () => (await getSigner()).getAddress(),
+          getControllerOwner: async (addr) => new Contract(addr, ['function owner() view returns(address)'], provider).owner(),
+          getControllerMode: async (addr) => new Contract(addr, ['function mode() view returns(uint8)'], provider).mode(),
+          sendTransaction: async (txReq) => (await getSigner()).sendTransaction(txReq)
+        };
+      })() : null;
+
+      await runV6Activation({
+        candidate,
+        candidateScope,
+        expectedData,
+        getAddressFn: getAddress,
+        walletClient,
+        post,
+        reconcile,
+        storage: window.sessionStorage,
+        onStatus: setMessage,
+        onPending: (ref) => {
+          sentHash = ref.txHash;
+          setPending(ref);
+        }
+      });
     } catch (error) {
       setMessage(sentHash ? `No se pudo confirmar ${sentHash}. No repitas la firma; consulta su estado. ${error.message}` : error.message);
     } finally { setBusy(false); }
@@ -93,6 +158,7 @@ export default function V6ModeActivation({ candidate, onVerified }) {
     </label>
     <button type="button" onClick={activate} disabled={!ready || busy || !!pending || confirmation !== 'ACTIVAR V6 DEMO'}>Preparar activación V6</button>
     {pending && <p>Operación pendiente: {pending.txHash}. <button type="button" disabled={busy} onClick={recover}>Consultar confirmación</button></p>}
+    {archived && <p style={{ fontSize: '0.8rem', opacity: 0.85 }}>Referencia archivada de suite anterior: <code>{archived.txHash}</code> (ID: <code>{archived.operationId}</code>, estado: {archived.state || 'registrado'}).</p>}
     {message && <p role="status" aria-live="polite">{message}</p>}
   </section>;
 }
