@@ -28,24 +28,21 @@ function SolidarioSection() {
         <div className="solidario-main-flex">
           <div className="causes-mini-grid">
             <div className="cause-mini-pill">
-              <i>🏥</i>
+              <i aria-hidden="true">🏥</i>
               <div className="cause-pill-txt">
-                <strong>Salud y Esperanza</strong>
-                <span>Apoyo médico vital</span>
+                <strong>Apoyo médico vital</strong>
               </div>
             </div>
             <div className="cause-mini-pill">
-              <i>🐾</i>
+              <i aria-hidden="true">🐾</i>
               <div className="cause-pill-txt">
-                <strong>Huellas de Bondad</strong>
-                <span>Rescate animal</span>
+                <strong>Rescate animal</strong>
               </div>
             </div>
             <div className="cause-mini-pill">
-              <i>🎓</i>
+              <i aria-hidden="true">🎓</i>
               <div className="cause-pill-txt">
-                <strong>Futuro Brillante</strong>
-                <span>Educación</span>
+                <strong>Educación</strong>
               </div>
             </div>
           </div>

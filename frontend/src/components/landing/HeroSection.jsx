@@ -25,7 +25,7 @@ function HeroSection() {
           <p className="hero-subtitle">
             En WintonCoin pagas con tokens <span className="text-blue">BLUE</span> al instante y
             quedas con un compromiso en tokens <span className="text-red">RED</span> que después
-            cancelas trabajando o ayudando a otros miembros de la comunidad.
+            cancelas trabajando o ayudando a otros miembros de la comunidad en un lapso de 30 días.
           </p>
           {/* Pilares clave de accesibilidad inmediata (sin liquidez fiduciaria ni saldo previo requerido) */}
           <ul className="hero-key-points">

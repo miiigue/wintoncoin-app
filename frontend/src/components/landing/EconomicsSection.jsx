@@ -15,7 +15,6 @@ function EconomicsSection() {
       <div className="container">
         <div className="section-header">
           <h2>Valor Real</h2>
-          <p>Un sistema diseñado para conservar la contabilidad pareada BLUE/RED.</p>
         </div>
 
         <div className="cards-duo">

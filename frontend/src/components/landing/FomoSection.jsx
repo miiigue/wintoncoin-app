@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 
 /**
  * ============================================================================
- * [WINTONCOIN] - LANDING: FomoSection (Viralidad y controles antifraude)
+ * [WINTONCOIN] - LANDING: FomoSection (Viralidad y Comunidad Orgánica)
  * ============================================================================
- * Sección de conversión para influencers, marketing viral y amortización
- * apoyada por reglas verificables y controles antifraude.
+ * Sección de conversión para creadores, marketing viral y amortización
+ * colaborativa de compromisos en la red.
  * ============================================================================
  */
 function FomoSection() {
@@ -15,7 +15,9 @@ function FomoSection() {
       <div className="container">
         <div className="viral-grid">
           <div className="viral-content">
-            <div className="badge-hot">🔥 ¡LA FIEBRE DEL ORO DIGITAL!</div>
+            <div className="badge-hot">
+              <span aria-hidden="true">🔥</span> ¡LA FIEBRE DEL ORO DIGITAL!
+            </div>
             <h2>
               ¿Sueñas con ser <br />
               <span className="gradient-text-explosive">VIRAL?</span>
@@ -26,15 +28,9 @@ function FomoSection() {
             </p>
             <ul className="viral-benefits">
               <li>
-                <span className="icon">🚀</span>
+                <span className="icon" aria-hidden="true">🚀</span>
                 <span>
                   <strong>Comunidad Orgánica:</strong> Usuarios activos y transparentes participando en la plataforma.
-                </span>
-              </li>
-              <li>
-                <span className="icon">💎</span>
-                <span>
-                  <strong>Validación Antifraude:</strong> Cada interacción es procesada con reglas claras de verificación.
                 </span>
               </li>
             </ul>
@@ -48,11 +44,11 @@ function FomoSection() {
               alt="Influencers WintonCoin Stickman"
               className="viral-hero-img"
             />
-            <div className="float-icon icon-fb">f</div>
-            <div className="float-icon icon-ig">📷</div>
-            <div className="float-icon icon-yt">▶</div>
-            <div className="float-icon icon-tt">🎵</div>
-            <div className="float-icon icon-coin">🪙</div>
+            <div className="float-icon icon-fb" aria-hidden="true">f</div>
+            <div className="float-icon icon-ig" aria-hidden="true">📷</div>
+            <div className="float-icon icon-yt" aria-hidden="true">▶</div>
+            <div className="float-icon icon-tt" aria-hidden="true">🎵</div>
+            <div className="float-icon icon-coin" aria-hidden="true">🪙</div>
           </div>
         </div>
       </div>
