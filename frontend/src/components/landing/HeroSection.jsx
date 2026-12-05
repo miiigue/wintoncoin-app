@@ -19,13 +19,10 @@ function HeroSection() {
             <span className="pulse"></span> Plataforma P2P Descentralizada
           </div>
           <h1 className="hero-title">
-            ¿Necesitas ayuda y <span className="gradient-text">no tienes dinero?</span>
+            ¿Necesitas pagar pero <span className="gradient-text">no tienes dinero?</span>
           </h1>
           <p className="hero-subtitle">
-            En WintonCoin, tu capacidad de cumplir promesas es tu moneda.
-            Solicita servicios y paga con <span className="text-blue">BLUE</span> sin necesidad de dinero,
-            respaldando el intercambio con tu <span className="text-red">Compromiso (RED)</span>.
-            Sin bancos, sin intereses, solo colaboración real.
+            En WintonCoin pagas con tokens <span className="text-blue">BLUE</span> al instante y quedas con un compromiso en tokens <span className="text-red">RED</span> que después cancelas trabajando o ayudando a otros miembros de la comunidad en un lapso de 30 días.
           </p>
           <div className="cta-group">
             <Link to="/login" className="btn-primary">

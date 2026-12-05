@@ -2732,6 +2732,8 @@ footer {
 
 .cause-mini-pill i {
     font-size: 1.5rem;
+    font-style: normal;
+    line-height: 1;
 }
 
 .cause-pill-txt {
