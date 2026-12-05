@@ -67,7 +67,7 @@ function CommunitySection() {
                 gap: '0.5rem',
               }}
             >
-              <span aria-hidden="true">🌍</span> Sin fronteras ni intermediarios
+              Sin fronteras ni intermediarios
             </li>
             <li
               style={{
@@ -79,7 +79,7 @@ function CommunitySection() {
                 gap: '0.5rem',
               }}
             >
-              <span aria-hidden="true">🤝</span> Trabajo colaborativo
+              Trabajo colaborativo
             </li>
             <li
               style={{
@@ -91,7 +91,7 @@ function CommunitySection() {
                 gap: '0.5rem',
               }}
             >
-              <span aria-hidden="true">🛡️</span> Todos somos garantes del compromiso de todos
+              Todos somos garantes del compromiso de todos
             </li>
           </ul>
         </div>
