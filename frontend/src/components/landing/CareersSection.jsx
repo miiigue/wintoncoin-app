@@ -13,9 +13,7 @@ function CareersSection() {
       <div className="container">
         <div className="section-header-center">
           <h2>Únete al equipo</h2>
-          <p>
-            Buscamos personas con ganas de crecer.
-          </p>
+          <p>Buscamos personas con ganas de crecer.</p>
         </div>
         <div className="careers-action-center">
           <a href="trabaja-con-nosotros.html" className="btn-careers-premium">

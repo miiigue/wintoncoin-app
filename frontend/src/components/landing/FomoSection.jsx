@@ -15,7 +15,9 @@ function FomoSection() {
       <div className="container">
         <div className="viral-grid">
           <div className="viral-content">
-            <div className="badge-hot"><span aria-hidden="true">🔥</span> ¡LA FIEBRE DEL ORO DIGITAL!</div>
+            <div className="badge-hot">
+              <span aria-hidden="true">🔥</span> ¡LA FIEBRE DEL ORO DIGITAL!
+            </div>
             <h2>
               ¿Sueñas con ser <br />
               <span className="gradient-text-explosive">VIRAL?</span>
