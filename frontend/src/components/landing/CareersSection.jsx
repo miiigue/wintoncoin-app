@@ -14,8 +14,7 @@ function CareersSection() {
         <div className="section-header-center">
           <h2>Únete al equipo</h2>
           <p>
-            Buscamos personas con ganas de crecer y listos para escalar soluciones humanitarias y
-            financieras reales con impacto mundial.
+            Buscamos personas con ganas de crecer.
           </p>
         </div>
         <div className="careers-action-center">

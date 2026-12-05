@@ -17,7 +17,7 @@ function MarketplaceSection() {
           <h2>
             Un Universo de <span className="gradient-text">Servicios</span>
           </h2>
-          <p>Desde lo cotidiano hasta lo extraordinario. Si puedes imaginarlo, puedes publicarlo.</p>
+          <p>Si puedes imaginarlo, puedes publicarlo.</p>
 
           <div className="tags-cloud">
             <span className="tag tag-large" style={{ '--d': '1s', '--x': '-20px', '--y': '-40px' }}>

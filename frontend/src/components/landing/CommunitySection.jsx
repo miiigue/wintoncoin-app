@@ -42,7 +42,7 @@ function CommunitySection() {
               marginBottom: '2rem',
             }}
           >
-            Imagina un mundo donde pedir ayuda no depende de tu saldo bancario, sino de tu voluntad de ayudar a otros mañana.
+            Imagina un mundo donde pagar no depende de tu saldo bancario, sino de tu voluntad de ayudar a otros mañana.
           </p>
           <ul
             className="check-list"
@@ -66,7 +66,7 @@ function CommunitySection() {
                 gap: '0.5rem',
               }}
             >
-              🤝 Conexiones P2P directas
+              <span aria-hidden="true">🌍</span> Sin fronteras ni intermediarios
             </li>
             <li
               style={{
@@ -78,7 +78,7 @@ function CommunitySection() {
                 gap: '0.5rem',
               }}
             >
-              🌍 Sin fronteras ni intermediarios
+              <span aria-hidden="true">🤝</span> Trabajo colaborativo
             </li>
             <li
               style={{
@@ -90,19 +90,7 @@ function CommunitySection() {
                 gap: '0.5rem',
               }}
             >
-              🤝 Trabajo colaborativo
-            </li>
-            <li
-              style={{
-                margin: 0,
-                fontSize: '1.25rem',
-                fontWeight: 500,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-              }}
-            >
-              ⚡ Sin distinciones
+              <span aria-hidden="true">🛡️</span> Todos somos garantes del compromiso de todos
             </li>
           </ul>
         </div>
