@@ -22,8 +22,8 @@ function CommunitySection() {
           }}
         >
           <h2
+            className="community-title"
             style={{
-              fontSize: '3.5rem',
               fontWeight: 800,
               lineHeight: 1.1,
               marginBottom: '2rem',
@@ -44,6 +44,7 @@ function CommunitySection() {
           >
             Imagina un mundo donde pagar no depende de tu saldo bancario, sino de tu voluntad de ayudar a otros mañana.
           </p>
+
           <ul
             className="check-list"
             style={{

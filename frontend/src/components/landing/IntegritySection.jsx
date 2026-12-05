@@ -23,19 +23,7 @@ function IntegritySection() {
               honestas, trabajadoras y cumplidoras de sus promesas. Si buscas atajos o pretendes
               estafar, este no es tu lugar.
             </p>
-            <div className="integrity-visual-container">
-              <img
-                src="assets/images/landing/integrity_shield.png"
-                alt="Escudo de Integridad WintonCoin"
-                className="rounded-glow-img"
-              />
-            </div>
-            <p className="legal-compliance-note">
-              <strong>Cumplimiento y Seguridad:</strong> Bajo estándares internacionales de
-              seguridad y normativas de prevención de fraude, implementamos verificación de
-              identidad (KYC) y monitoreo inteligente para resguardar la integridad de los tokens y
-              transacciones de nuestra comunidad.
-            </p>
+            {/* Imagen del escudo y nota "Cumplimiento y Seguridad" retiradas a pedido del negocio. */}
           </div>
 
           <div className="integrity-timeline-column">
