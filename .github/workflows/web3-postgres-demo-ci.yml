@@ -9,6 +9,8 @@ on:
     paths:
       - '.github/workflows/web3-postgres-demo-ci.yml'
       - 'backend/migrations/**'
+      - 'backend/src/controllers/**'
+      - 'backend/__tests__/**'
       - 'backend/src/services/**'
       - 'web3-contracts/contracts/**'
       - 'web3-contracts/test/**'
@@ -21,6 +23,8 @@ on:
     paths:
       - '.github/workflows/web3-postgres-demo-ci.yml'
       - 'backend/migrations/**'
+      - 'backend/src/controllers/**'
+      - 'backend/__tests__/**'
       - 'backend/src/services/**'
       - 'web3-contracts/contracts/**'
       - 'web3-contracts/test/**'

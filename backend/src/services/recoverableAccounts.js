@@ -60,7 +60,7 @@ class RecoverableAccounts {
         const existing=await this.status(userId);
         if(existing.account)throw error('La activación ya está preparada. Continúa desde su estado.');
         const id=randomUUID();
-        const options=await generateRegistrationOptions({rpName:'WintonCoin',rpID:rp.rpId,userID:String(userId),userName:user.username,
+        const options=await generateRegistrationOptions({rpName:'WintonCoin',rpID:rp.rpId,userID:Buffer.from(String(userId)),userName:user.username,
             attestationType:'none',supportedAlgorithmIDs:[-7],authenticatorSelection:{residentKey:'required',userVerification:'required'}});
         const payload={options,rp,manifestHash:this.config.hash,legacyPlan,legacyAddress:user.web3_wallet_address?.toLowerCase()||null};
         await this.pool.query("INSERT INTO account_security_challenges(id,user_id,purpose,payload,expires_at) VALUES($1,$2,'register',$3,NOW()+INTERVAL '15 minutes')",[id,userId,JSON.stringify(payload)]);
@@ -83,7 +83,7 @@ class RecoverableAccounts {
             const verification=await verifyRegistrationResponse({response,expectedChallenge:c.payload.options.challenge,
                 expectedOrigin:c.payload.rp.origin,expectedRPID:c.payload.rp.rpId,requireUserVerification:true});
             if(!verification.verified)throw error('No se pudo verificar el dispositivo.');
-            const info=verification.registrationInfo, cose=decodeCredentialPublicKey(info.credentialPublicKey);
+            const info=verification.registrationInfo, cose=decodeCredentialPublicKey(info.credential.publicKey);
             if(cose.get(1)!==2||cose.get(3)!==-7||cose.get(-1)!==1)throw error('El dispositivo no admite el tipo de firma requerido.');
             const coordinates={x:'0x'+Buffer.from(cose.get(-2)).toString('hex'),y:'0x'+Buffer.from(cose.get(-3)).toString('hex')};
             const pc=this.config.contracts;
@@ -96,7 +96,7 @@ class RecoverableAccounts {
             const salt=keccak256(concat([keccak256(initializer),zeroPadValue(toBeHex(nonce),32)]));
             const address=getCreate2Address(pc.factory.address,salt,keccak256(concat([await factory.proxyCreationCode(),zeroPadValue(pc.singleton.address,32)])));
             const identity=await ensureIdentity(client,userId);
-            const passkey={rawId:Buffer.from(info.credentialID).toString('hex'),coordinates,verifierAddress:verifier,rpId:c.payload.rp.rpId,owner};
+            const passkey={rawId:Buffer.from(info.credential.id,'base64url').toString('hex'),coordinates,verifierAddress:verifier,rpId:c.payload.rp.rpId,owner};
             await client.query(`INSERT INTO smart_accounts(identity_id,chain_id,address,passkey,recovery_address,manifest_hash,state,backup_confirmed_at)
                 VALUES($1,$2,$3,$4,$5,$6,'prepared',NOW())`,[identity.id,String(this.config.chainId),address.toLowerCase(),JSON.stringify(passkey),getAddress(recoveryAddress).toLowerCase(),this.config.hash]);
             const plan=[

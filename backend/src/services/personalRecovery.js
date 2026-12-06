@@ -17,7 +17,7 @@ class PersonalRecovery {
   const a=await signing.account(this.pool,userId,this.config.chainId);
   await policy.validateAccount(this.rpc,this.config,a);
   const id=randomUUID();
-  const options=await generateRegistrationOptions({rpName:'WintonCoin',rpID:rp.rpId,userID:String(userId)+':recovery:'+id,userName:'WintonCoin '+userId+' (recuperación)',
+  const options=await generateRegistrationOptions({rpName:'WintonCoin',rpID:rp.rpId,userID:Buffer.from(String(userId)+':recovery:'+id),userName:'WintonCoin '+userId+' (recuperación)',
    supportedAlgorithmIDs:[-7],attestationType:'none',authenticatorSelection:{residentKey:'required',userVerification:'required'}});
   await this.pool.query("INSERT INTO account_security_challenges(id,user_id,purpose,payload,expires_at) VALUES($1,$2,'recover',$3,NOW()+INTERVAL '15 minutes')",
    [id,userId,JSON.stringify({options,rp,account:a.address,manifestHash:this.config.hash})]);
@@ -34,7 +34,7 @@ class PersonalRecovery {
    if(c.payload.recovery)throw error('El nuevo dispositivo ya está preparado.');
    const v=await verifyRegistrationResponse({response,expectedChallenge:c.payload.options.challenge,expectedOrigin:c.payload.rp.origin,expectedRPID:c.payload.rp.rpId,requireUserVerification:true});
    if(!v.verified)throw error('Dispositivo no verificado.');
-   const key=decodeCredentialPublicKey(v.registrationInfo.credentialPublicKey);
+   const key=decodeCredentialPublicKey(v.registrationInfo.credential.publicKey);
    if(key.get(1)!==2||key.get(3)!==-7||key.get(-1)!==1)throw error('Firma no compatible.');
    const coordinates={x:'0x'+Buffer.from(key.get(-2)).toString('hex'),y:'0x'+Buffer.from(key.get(-3)).toString('hex')};
    const verifier=this.config.contracts.passkeyVerifier.address;
@@ -44,7 +44,7 @@ class PersonalRecovery {
    const module=new Contract(this.config.contracts.recoveryModule.address,policy.recoveryAbi,this.rpc);
    const nonce=String(await module.nonce(a.address));
    const digest=await module.getRecoveryHash(a.address,[owner],1,nonce);
-   const passkey={rawId:Buffer.from(v.registrationInfo.credentialID).toString('hex'),coordinates,verifierAddress:verifier,rpId:c.payload.rp.rpId,owner};
+   const passkey={rawId:Buffer.from(v.registrationInfo.credential.id,'base64url').toString('hex'),coordinates,verifierAddress:verifier,rpId:c.payload.rp.rpId,owner};
    const recovery={passkey,nonce,digest};
    await client.query('UPDATE account_security_challenges SET payload=payload||$2::jsonb WHERE id=$1',[id,JSON.stringify({recovery})]);
    await client.query('COMMIT');

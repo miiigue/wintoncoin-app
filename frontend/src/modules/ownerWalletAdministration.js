@@ -1,5 +1,6 @@
 import { BrowserProvider, getAddress } from 'ethers';
 import { getApiUrl } from './config.js';
+import { confirmOwnerTransaction } from './ownerConfirmation.js';
 
 async function request(path, body) {
   const response = await fetch(`${getApiUrl()}/api/admin/web3/owner/${path}`, {
@@ -29,7 +30,7 @@ export async function administerContract(action, input) {
   let result;
   for (let attempt=0;attempt<4;attempt++) {
     try {
-      result = await request('confirm', {operationId:prepared.operationId,txHash:tx.hash});
+      result = await confirmOwnerTransaction(prepared.operationId, tx.hash);
       if (result.success || result.state==='failed' || result.state==='conflict') return result;
     } catch (error) {
       if (attempt===3) return {pending:true,operationId:prepared.operationId,txHash:tx.hash,

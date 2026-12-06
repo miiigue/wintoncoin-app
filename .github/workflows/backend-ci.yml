@@ -66,6 +66,7 @@ jobs:
           node backend/scripts/prepare_test_database.js
           node verify_all_backend_imports.js
           node frontend/src/modules/tableSort.test.js
+          node --test backend/__tests__/guardianWebauthn.node.test.cjs frontend/test/owner-confirmation.test.mjs frontend/tests/configuration-feedback.test.mjs
           npm run test:unit
 
       - name: 📋 Registro de Auditoria de Calidad (GitHub Step Summary)

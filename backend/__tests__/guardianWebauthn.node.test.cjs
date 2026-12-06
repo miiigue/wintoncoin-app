@@ -1,0 +1,42 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createHash, generateKeyPairSync, sign, randomBytes } = require('node:crypto');
+const { isoCBOR } = require('@simplewebauthn/server/helpers');
+const service = require('../src/services/webauthnService');
+
+test('registra una credencial y verifica una firma con el identificador histórico en base64', async () => {
+    const origin = 'http://localhost:3000';
+    const req = { get: () => origin };
+    process.env.WEBAUTHN_ALLOWED_ORIGINS = origin;
+    let challenge, guardian, counter;
+    const pool = { async query(sql, args) {
+        if (sql.includes('INSERT INTO governance_webauthn_challenges')) challenge = args[1];
+        if (sql.includes('SELECT id, challenge')) return { rowCount: 1, rows: [{ id: 1, challenge }] };
+        if (sql.includes('FROM governance_guardians')) return { rowCount: 1, rows: [guardian] };
+        if (sql.includes('SET webauthn_counter')) counter = args[0];
+        return { rowCount: 1 };
+    }};
+    const hash = data => createHash('sha256').update(data).digest();
+    const b64 = data => Buffer.from(data).toString('base64url');
+    const client = (type, options) => Buffer.from(JSON.stringify({ type, challenge: options.challenge, origin }));
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const jwk = publicKey.export({ format: 'jwk' });
+    const cose = isoCBOR.encode(new Map([[1,2],[3,-7],[-1,1],[-2,Buffer.from(jwk.x,'base64url')],[-3,Buffer.from(jwk.y,'base64url')]]));
+    const id = randomBytes(32);
+    const common = { type:'public-key', id:b64(id), rawId:b64(id), clientExtensionResults:{} };
+    const creation = await service.generateRegistrationChallenge(pool, 42, 'qa', [], req);
+    assert.equal(creation.user.id,b64('42'));
+    const registrationData = Buffer.concat([hash('localhost'),Buffer.from([0x45,0,0,0,0]),Buffer.alloc(16),Buffer.from([0,id.length]),id,cose]);
+    const attestation = isoCBOR.encode(new Map([['fmt','none'],['attStmt',new Map()],['authData',registrationData]]));
+    const stored = await service.verifyRegistrationCredential(pool,42,{...common,response:{clientDataJSON:b64(client('webauthn.create',creation)),attestationObject:b64(attestation)}},req);
+    assert.equal(stored.credentialId,b64(id));
+    guardian = { webauthn_credential_id:id.toString('base64'), webauthn_public_key:stored.publicKey,webauthn_counter:stored.counter };
+    const request = await service.generateAuthenticationChallenge(pool,42,1,req);
+    assert.equal(request.allowCredentials[0].id,b64(id));
+    const data = Buffer.concat([hash('localhost'),Buffer.from([0x05,0,0,0,1])]);
+    const json = client('webauthn.get',request);
+    const signature = sign('sha256',Buffer.concat([data,hash(json)]),privateKey);
+    const verified = await service.verifyAuthenticationCredential(pool,42,{...common,response:{authenticatorData:b64(data),clientDataJSON:b64(json),signature:b64(signature)}},1,req);
+    assert.equal(verified.verified,true);
+    assert.equal(counter,1);
+});

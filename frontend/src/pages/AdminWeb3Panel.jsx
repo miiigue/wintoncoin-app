@@ -20,6 +20,7 @@ import DemoInventoryPanel from '../components/admin/DemoInventoryPanel.jsx';
 import V6ModeActivation from '../components/V6ModeActivation.jsx';
 import V6EmergencyControl from '../components/V6EmergencyControl.jsx';
 import { administerContract } from '../modules/ownerWalletAdministration.js';
+import { confirmOwnerTransaction } from '../modules/ownerConfirmation.js';
 import styles from './AdminWeb3Panel.module.css';
 
 export default function AdminWeb3Panel() {
@@ -143,14 +144,10 @@ export default function AdminWeb3Panel() {
   const verifyOwnerTransaction=async(event)=>{
     event.preventDefault();setActionLoading(true);
     try{
-      const response=await fetch(`${getApiUrl()}/api/admin/web3/owner/confirm`,{
-        method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({operationId:recoveryId.trim(),txHash:recoveryHash.trim()})
-      });
-      const result=await response.json();
-      if(!response.ok&&response.status!==202)throw new Error(result.message||'No se pudo verificar.');
+      const result = await confirmOwnerTransaction(recoveryId.trim(), recoveryHash.trim());
       setLastOwnerOperation(result);
-      showToast(result.success?'✅ Cambio confirmado en blockchain.':`⏳ ${result.message||'La operación sigue pendiente.'}`);
+      if (result.state === 'conflict' || result.state === 'failed') showToast(`❌ ${result.message || 'La operación requiere revisión.'}`);
+      else showToast(result.success?'✅ Cambio confirmado en blockchain.':`⏳ ${result.message||'La operación sigue pendiente.'}`);
       if(result.success)fetchStatus();
     }catch(error){showToast(`❌ ${error.message}`);}
     finally{setActionLoading(false);}

@@ -150,7 +150,7 @@ async function generateRegistrationChallenge(pool, userId, username, existingCre
     const options = await generateRegistrationOptions({
         rpName: RP_NAME,
         rpID: rpId,
-        userID: String(userId),
+        userID: Buffer.from(String(userId)),
         userName: username,
         attestationType: 'none',
         authenticatorSelection: {
@@ -208,13 +208,13 @@ async function verifyRegistrationCredential(pool, userId, credential, req = null
         [challengeId]
     );
 
-    const { credentialID, credentialPublicKey, counter } = verification.registrationInfo;
+    const { id, publicKey, counter } = verification.registrationInfo.credential;
 
     const transports = credential.response?.transports || credential.transports || [];
 
     return {
-        credentialId: Buffer.from(credentialID).toString('base64url'),
-        publicKey: Buffer.from(credentialPublicKey).toString('base64'),
+        credentialId: id,
+        publicKey: Buffer.from(publicKey).toString('base64'),
         counter: counter || 0,
         transports,
     };
@@ -300,16 +300,16 @@ async function verifyAuthenticationCredential(pool, userId, authResponse, reques
     }
 
     const g = guardianRes.rows[0];
-    const credentialIDBuf = Buffer.from(normalizeCredentialIdToBase64Url(g.webauthn_credential_id), 'base64url');
+    const credentialId = normalizeCredentialIdToBase64Url(g.webauthn_credential_id);
 
     const verification = await verifyAuthenticationResponse({
         response: authResponse,
         expectedChallenge: challenge,
         expectedOrigin: origin,
         expectedRPID: rpId,
-        authenticator: {
-            credentialID: credentialIDBuf,
-            credentialPublicKey: Buffer.from(g.webauthn_public_key, 'base64'),
+        credential: {
+            id: credentialId,
+            publicKey: Buffer.from(g.webauthn_public_key, 'base64'),
             counter: parseInt(g.webauthn_counter, 10) || 0,
         },
     });
