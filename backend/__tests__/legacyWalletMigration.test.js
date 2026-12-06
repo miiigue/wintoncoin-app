@@ -73,7 +73,13 @@ test('historial demasiado grande se bloquea sin bucle ilimitado',async()=>{const
 describe('sustitución final ligada a la activación',()=>{
  afterEach(()=>jest.restoreAllMocks());
  function activation(){
-  const client={query:jest.fn(async sql=>({rows:sql.includes('SELECT web3_wallet_address')?[{web3_wallet_address:address,account_status:'active'}]:sql.includes('SELECT address, state')?[{address:next,state:'prepared'}]:[]})),release:jest.fn()};
+  const client={query:jest.fn(async sql=>{
+    if(sql.includes('SELECT web3_wallet_address'))return {rows:[{web3_wallet_address:address,account_status:'active'}]};
+    if(sql.includes('SELECT address, state'))return {rows:[{address:next,state:'prepared'}]};
+    if(sql.includes('SELECT id FROM credit_policy_versions'))return {rows:[{id:1}]};
+    return {rows:[]};
+  }),release:jest.fn()};
+  jest.spyOn(require('../src/services/creditScoringService'),'syncCreditLimitOnChain').mockResolvedValue({skipped:true});
   const service=new RecoverableAccounts({connect:async()=>client},{},{chainId:'10',hash:'manifest'});
   service.store={get:async()=>({kind:'accountActivation',payload:{account:next,manifestHash:'manifest',legacyAddress:address,plan:[]},steps:[]}),reconcile:async()=>({success:true})};
   jest.spyOn(signing,'account').mockResolvedValue({address:next,identity_id:'identity',passkey:{owner:next}});
@@ -86,6 +92,7 @@ describe('sustitución final ligada a la activación',()=>{
   expect(check).toHaveBeenCalledWith(expect.objectContaining({address,excludeOperationId:'activation-id'}));
   expect(client.query.mock.calls.some(([q,args])=>q.startsWith('UPDATE users')&&args[0]===next)).toBe(true);
   expect(client.query.mock.calls.some(([q])=>q.includes('INSERT INTO account_security_events'))).toBe(true);
+   expect(client.query.mock.calls.some(([q,args])=>q.includes('INSERT INTO credit_policy_issues')&&args[0]===1&&args[1]===1&&args[2]==='WALLET_ACTIVATED')).toBe(true);
   expect(client.query.mock.calls.at(-1)[0]).toBe('COMMIT');
  });
  test('fondos aparecidos durante activación impiden desvincular dirección anterior',async()=>{

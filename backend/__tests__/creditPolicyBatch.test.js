@@ -6,7 +6,7 @@ function fixture(job={version_id:1,state:'pending',cursor_id:0},op='confirmed'){
   calls.push([sql,args]);
   if(sql.includes('SELECT * FROM credit_policy_jobs'))return {rows:[job]};
   if(sql.includes('SELECT * FROM credit_policy_issues'))return {rows:[]};
-  if(sql.includes('SELECT state FROM chain_operations'))return {rows:[{state:op}]};
+  if(sql.includes('FROM chain_operations WHERE id = $1'))return {rows:[{state:op,resource_key:null}]};
   if(sql.includes('SELECT id FROM users'))return {rows:[{id:Number(args[0])+1}]};
   return {rows:[],rowCount:0};
  })};return {db,calls};

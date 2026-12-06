@@ -102,7 +102,7 @@ describe('Pre-Launch Publication Security & Truth-in-Pricing Engine', () => {
             // Verificar que se acreditó con el nuevo multiplicador (10 * 8.0 = 80) y NO con el congelado (90)
             const recordBoosterCall = mockClient.query.mock.calls.find(c => typeof c[0] === 'string' && c[0].includes('record_booster_event'));
             expect(recordBoosterCall).toBeDefined();
-            expect(recordBoosterCall[1][1]).toBe(80); // 10 * 8.0
+            expect(recordBoosterCall[1][1]).toBe('80.000000'); // 10 * 8.0, con precisión de seis decimales
         });
     });
 
