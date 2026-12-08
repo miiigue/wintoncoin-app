@@ -527,14 +527,16 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
             expect(queries.some(q => q.sql.includes('INSERT INTO publications'))).toBe(false);
         });
 
-        test('precisión exacta al 6.º decimal con múltiples cupos y repeticiones (3x2x10 + 5% = 63.000000)', async () => {
+        test('precisión exacta al 6.º decimal con múltiples cupos y repetición sin sobre-reservar (3 cupos x 10 + 5% = 31.500000 aunque maxRepeat=2)', async () => {
+            // Cada aceptación (incluso repetida) descuenta 1 de available_slots;
+            // maxRepeat solo acota cuántas veces participa un mismo usuario dentro de esos 3 cupos totales.
             const failCase = buildControllerFixture({
                 category: 'request',
                 blueCost: 10,
                 slots: 3,
                 maxRepeat: 2,
                 commissionPct: '5',
-                creditCapacity: '62.999999',
+                creditCapacity: '31.499999',
                 blueAvailable: '0.0',
                 alreadyLocked: '0'
             });
@@ -548,14 +550,32 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
                 slots: 3,
                 maxRepeat: 2,
                 commissionPct: '5',
-                creditCapacity: '63.000000',
+                creditCapacity: '31.500000',
                 blueAvailable: '0.0',
                 alreadyLocked: '0'
             });
             await passCase.controller.createPublication(passCase.req, passCase.res);
             expect(passCase.res.statusCode).toBe(201);
             const holdInsert = passCase.queries.find(q => q.sql.includes('INSERT INTO web3_escrow_holds'));
-            expect(holdInsert.params[3]).toBe('63.0');
+            expect(holdInsert.params[3]).toBe('31.5');
+        });
+
+        test('regresión Demo @Test8: solicitud repetible (1 BLUE, 10 cupos, maxRepeat=2, 5% comisión) reserva 10.5 y no 21.0', async () => {
+            const { controller, req, res, queries } = buildControllerFixture({
+                category: 'request',
+                blueCost: 1,
+                slots: 10,
+                maxRepeat: 2,
+                commissionPct: '5',
+                creditCapacity: '100.0',
+                blueAvailable: '0.0',
+                alreadyLocked: '0'
+            });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(201);
+            const holdInsert = queries.find(q => q.sql.includes('INSERT INTO web3_escrow_holds'));
+            expect(holdInsert).toBeDefined();
+            expect(holdInsert.params[3]).toBe('10.5');
         });
 
         test('cobertura mixta exacta (40 capacidad + 60 BLUE libre - 47.5 reservas = 52.5 disponible)', async () => {

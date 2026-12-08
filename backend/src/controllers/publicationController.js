@@ -273,7 +273,12 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 const commissionBps = BigInt(Math.max(0, Math.round(preAuthCommissionPct * 100)));
                 const costUnits = toMicroUnits(cost);
                 const costPerTaskUnits = (costUnits * (10000n + commissionBps) + 9999n) / 10000n;
-                let totalRiskUnits = costPerTaskUnits * BigInt(slots) * BigInt(maxRepeat);
+                // Riesgo máximo real por cupos totales:
+                // Cada aceptación (incluida una repetición del mismo usuario) descuenta
+                // 1 de `available_slots` y `publicationEligibility` bloquea al llegar a 0.
+                // `maxRepeat` solo limita cuántos de esos `slots` totales puede tomar un
+                // mismo usuario; NO multiplica el total de pagos posibles.
+                let totalRiskUnits = costPerTaskUnits * BigInt(slots);
 
                 const { getDebtResponsibleUserById } = require('../services/publicationService');
                 const creditScoringService = require('../services/creditScoringService');
@@ -329,7 +334,9 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     }
                     // Same per-payment integer division as PaymentEngine. Parking
                     // is eligible for paired burning; matured commitments settle first.
-                    totalRiskUnits = (costUnits + costUnits * feeBps / 10000n) * BigInt(slots) * BigInt(maxRepeat);
+                    // Multiplicar solo por `slots` (tope global de aceptaciones reales;
+                    // `maxRepeat` limita únicamente cuántas veces puede repetir un mismo usuario).
+                    totalRiskUnits = (costUnits + costUnits * feeBps / 10000n) * BigInt(slots);
                     preAuthLockAmount = formatUnits(totalRiskUnits, 6);
                     preAuthCommissionPct = Number(feeBps) / 100;
                 } else {
