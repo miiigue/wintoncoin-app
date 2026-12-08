@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 /**
  * ============================================================================
@@ -51,6 +52,7 @@ export default function WalletTabs({
   nextDueAt = null,
   nextDueAmount = null,
 }) {
+  const navigate = useNavigate();
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [activeTooltip, setActiveTooltip] = useState(null);
@@ -241,12 +243,12 @@ export default function WalletTabs({
 
           {/* Tarjetas de Saldo Líquido y Compromiso RED con clases legacy .balances-container */}
           <div className="balances-container">
-            {/* Sección BLUE */}
+            {/* Sección BLUE — Redirige a la Billetera Web3 React (/wallet) */}
             <div
               className="balance-section blue-section"
-              onClick={() => window.location.href = 'estado-cuenta.html'}
+              onClick={() => navigate('/wallet')}
               style={{ cursor: 'pointer', position: 'relative' }}
-              title="Ver Estado de Cuenta"
+              title="Ir a Billetera Web3"
             >
               <div className="balance-items">
                 <div className="balance-item-wrapper">
@@ -314,12 +316,12 @@ export default function WalletTabs({
               </div>
             </div>
 
-            {/* Sección RED */}
+            {/* Sección RED — Redirige a la Billetera Web3 React (/wallet) */}
             <div
               className="balance-section red-section"
-              onClick={() => window.location.href = 'estado-cuenta.html'}
+              onClick={() => navigate('/wallet')}
               style={{ cursor: 'pointer', position: 'relative' }}
-              title="Ver Estado de Cuenta"
+              title="Ir a Billetera Web3"
             >
               <div className="balance-items red-balance-items">
                 <div className="balance-item-wrapper red-balance-wrapper">

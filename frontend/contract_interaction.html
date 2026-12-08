@@ -462,15 +462,16 @@
                 </div>
                 <div class="balances-container">
                     <!-- Sección BLUE -->
-                    <div class="balance-section blue-section" onclick="window.location.href='estado-cuenta.html'" style="cursor: pointer;" title="Ver Estado de Cuenta">
+                    <div class="balance-section blue-section" onclick="window.location.href='/wallet'" style="cursor: pointer;" title="Ir a Billetera Web3">
                         <div class="balance-items">
                             <div class="balance-item-wrapper">
                                 <span class="balance-label">
                                     <span class="info-text-clickable" role="button" tabindex="0"
                                         aria-label="Información sobre Liquidez"
-                                        data-tooltip-id="tooltip-disponibles">LIQUIDEZ</span>
+                                        data-tooltip-id="tooltip-disponibles"
+                                        onclick="event.stopPropagation()">LIQUIDEZ</span>
                                 </span>
-                                <div id="tooltip-disponibles" class="info-tooltip" role="tooltip" aria-hidden="true">
+                                <div id="tooltip-disponibles" class="info-tooltip" role="tooltip" aria-hidden="true" onclick="event.stopPropagation()">
                                     <p><strong>BLUE es una unidad digital utilitaria.</strong> Puedes usarla en las funciones habilitadas del protocolo, llevarla al exchange o quemarla para amortizar compromisos RED. No garantiza precio, liquidez ni redención en dinero.</p>
                                 </div>
                                 <div class="balance-item">
@@ -480,9 +481,10 @@
                                     style="display: none;">
                                     <p id="available-countdown-text" class="countdown-text info-text-clickable"
                                         role="button" tabindex="0" aria-label="Información sobre próxima liberación"
-                                        data-tooltip-id="tooltip-proxima-liberacion"></p>
+                                        data-tooltip-id="tooltip-proxima-liberacion"
+                                        onclick="event.stopPropagation()"></p>
                                     <div id="tooltip-proxima-liberacion" class="info-tooltip" role="tooltip"
-                                        aria-hidden="true">
+                                        aria-hidden="true" onclick="event.stopPropagation()">
                                         <p>Tiempo restante para que tus tokens BLUE pendientes se liberen y estén
                                             disponibles
                                             para usar. Este período de espera protege a ambas partes en las
@@ -494,17 +496,18 @@
                     </div>
 
                     <!-- Sección RED -->
-                    <div class="balance-section red-section" onclick="window.location.href='estado-cuenta.html'" style="cursor: pointer;" title="Ver Estado de Cuenta">
+                    <div class="balance-section red-section" onclick="window.location.href='/wallet'" style="cursor: pointer;" title="Ir a Billetera Web3">
                         <div class="balance-items red-balance-items">
                             <div class="balance-item-wrapper red-balance-wrapper">
                                 <span class="balance-label">
                                     <span class="info-text-clickable" role="button" tabindex="0"
-                                        aria-label="Información sobre Debes"
-                                        data-tooltip-id="tooltip-saldo-red-label">Tu
+                                        aria-label="Información sobre Compromiso"
+                                        data-tooltip-id="tooltip-saldo-red-label"
+                                        onclick="event.stopPropagation()">Tu
                                         compromiso</span>
                                 </span>
                                 <div id="tooltip-saldo-red-label" class="info-tooltip" role="tooltip"
-                                    aria-hidden="true">
+                                    aria-hidden="true" onclick="event.stopPropagation()">
                                     <p><strong>Los tokens RED representan tu compromiso.</strong> Se crean cuando realizas un pago. Gracias a la <strong>Regla Materia-Antimateria</strong>, este compromiso se amortiza automáticamente al recibir tokens BLUE líquidos. Si llegas a la fecha límite sin haberlo amortizado, serás listado en la <strong>página L.O.V.</strong> (Lista de Obligaciones Vencidas).</p>
                                 </div>
                                 <div class="balance-item">
@@ -516,9 +519,10 @@
                                 <div id="debt-countdown-container" class="countdown-container" style="display: none;">
                                     <p id="debt-countdown-text" class="countdown-text info-text-clickable" role="button"
                                         tabindex="0" aria-label="Información sobre próximo vencimiento"
-                                        data-tooltip-id="tooltip-proximo-vencimiento"></p>
+                                        data-tooltip-id="tooltip-proximo-vencimiento"
+                                        onclick="event.stopPropagation()"></p>
                                     <div id="tooltip-proximo-vencimiento" class="info-tooltip" role="tooltip"
-                                        aria-hidden="true">
+                                        aria-hidden="true" onclick="event.stopPropagation()">
                                         <p>Tiempo restante antes de que tu compromiso RED expire. Recuerda realizar trabajos o tareas remuneradas para recibir tokens BLUE; la aniquilación del compromiso será automática on-chain. Si llegas al límite, serás listado en la <strong>página L.O.V.</strong>.</p>
                                     </div>
                                 </div>
