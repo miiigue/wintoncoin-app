@@ -462,11 +462,71 @@ async function processDirectPaymentCompletion(client, acceptance, pubId, preLaun
     return { success: true, message: resultMessage, web3IntentId };
 }
 
+/**
+ * Consulta la suma exacta (6 decimales en BigInt) de las reservas activas
+ * (`web3_escrow_holds.status = 'locked'`) asociadas a la billetera responsable.
+ * Fuente única de verdad (DRY) compartida por Dashboard (`/api/me/balance`)
+ * y Billetera Web3 (`/api/web3/user/:wallet`).
+ */
+async function getActiveTaskReserveUnits(queryable, { walletAddress } = {}) {
+    if (!queryable || typeof queryable.query !== 'function' || !walletAddress) {
+        return 0n;
+    }
+    const { parseUnits } = require('ethers');
+    const holdRes = await queryable.query(
+        `SELECT COALESCE(SUM(h.amount_locked), 0) AS total_locked
+         FROM web3_escrow_holds h
+         JOIN users u ON u.id = COALESCE(h.responsible_user_id, h.author_id)
+         WHERE LOWER(u.web3_wallet_address) = LOWER($1)
+           AND h.status = 'locked'`,
+        [String(walletAddress).trim()]
+    );
+    const rawLocked = holdRes?.rows?.[0]?.total_locked;
+    if (rawLocked === null || rawLocked === undefined || rawLocked === '') {
+        return 0n;
+    }
+    try {
+        const units = parseUnits(String(rawLocked), 6);
+        return units > 0n ? units : 0n;
+    } catch {
+        return 0n;
+    }
+}
+
+/**
+ * Descuenta de forma determinista (BigInt de 6 decimales) las reservas en
+ * publicaciones abiertas sobre `credit.availableCapacity`, preservando el
+ * valor bruto on-chain en `credit.onChainAvailableCapacity`.
+ */
+function applyTaskReserveToCredit(credit, reservedUnits = 0n) {
+    if (!credit || typeof credit !== 'object') return credit;
+    const { parseUnits, formatUnits } = require('ethers');
+    const safeReserved = typeof reservedUnits === 'bigint' && reservedUnits > 0n ? reservedUnits : 0n;
+    const rawAvailStr = credit.availableCapacity != null ? String(credit.availableCapacity) : '0';
+    let onChainUnits = 0n;
+    try {
+        const parsed = parseUnits(rawAvailStr, 6);
+        onChainUnits = parsed > 0n ? parsed : 0n;
+    } catch {
+        onChainUnits = 0n;
+    }
+
+    const netUnits = onChainUnits > safeReserved ? (onChainUnits - safeReserved) : 0n;
+    return {
+        ...credit,
+        onChainAvailableCapacity: rawAvailStr,
+        tasksReserved: formatUnits(safeReserved, 6),
+        availableCapacity: safeReserved > 0n ? formatUnits(netUnits, 6) : rawAvailStr
+    };
+}
+
 module.exports = {
     resolveRepeatCooldownHours,
     updateUserBoosterLevel,
     getDebtResponsibleUser,
     getDebtResponsibleUserById,
+    getActiveTaskReserveUnits,
+    applyTaskReserveToCredit,
     processRequestCompletion,
     processRequestPayment,
     processDirectPaymentCompletion

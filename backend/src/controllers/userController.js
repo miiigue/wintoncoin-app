@@ -159,12 +159,16 @@ const UserController = {
                 if(!userResult.rows[0].web3_wallet_address)return res.status(503).json({message:'La billetera de la cuenta todavía no está asociada. No se muestran saldos antiguos.'});
                 const chain=await require('../services/web3BridgeService').getUserAuditDetailed(userResult.rows[0].web3_wallet_address);
                 if(!chain.success)return res.status(503).json({message:'No se pudo comprobar el saldo en blockchain. No se muestran saldos antiguos como actuales.'});
+                const { getActiveTaskReserveUnits, applyTaskReserveToCredit } = require('../services/publicationService');
+                const reservedUnits = await getActiveTaskReserveUnits(client, { walletAddress: userResult.rows[0].web3_wallet_address });
+                const netCredit = applyTaskReserveToCredit(chain.credit, reservedUnits);
                 return res.status(200).json({
                     blue_balance:chain.blueAvailable,escrow_blue_balance:chain.blueLocked,red_balance:chain.redCommitment,
                     web3_wallet_address:chain.wallet,has_transaction_pin:userResult.rows[0].has_transaction_pin===true,
-                    kyc_verified:chain.credit.isKYCVerified,credit_limit:chain.credit.baseLimit,
-                    available_capacity:chain.credit.availableCapacity,collateral_balance:chain.collateralVault.totalLocked,
-                    is_delinquent:chain.credit.isDelinquent,balance_source:'blockchain',block_number:chain.blockNumber,
+                    kyc_verified:netCredit.isKYCVerified,credit_limit:netCredit.baseLimit,
+                    available_capacity:netCredit.availableCapacity,onchain_available_capacity:netCredit.onChainAvailableCapacity,
+                    reserved_in_tasks:netCredit.tasksReserved,collateral_balance:chain.collateralVault.totalLocked,
+                    is_delinquent:netCredit.isDelinquent,balance_source:'blockchain',block_number:chain.blockNumber,
                     debt_lots:chain.debtLots,lot_pagination:chain.pagination,
                     next_due_at:null,next_due_amount:null,next_unlock_at:null,next_unlock_amount:null,
                     debt_30_days:null,debt_end_month:null,penalized_debt:null

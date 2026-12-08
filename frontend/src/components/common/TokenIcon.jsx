@@ -29,11 +29,11 @@ export default function TokenIcon({
   const isRed = String(token).toUpperCase() === 'RED';
   const defaultAlt = isRed ? 'Compromiso RED' : 'Activo BLUE';
 
-  // Selección inteligente del asset de mejor resolución según el tamaño requerido
+  // Selección inteligente del asset existente en public/assets/icons según tamaño (mínimo 48x48; 32x32 no existe como icon)
   let iconSrc = '/assets/icons/icon-64x64.png';
   if (isRed) {
-    if (size <= 32) {
-      iconSrc = '/assets/icons/red-icon-32x32.png';
+    if (size <= 48) {
+      iconSrc = '/assets/icons/red-icon-48x48.png';
     } else if (size <= 64) {
       iconSrc = '/assets/icons/red-icon-64x64.png';
     } else if (size <= 128) {
@@ -44,8 +44,8 @@ export default function TokenIcon({
       iconSrc = '/assets/icons/red-logo-high-res.png';
     }
   } else {
-    if (size <= 32) {
-      iconSrc = '/assets/icons/icon-32x32.png';
+    if (size <= 48) {
+      iconSrc = '/assets/icons/icon-48x48.png';
     } else if (size <= 64) {
       iconSrc = '/assets/icons/icon-64x64.png';
     } else if (size <= 128) {

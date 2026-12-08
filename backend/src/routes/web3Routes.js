@@ -109,6 +109,13 @@ router.get('/user/:wallet', async (req, res) => {
 
     try {
         const audit = await web3BridgeService.getUserAuditDetailed(wallet);
+        if (audit.success && audit.credit) {
+            // Descontar reservas en publicaciones abiertas (`web3_escrow_holds`) usando la
+            // misma fuente única de verdad (DRY) que `/api/me/balance` y `/publish`.
+            const { getActiveTaskReserveUnits, applyTaskReserveToCredit } = require('../services/publicationService');
+            const reservedUnits = await getActiveTaskReserveUnits(require('../config/db'), { walletAddress: wallet });
+            audit.credit = applyTaskReserveToCredit(audit.credit, reservedUnits);
+        }
         res.status(audit.success ? 200 : 503).json(audit);
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error al consultar datos on-chain del usuario.' });

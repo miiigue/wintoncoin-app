@@ -13,6 +13,18 @@ Para el detalle “tipo release”, ver `CHANGELOG.md`.
 - **Evidencia**: commits (hash corto) que anclan cada cambio al historial real.
 - **Impacto**: qué problema resolvió y qué habilita hacer.
 
+### 2026-12-08 — Billetera Web3 / Dashboard: Capacidad Disponible Neta tras Reservas en Tareas y Paridad de Badges en Ventas/Donaciones
+* **Diagnóstico**:
+  - `/api/web3/user/:wallet` y `/api/me/balance` mostraban la capacidad bruta on-chain (`100.0 RED`) sin descontar los bloqueos en publicaciones abiertas (`web3_escrow_holds`, ej. `28.35 RED`), a diferencia de `/publish`.
+  - En `Wallet.jsx`, `<TokenIcon size={18}>` solicitaba `/assets/icons/red-icon-32x32.png` (404; el mínimo existente en `public/assets/icons/` es `48x48`).
+  - En `PublicationsFeed.jsx`, las tarjetas usan `.cost-ribbon-right`, pero `style.css` solo definía `.sell-ribbon`, `.donation-ribbon` y `.booster-ribbon` para `.cost-ribbon`, dejando ventas y donaciones en color morado.
+* **Cambios Implementados (DRY + Seguridad 6 Decimales)**:
+  - **`backend/src/services/publicationService.js`**, **`backend/src/routes/web3Routes.js`** y **`backend/src/controllers/userController.js`**: Helpers compartidos `getActiveTaskReserveUnits` y `applyTaskReserveToCredit` (BigInt exacto de 6 decimales) que devuelven `tasksReserved` y `availableCapacity` neta en Dashboard y Billetera sin alterar `web3BridgeService.getUserAuditDetailed` (evitando doble descuento en `/publish`).
+  - **`frontend/src/pages/Wallet.jsx`** y **`frontend/src/modules/web3OnChainService.js`**: Título actualizado a `Compromiso RED`, nuevo recuadro `Reservado en Tareas`, `Capacidad Disponible` neta y `Estatus de Mora` reubicado como badge en el encabezado junto al Nivel.
+  - **`frontend/src/components/common/TokenIcon.jsx`** y **`frontend/style.css`**: Fix de ruta mínima a `48x48` y paridad DRY de `.cost-ribbon-right.sell-ribbon` (amarillo `#ffc107`), `.donation-ribbon` (`#e83e8c`) y `.booster-ribbon` (`#EBFD88`).
+* **Impacto**:
+  - Paridad 1:1 de capacidad disponible entre `/publish`, Dashboard y Billetera Web3, y restauración visual completa de badges de ventas y donaciones.
+
 ### 2026-12-04 — Landing Hero: Nueva Propuesta de Valor (Pago con BLUE al Instante y Compromiso en RED)
 * **Contexto de Producto y Comunicación**:
   - Se reemplazó el titular y subtítulo previos del Hero (`¿Necesitas ayuda y no tienes dinero?` / `tu capacidad de cumplir promesas es tu moneda...`) por un mensaje directo sobre cómo funciona el pago instantáneo con tokens BLUE respaldado por un compromiso en tokens RED.

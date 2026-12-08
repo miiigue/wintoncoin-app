@@ -143,6 +143,7 @@ class Web3OnChainService {
         automaticExchangeCollateral: Boolean(json.collateralVault?.automaticAtMaturity),
         baseCreditLimit: parseFloat(json.credit?.baseLimit) || 0,
         availableCapacity: parseFloat(json.credit?.availableCapacity) || 0,
+        tasksReserved: parseFloat(json.credit?.tasksReserved) || 0,
         isKYCVerified: Boolean(json.credit?.isKYCVerified),
         isDelinquent: Boolean(json.credit?.isDelinquent),
         userLevel: json.credit?.level || 0,

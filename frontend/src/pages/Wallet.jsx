@@ -165,6 +165,7 @@ function Wallet() {
   const displayRedDebt = onChainState ? onChainState.redCommitment : null;
   const displayCreditLimit = onChainState ? onChainState.baseCreditLimit : null;
   const displayAvailableCapacity = onChainState ? onChainState.availableCapacity : null;
+  const displayTasksReserved = onChainState ? (onChainState.tasksReserved ?? 0) : null;
   const displayTotalCollateral = onChainState ? onChainState.collateralLocked : null;
   const displayFreeCollateral = onChainState ? onChainState.collateralFree : null;
   const displayReservedCollateral = onChainState ? onChainState.collateralReserved : null;
@@ -352,11 +353,29 @@ function Wallet() {
 
         {/* SECCIÓN DE COMPROMISO Y LÍMITE RED */}
         <div className={styles.creditCard}>
-          <div className={styles.sectionTitle}>
-            <span>Compromiso y Capacidad RED (On-Chain)</span>
-            <span style={{ fontSize: '0.8rem', color: '#38bdf8' }}>
-              {onChainState ? `Nivel ${onChainState.userLevel}` : 'Consultando...'}
-            </span>
+          <div className={styles.sectionTitle} style={{ flexWrap: 'wrap', gap: '8px' }}>
+            <span>Compromiso RED</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span
+                style={{
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  padding: '0.2rem 0.55rem',
+                  borderRadius: '999px',
+                  background: !onChainState
+                    ? 'rgba(148, 163, 184, 0.15)'
+                    : (onChainState.isDelinquent ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.16)'),
+                  color: !onChainState ? '#94a3b8' : (onChainState.isDelinquent ? '#f87171' : '#34d399'),
+                  border: `1px solid ${!onChainState ? 'rgba(148, 163, 184, 0.3)' : (onChainState.isDelinquent ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)')}`,
+                }}
+                title="Estatus de Mora"
+              >
+                {!onChainState ? 'Mora: Pendiente' : onChainState.isDelinquent ? '⚠️ Vencido (Mora)' : '● Al Día (Sin Mora)'}
+              </span>
+              <span style={{ fontSize: '0.8rem', color: '#38bdf8' }}>
+                {onChainState ? `Nivel ${onChainState.userLevel}` : 'Consultando...'}
+              </span>
+            </div>
           </div>
           <div className={styles.creditGrid}>
             <div className={styles.creditBox}>
@@ -381,9 +400,9 @@ function Wallet() {
               </div>
             </div>
             <div className={styles.creditBox}>
-              <div className={styles.creditBoxTitle}>Estatus de Mora</div>
-              <div className={styles.creditBoxValue} style={{ color: onChainState?.isDelinquent ? '#ef4444' : '#10b981', fontSize: '0.92rem' }}>
-                {!onChainState?'Pendiente de confirmar':onChainState.isDelinquent ? '⚠️ Vencido (Mora)' : 'Al Día (Sin Mora)'}
+              <div className={styles.creditBoxTitle}>Reservado en Tareas</div>
+              <div className={styles.creditBoxValue} style={{ color: '#fbbf24' }}>
+                {fmt(displayTasksReserved)} RED
               </div>
             </div>
           </div>

@@ -2608,20 +2608,24 @@ hr {
     box-shadow: -2px 2px 5px rgba(0, 0, 0, 0.2);
 }
 
-.cost-ribbon.sell-ribbon {
+/* Paridad DRY de variantes cromáticas entre .cost-ribbon (legado) y .cost-ribbon-right (cards activas/React) */
+.cost-ribbon.sell-ribbon,
+.cost-ribbon-right.sell-ribbon {
     background-color: #ffc107;
-    /* Un amarillo vistoso */
+    /* Un amarillo vistoso para publicaciones de Venta */
     color: #000;
     /* Texto en negro */
 }
 
-.cost-ribbon.donation-ribbon {
+.cost-ribbon.donation-ribbon,
+.cost-ribbon-right.donation-ribbon {
     background-color: #e83e8c;
-    /* Rosa/Magenta */
+    /* Rosa/Magenta para Donaciones y Causas Solidarias */
     color: white;
 }
 
-.cost-ribbon.booster-ribbon {
+.cost-ribbon.booster-ribbon,
+.cost-ribbon-right.booster-ribbon {
     background-color: #EBFD88;
     /* Amarillo claro para tareas de impulsor */
     color: #000;
