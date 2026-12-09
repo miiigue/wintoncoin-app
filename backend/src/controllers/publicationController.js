@@ -202,6 +202,10 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 if (!Number.isFinite(maxRepeat) || maxRepeat < 2) {
                     throw { status: 400, message: "Indica el máximo de repeticiones por usuario (mínimo 2)." };
                 }
+                // Evitar configuraciones inconsistentes donde el límite por persona supera los cupos globales.
+                if (publicationType !== 'donation' && maxRepeat > slots) {
+                    throw { status: 400, message: "El máximo de repeticiones por usuario no puede superar la cantidad total de cupos disponibles." };
+                }
                 repeatCooldown = resolveRepeatCooldownHours({
                     repeatCooldownDays,
                     repeatCooldownHours,
@@ -2132,12 +2136,25 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 [id, deleterUsername]
             );
 
+            // Liberar inmediatamente cualquier reserva RED asociada para restituir la capacidad al instante.
+            const releasedHoldRes = await client.query(
+                `UPDATE web3_escrow_holds
+                 SET status = 'released', released_at = NOW()
+                 WHERE publication_id = $1 AND status = 'locked'
+                 RETURNING id, amount_locked`,
+                [id]
+            );
+
             await logAuditEvent(client, req, {
                 eventType: 'publication.deleted',
                 actorUsername: deleterUsername,
                 publicationId: parseInt(id, 10),
                 category: pub.category,
-                metadata: { soft_delete: true }
+                metadata: {
+                    soft_delete: true,
+                    escrow_released_count: releasedHoldRes.rowCount,
+                    escrow_released_ids: releasedHoldRes.rows.map(r => r.id)
+                }
             });
 
             await client.query('COMMIT');

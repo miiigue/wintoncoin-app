@@ -458,7 +458,7 @@ export default function PublicationsFeed({
             let ribbonClass = '';
             if (pub.is_booster_task) ribbonClass = 'booster-ribbon';
             else if (isDonation) ribbonClass = 'donation-ribbon';
-            else if (pub.is_sell_post) ribbonClass = 'sell-ribbon';
+            else if (pub.is_sell_post || pub.category === 'sell') ribbonClass = 'sell-ribbon';
 
             const totalSlots = parseInt(pub.total_slots, 10) || parseInt(pub.available_slots, 10) || 1;
             const availableSlots = parseInt(pub.available_slots, 10) || 0;

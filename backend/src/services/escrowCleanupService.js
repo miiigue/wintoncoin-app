@@ -65,6 +65,13 @@ async function releaseOrphanedEscrows(pool) {
             WHERE 
                 e.publication_id = p.id
                 AND e.status = 'locked'
+                -- Solo liberar si no quedan aceptaciones activas pendientes de pago en curso.
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM publication_acceptances AS pa
+                    WHERE pa.publication_id = p.id
+                      AND pa.status IN ('pending_approval', 'approved', 'completed')
+                )
                 AND (
                     -- Caso 1: Publicación eliminada (soft delete).
                     p.deleted_at IS NOT NULL
@@ -72,8 +79,8 @@ async function releaseOrphanedEscrows(pool) {
                     OR (p.expires_at IS NOT NULL AND p.expires_at < NOW())
                     -- Caso 3: Publicación marcada como completada por el sistema.
                     OR p.status = 'completed'
-                    -- Caso 4: Sin cupos y sin repetición permitida.
-                    OR (p.available_slots = 0 AND COALESCE(p.allow_repeat_participation, FALSE) = FALSE)
+                    -- Caso 4: Sin cupos disponibles (incluye repetibles sin saldo ni aceptaciones abiertas).
+                    OR p.available_slots <= 0
                 )
             RETURNING e.id, e.publication_id, e.author_id, e.amount_locked
         `);

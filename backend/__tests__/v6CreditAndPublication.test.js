@@ -614,5 +614,18 @@ describe('V6 Credit Write Path, Durable Policy Recovery & Publication Capacity',
             await controller.createPublication(req, res);
             expect(res.statusCode).toBe(201);
         });
+
+        test('rechaza con 400 si maxRepeatPerUser supera availableSlots en solicitud repetible', async () => {
+            const { controller, req, res, queries } = buildControllerFixture({
+                category: 'request',
+                blueCost: 1,
+                slots: 3,
+                maxRepeat: 4,
+                creditCapacity: '100.0'
+            });
+            await controller.createPublication(req, res);
+            expect(res.statusCode).toBe(400);
+            expect(queries.some(q => q.sql.includes('INSERT INTO publications'))).toBe(false);
+        });
     });
 });

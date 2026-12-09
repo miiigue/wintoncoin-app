@@ -10,7 +10,9 @@
 
 const express = require('express');
 const router = express.Router();
+const pool = require('../config/db');
 const web3BridgeService = require('../services/web3BridgeService');
+const { getActiveTaskReserveUnits, applyTaskReserveToCredit } = require('../services/publicationService');
 const { identityFromEnv } = require('../services/exchangeChainReader');
 const { readExchangeSnapshot } = require('../services/exchangeSnapshotService');
 async function exchangeReadIdentity() {
@@ -112,13 +114,13 @@ router.get('/user/:wallet', async (req, res) => {
         if (audit.success && audit.credit) {
             // Descontar reservas en publicaciones abiertas (`web3_escrow_holds`) usando la
             // misma fuente única de verdad (DRY) que `/api/me/balance` y `/publish`.
-            const { getActiveTaskReserveUnits, applyTaskReserveToCredit } = require('../services/publicationService');
-            const reservedUnits = await getActiveTaskReserveUnits(require('../config/db'), { walletAddress: wallet });
+            const reservedUnits = await getActiveTaskReserveUnits(pool, { walletAddress: wallet });
             audit.credit = applyTaskReserveToCredit(audit.credit, reservedUnits);
         }
         res.status(audit.success ? 200 : 503).json(audit);
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error al consultar datos on-chain del usuario.' });
+        // Fail-closed: nunca exponer capacidad sin confirmar ni simular ceros ante fallo DB/RPC.
+        res.status(503).json({ success: false, message: 'No se pudo verificar la capacidad y reservas on-chain del usuario.' });
     }
 });
 

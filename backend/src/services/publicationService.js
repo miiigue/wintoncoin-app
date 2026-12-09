@@ -463,61 +463,107 @@ async function processDirectPaymentCompletion(client, acceptance, pubId, preLaun
 }
 
 /**
+ * Parser fail-closed a micro-unidades enteras (6 decimales).
+ * - Rechaza valores negativos, no numéricos o con dígitos significativos más allá del 6.º decimal.
+ * - Normaliza únicamente ceros finales redundantes (ej. "28.35000000" -> "28.350000").
+ */
+function parseStrictMicroUnits(rawValue, fieldName = 'amount') {
+    const { parseUnits } = require('ethers');
+    if (rawValue === null || rawValue === undefined || rawValue === '') {
+        throw new Error(`Valor financiero faltante en ${fieldName}`);
+    }
+    const text = String(rawValue).trim();
+    if (!/^\d+(?:\.\d+)?$/.test(text)) {
+        throw new Error(`Formato financiero inválido en ${fieldName}: ${text}`);
+    }
+    const [whole, frac = ''] = text.split('.');
+    if (frac.length > 6 && !/^0+$/.test(frac.slice(6))) {
+        throw new Error(`Precisión > 6 decimales no soportada en ${fieldName}: ${text}`);
+    }
+    const normalized = frac ? `${whole}.${frac.slice(0, 6)}` : whole;
+    const units = parseUnits(normalized, 6);
+    if (units < 0n) {
+        throw new Error(`Importe negativo en ${fieldName}: ${text}`);
+    }
+    return units;
+}
+
+/**
  * Consulta la suma exacta (6 decimales en BigInt) de las reservas activas
- * (`web3_escrow_holds.status = 'locked'`) asociadas a la billetera responsable.
- * Fuente única de verdad (DRY) compartida por Dashboard (`/api/me/balance`)
- * y Billetera Web3 (`/api/web3/user/:wallet`).
+ * (`web3_escrow_holds.status = 'locked'`) asociadas a la billetera responsable,
+ * excluyendo publicaciones eliminadas/completadas/vencidas sin aceptaciones en curso.
+ * Fail-closed: propaga error si queryable falla o si BD devuelve un importe corrupto.
  */
 async function getActiveTaskReserveUnits(queryable, { walletAddress } = {}) {
     if (!queryable || typeof queryable.query !== 'function' || !walletAddress) {
-        return 0n;
+        throw new Error('Parámetros inválidos al consultar reservas RED activas.');
     }
-    const { parseUnits } = require('ethers');
     const holdRes = await queryable.query(
         `SELECT COALESCE(SUM(h.amount_locked), 0) AS total_locked
          FROM web3_escrow_holds h
          JOIN users u ON u.id = COALESCE(h.responsible_user_id, h.author_id)
+         LEFT JOIN publications p ON p.id = h.publication_id
          WHERE LOWER(u.web3_wallet_address) = LOWER($1)
-           AND h.status = 'locked'`,
+           AND h.status = 'locked'
+           AND (
+               h.publication_id IS NULL
+               OR (
+                   p.deleted_at IS NULL
+                   AND COALESCE(p.status, 'open') <> 'completed'
+                   AND (
+                       (
+                           (p.expires_at IS NULL OR p.expires_at > NOW())
+                           AND COALESCE(p.available_slots, 0) > 0
+                       )
+                       OR EXISTS (
+                           SELECT 1
+                           FROM publication_acceptances pa
+                           WHERE pa.publication_id = p.id
+                             AND pa.status IN ('pending_approval', 'approved', 'completed')
+                       )
+                   )
+               )
+           )`,
         [String(walletAddress).trim()]
     );
     const rawLocked = holdRes?.rows?.[0]?.total_locked;
-    if (rawLocked === null || rawLocked === undefined || rawLocked === '') {
-        return 0n;
-    }
-    try {
-        const units = parseUnits(String(rawLocked), 6);
-        return units > 0n ? units : 0n;
-    } catch {
-        return 0n;
-    }
+    return parseStrictMicroUnits(rawLocked ?? '0', 'web3_escrow_holds.amount_locked');
 }
 
 /**
- * Descuenta de forma determinista (BigInt de 6 decimales) las reservas en
- * publicaciones abiertas sobre `credit.availableCapacity`, preservando el
- * valor bruto on-chain en `credit.onChainAvailableCapacity`.
+ * Descuenta de forma determinista (BigInt de 6 decimales, fail-closed) las reservas
+ * en publicaciones abiertas sobre `credit.availableCapacity` y `credit.paymentCapacity`,
+ * preservando los valores brutos on-chain en `onChainAvailableCapacity` y `onChainPaymentCapacity`.
  */
 function applyTaskReserveToCredit(credit, reservedUnits = 0n) {
-    if (!credit || typeof credit !== 'object') return credit;
-    const { parseUnits, formatUnits } = require('ethers');
-    const safeReserved = typeof reservedUnits === 'bigint' && reservedUnits > 0n ? reservedUnits : 0n;
-    const rawAvailStr = credit.availableCapacity != null ? String(credit.availableCapacity) : '0';
-    let onChainUnits = 0n;
-    try {
-        const parsed = parseUnits(rawAvailStr, 6);
-        onChainUnits = parsed > 0n ? parsed : 0n;
-    } catch {
-        onChainUnits = 0n;
+    if (!credit || typeof credit !== 'object') {
+        throw new Error('Objeto credit inválido al aplicar reservas de tareas.');
     }
-
+    const { formatUnits } = require('ethers');
+    if (typeof reservedUnits !== 'bigint' || reservedUnits < 0n) {
+        throw new Error('reservedUnits debe ser BigInt no negativo.');
+    }
+    const safeReserved = reservedUnits;
+    const rawAvailStr = credit.availableCapacity != null ? String(credit.availableCapacity) : '0';
+    const onChainUnits = parseStrictMicroUnits(rawAvailStr, 'credit.availableCapacity');
     const netUnits = onChainUnits > safeReserved ? (onChainUnits - safeReserved) : 0n;
-    return {
+
+    const result = {
         ...credit,
         onChainAvailableCapacity: rawAvailStr,
         tasksReserved: formatUnits(safeReserved, 6),
         availableCapacity: safeReserved > 0n ? formatUnits(netUnits, 6) : rawAvailStr
     };
+
+    if (credit.paymentCapacity != null) {
+        const rawPayStr = String(credit.paymentCapacity);
+        const onChainPayUnits = parseStrictMicroUnits(rawPayStr, 'credit.paymentCapacity');
+        const netPayUnits = onChainPayUnits > safeReserved ? (onChainPayUnits - safeReserved) : 0n;
+        result.onChainPaymentCapacity = rawPayStr;
+        result.paymentCapacity = safeReserved > 0n ? formatUnits(netPayUnits, 6) : rawPayStr;
+    }
+
+    return result;
 }
 
 module.exports = {

@@ -71,6 +71,29 @@ export default function WalletTabs({
     setActiveTooltip(prev => prev === tooltipId ? null : tooltipId);
   };
 
+  // Si hay un tooltip abierto, el toque sobre la tarjeta lo cierra primero en lugar de navegar abruptamente.
+  const handleCardClick = () => {
+    if (activeTooltip) {
+      setActiveTooltip(null);
+      return;
+    }
+    navigate('/wallet');
+  };
+
+  const handleCardKeyDown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleCardClick();
+    }
+  };
+
+  const handleTooltipKeyDown = (tooltipId, e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleTooltip(tooltipId, e);
+    }
+  };
+
   const formatCountdown = (targetDate) => {
     if (!targetDate) return null;
     const targetTime = new Date(targetDate).getTime();
@@ -246,7 +269,10 @@ export default function WalletTabs({
             {/* Sección BLUE — Redirige a la Billetera Web3 React (/wallet) */}
             <div
               className="balance-section blue-section"
-              onClick={() => navigate('/wallet')}
+              role="button"
+              tabIndex={0}
+              onClick={handleCardClick}
+              onKeyDown={handleCardKeyDown}
               style={{ cursor: 'pointer', position: 'relative' }}
               title="Ir a Billetera Web3"
             >
@@ -260,6 +286,7 @@ export default function WalletTabs({
                       aria-label="Información sobre Liquidez"
                       data-tooltip-id="tooltip-disponibles"
                       onClick={(e) => toggleTooltip('tooltip-disponibles', e)}
+                      onKeyDown={(e) => handleTooltipKeyDown('tooltip-disponibles', e)}
                     >
                       LIQUIDEZ
                     </span>
@@ -294,6 +321,7 @@ export default function WalletTabs({
                         aria-label="Información sobre próxima liberación"
                         data-tooltip-id="tooltip-proxima-liberacion"
                         onClick={(e) => toggleTooltip('tooltip-proxima-liberacion', e)}
+                        onKeyDown={(e) => handleTooltipKeyDown('tooltip-proxima-liberacion', e)}
                       >
                         ⏳ En parking: {renderBalanceWithDecimals(parkingBlue)} BLUE {unlockCountdownStr ? `(${unlockCountdownStr})` : ''}
                       </p>
@@ -319,7 +347,10 @@ export default function WalletTabs({
             {/* Sección RED — Redirige a la Billetera Web3 React (/wallet) */}
             <div
               className="balance-section red-section"
-              onClick={() => navigate('/wallet')}
+              role="button"
+              tabIndex={0}
+              onClick={handleCardClick}
+              onKeyDown={handleCardKeyDown}
               style={{ cursor: 'pointer', position: 'relative' }}
               title="Ir a Billetera Web3"
             >
@@ -333,6 +364,7 @@ export default function WalletTabs({
                       aria-label="Información sobre Compromiso"
                       data-tooltip-id="tooltip-saldo-red-label"
                       onClick={(e) => toggleTooltip('tooltip-saldo-red-label', e)}
+                      onKeyDown={(e) => handleTooltipKeyDown('tooltip-saldo-red-label', e)}
                     >
                       TU COMPROMISO
                     </span>
@@ -373,6 +405,7 @@ export default function WalletTabs({
                         aria-label="Información sobre próximo vencimiento"
                         data-tooltip-id="tooltip-proximo-vencimiento"
                         onClick={(e) => toggleTooltip('tooltip-proximo-vencimiento', e)}
+                        onKeyDown={(e) => handleTooltipKeyDown('tooltip-proximo-vencimiento', e)}
                       >
                         ⏰ Vencimiento de compromiso en: {dueCountdownStr}
                       </p>

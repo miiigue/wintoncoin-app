@@ -165,7 +165,7 @@ function Wallet() {
   const displayRedDebt = onChainState ? onChainState.redCommitment : null;
   const displayCreditLimit = onChainState ? onChainState.baseCreditLimit : null;
   const displayAvailableCapacity = onChainState ? onChainState.availableCapacity : null;
-  const displayTasksReserved = onChainState ? (onChainState.tasksReserved ?? 0) : null;
+  const displayTasksReserved = onChainState ? (onChainState.tasksReserved ?? null) : null;
   const displayTotalCollateral = onChainState ? onChainState.collateralLocked : null;
   const displayFreeCollateral = onChainState ? onChainState.collateralFree : null;
   const displayReservedCollateral = onChainState ? onChainState.collateralReserved : null;

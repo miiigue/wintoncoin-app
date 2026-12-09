@@ -206,7 +206,27 @@ class MarketplacePayments {
      if(userId)await client.query("INSERT INTO transactions(user_id,type,description,blue_change,red_change,related_publication_id,tx_hash) VALUES($1,'amortization',$2,$3,$3,$4,$5)",[userId,'Autoamortización confirmada durante el pago',formatUnits(-amort.args.amountAmortized,6),p.publicationId,receipt.hash]);
     }
     await client.query('INSERT INTO platform_commission_log(related_publication_id,related_user_transaction_id,commission_amount_blue) VALUES($1,$2,$3)',[p.publicationId,sent.rows[0].id,formatUnits(e.fee,6)]);
-    await client.query("UPDATE web3_escrow_holds SET status='released',released_at=NOW() WHERE publication_id=$1 AND status='locked'",[p.publicationId]);
+    // Descuento proporcional y liberación condicional de web3_escrow_holds:
+    // En tareas multi-cupo no se debe liberar toda la reserva al liquidar un solo cupo.
+    const settledAmount=formatUnits(BigInt(e.netAmount)+BigInt(e.fee),6);
+    const activeUnpaidRes=await client.query("SELECT COUNT(*)::int AS active_unpaid FROM publication_acceptances WHERE publication_id=$1 AND status IN ('pending_approval','approved','completed')",[p.publicationId]);
+    const activeUnpaid=Number(activeUnpaidRes.rows?.[0]?.active_unpaid||0);
+    const isDirectClose=!p.acceptanceId&&p.category!=='donation';
+    const isNotExpired=!publication.expires_at||new Date(publication.expires_at).getTime()>Date.now();
+    const hasOpenSlots=Number(publication.available_slots||0)>0&&!publication.deleted_at&&publication.status!=='completed'&&isNotExpired;
+    const hasRemainingExposure=p.category==='request'&&!isDirectClose&&(activeUnpaid>0||hasOpenSlots);
+    if(!hasRemainingExposure){
+     await client.query("UPDATE web3_escrow_holds SET status='released',released_at=NOW() WHERE publication_id=$1 AND status='locked'",[p.publicationId]);
+    }else{
+     await client.query(
+      `UPDATE web3_escrow_holds
+       SET amount_locked = CASE WHEN amount_locked <= $2::numeric(30,6) THEN 0 ELSE amount_locked - $2::numeric(30,6) END,
+           status = CASE WHEN amount_locked <= $2::numeric(30,6) THEN 'released' ELSE 'locked' END,
+           released_at = CASE WHEN amount_locked <= $2::numeric(30,6) THEN NOW() ELSE released_at END
+       WHERE publication_id = $1 AND status = 'locked'`,
+      [p.publicationId, settledAmount]
+     );
+    }
     for(const username of [p.payer,p.payee])await client.query('INSERT INTO notifications(recipient_username,message) VALUES($1,$2)',[username,'Pago de «'+publication.title+'» confirmado en blockchain. Referencia: '+receipt.hash]);
     await client.query('INSERT INTO marketplace_payment_settlements(operation_id,payment_key,tx_hash) VALUES($1,$2,$3)',[row.id,p.paymentKey||row.request_key,receipt.hash]);
     await client.query('COMMIT');return true;

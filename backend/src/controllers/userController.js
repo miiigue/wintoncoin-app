@@ -160,8 +160,13 @@ const UserController = {
                 const chain=await require('../services/web3BridgeService').getUserAuditDetailed(userResult.rows[0].web3_wallet_address);
                 if(!chain.success)return res.status(503).json({message:'No se pudo comprobar el saldo en blockchain. No se muestran saldos antiguos como actuales.'});
                 const { getActiveTaskReserveUnits, applyTaskReserveToCredit } = require('../services/publicationService');
-                const reservedUnits = await getActiveTaskReserveUnits(client, { walletAddress: userResult.rows[0].web3_wallet_address });
-                const netCredit = applyTaskReserveToCredit(chain.credit, reservedUnits);
+                let netCredit;
+                try {
+                    const reservedUnits = await getActiveTaskReserveUnits(client, { walletAddress: userResult.rows[0].web3_wallet_address });
+                    netCredit = applyTaskReserveToCredit(chain.credit, reservedUnits);
+                } catch (_reserveErr) {
+                    return res.status(503).json({ message: 'No se pudo comprobar la reserva en tareas abiertas. No se muestran capacidades sin verificar.' });
+                }
                 return res.status(200).json({
                     blue_balance:chain.blueAvailable,escrow_blue_balance:chain.blueLocked,red_balance:chain.redCommitment,
                     web3_wallet_address:chain.wallet,has_transaction_pin:userResult.rows[0].has_transaction_pin===true,

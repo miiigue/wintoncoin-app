@@ -28,7 +28,7 @@ test('rutas antiguas no queman saldos ni aceptan depósitos declarados por el na
  expect(client.query).not.toHaveBeenCalled();
 });
 test('descuenta exactamente (6 decimales) las reservas en tareas abiertas sobre la capacidad disponible',async()=>{
- bridge.getUserAuditDetailed.mockResolvedValue({success:true,wallet:address,blueAvailable:'0.0',blueLocked:'0.0',redCommitment:'0.0',credit:{isKYCVerified:true,baseLimit:'100.0',availableCapacity:'100.0',isDelinquent:false},collateralVault:{totalLocked:'0.0'},blockNumber:52471237,debtLots:[],pagination:{total:'0'}});
+ bridge.getUserAuditDetailed.mockResolvedValue({success:true,wallet:address,blueAvailable:'0.0',blueLocked:'0.0',redCommitment:'0.0',credit:{isKYCVerified:true,baseLimit:'100.0',availableCapacity:'100.0',paymentCapacity:'100.0',isDelinquent:false},collateralVault:{totalLocked:'0.0'},blockNumber:52471237,debtLots:[],pagination:{total:'0'}});
  client.query.mockImplementation(async sql=>{
   if(sql.includes('FROM users'))return{rows:[{username:'Test8',web3_wallet_address:address,has_transaction_pin:true}]};
   if(sql.includes('FROM web3_escrow_holds'))return{rows:[{total_locked:'28.350000'}]};
@@ -38,4 +38,15 @@ test('descuenta exactamente (6 decimales) las reservas en tareas abiertas sobre 
  expect(res.status).toHaveBeenCalledWith(200);
  expect(res.json.mock.calls[0][0]).toMatchObject({credit_limit:'100.0',available_capacity:'71.65',reserved_in_tasks:'28.35',onchain_available_capacity:'100.0',balance_source:'blockchain'});
  expect(client.release).toHaveBeenCalled();
+});
+test('falla cerrado con 503 si amount_locked en BD tiene formato corrupto (nunca devuelve 0n silencioso)',async()=>{
+ bridge.getUserAuditDetailed.mockResolvedValue({success:true,wallet:address,blueAvailable:'0.0',blueLocked:'0.0',redCommitment:'0.0',credit:{isKYCVerified:true,baseLimit:'100.0',availableCapacity:'100.0',isDelinquent:false},collateralVault:{totalLocked:'0.0'},blockNumber:52471237,debtLots:[],pagination:{total:'0'}});
+ client.query.mockImplementation(async sql=>{
+  if(sql.includes('FROM users'))return{rows:[{username:'Test8',web3_wallet_address:address,has_transaction_pin:true}]};
+  if(sql.includes('FROM web3_escrow_holds'))return{rows:[{total_locked:'corrupto'}]};
+  return{rows:[{setting_value:'false'}]};
+ });
+ const res=response();await controller.getMyBalance({user:{userId:7}},res);
+ expect(res.status).toHaveBeenCalledWith(503);
+ expect(res.json.mock.calls[0][0].available_capacity).toBeUndefined();
 });
