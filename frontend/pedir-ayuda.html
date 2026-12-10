@@ -11,7 +11,7 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Outfit:wght@300;500;700&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="landing.css"> <!-- Reusamos base -->
-    <link rel="stylesheet" href="pedir-ayuda.css?v=2"> <!-- Estilos específicos -->
+    <link rel="stylesheet" href="pedir-ayuda.css?v=3"> <!-- Estilos específicos -->
 </head>
 
 <body>
@@ -99,8 +99,7 @@
                 <div class="step-number">03</div>
                 <div class="step-content">
                     <h3>Confirma y Paga</h3>
-                    <p>Cuando el trabajo esté hecho, pulsa <strong>OK</strong>. El sistema genera los tokens
-                        automáticamente.</p>
+                    <p>Cuando el trabajo esté hecho, pulsa <strong>OK</strong>. El sistema genera los tokens.</p>
                     <ul class="payment-logic">
                         <li><span class="blue">Colaborador:</span> Recibe +100 BLUE (Ganancia)</li>
                         <li><span class="red">Tú:</span> Recibes +100 RED (Compromiso)</li>
@@ -121,29 +120,36 @@
         <div class="container">
             <div class="explanation-box">
                 <h2>¿Cómo amortizo mi compromiso?</h2>
+                <p class="cycle-intro">Después de confirmar un pago, tienes <strong>30 días</strong> para realizar actividades, ofrecer servicios o ayudar a otros miembros, conseguir tokens <span class="blue">BLUE</span> y cancelar tu compromiso <span class="red">RED</span> sin penalización.</p>
                 <div class="debt-cycle">
                     <div class="cycle-step">
                         <span class="step-icon">⏳</span>
-                        <h4>Tienes un Ciclo</h4>
-                        <p>Para amortizar tu compromiso sin penalización.</p>
+                        <h4>Tienes 30 Días</h4>
+                        <p>Dispones de <strong>30 días</strong> desde el pago para trabajar o colaborar y cancelar tu compromiso <span class="red">RED</span> sin caer en mora.</p>
                     </div>
                     <div class="cycle-arrow">→</div>
                     <div class="cycle-step">
                         <span class="step-icon">🛠️</span>
-                        <h4>Ayuda a Otros</h4>
-                        <p>Realiza tareas y gana <span class="blue">BLUE</span>.</p>
+                        <h4>Realiza una Actividad</h4>
+                        <p>Completa tareas o ayuda a otros miembros de la comunidad para conseguir tokens <span class="blue">BLUE</span>.</p>
                     </div>
                     <div class="cycle-arrow">→</div>
                     <div class="cycle-step">
                         <span class="step-icon">🔥</span>
-                        <h4>Quema Tokens</h4>
-                        <p>1 RED + 1 BLUE = 0. ¡Compromiso amortizado!</p>
+                        <h4>Cancela tu Compromiso</h4>
+                        <p>Con esos tokens <span class="blue">BLUE</span> cancelas tu compromiso <span class="red">RED</span> (1 BLUE + 1 RED = 0) y recuperas tu capacidad disponible.</p>
                     </div>
                 </div>
 
                 <div class="warning-zone">
                     <h3>⚠️ ¿Qué pasa si no cumplo a tiempo?</h3>
-                    <p>Si expira el plazo del compromiso, tu perfil ingresará automáticamente a la:</p>
+                    <p>Si vencen los 30 días sin cancelar tu compromiso RED, caes en mora y se aplican estas consecuencias:</p>
+                    <div class="mora-penalty-card">
+                        <div class="mora-penalty-badge">📉 -50% DE CAPACIDAD</div>
+                        <div class="mora-penalty-title">Tu disponibilidad RED se reduce a la mitad</div>
+                        <p>Al caer en mora por no cancelar a tiempo, tu límite de compromiso RED disponible se reduce de inmediato al <strong>50%</strong>, perdiendo capacidad de compra dentro de la plataforma. Si el incumplimiento continúa, tu límite seguirá reduciéndose a la mitad cada mes hasta regularizar tu compromiso.</p>
+                    </div>
+                    <p class="warning-subintro">Además, tu perfil ingresa a la:</p>
                     <div class="love-card">
                         <div class="love-title">L.O.V.</div>
                         <div class="love-subtitle">Lista de Obligaciones Vencidas</div>

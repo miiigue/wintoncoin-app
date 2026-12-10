@@ -191,6 +191,25 @@ nav.glass-nav {
     margin: 0 auto;
 }
 
+/* Intro del ciclo de 30 días y texto con énfasis RED */
+.cycle-intro {
+    max-width: 680px;
+    margin: 1rem auto 0 auto;
+    font-size: 1.05rem;
+    line-height: 1.65;
+    color: #cbd5e1;
+}
+
+.red {
+    color: var(--accent-red);
+    font-weight: 700;
+}
+
+.blue {
+    color: var(--accent-blue);
+    font-weight: 700;
+}
+
 /* Debt Cycle Grid */
 .debt-cycle {
     display: flex;
@@ -229,8 +248,54 @@ nav.glass-nav {
 
 .warning-zone h3 {
     color: #EF4444;
-    margin-bottom: 2rem;
+    margin-bottom: 1rem;
     font-size: 1.5rem;
+}
+
+.warning-subintro {
+    margin: 0.5rem auto 1rem auto;
+    color: #cbd5e1;
+    font-size: 1rem;
+}
+
+/* Tarjeta destacada de reducción al 50% de disponibilidad por mora */
+.mora-penalty-card {
+    background: rgba(245, 158, 11, 0.08);
+    border: 1.5px solid rgba(245, 158, 11, 0.45);
+    padding: 1.5rem;
+    border-radius: 16px;
+    margin: 1.25rem auto 1.5rem auto;
+    width: 100%;
+    max-width: 600px;
+    box-sizing: border-box;
+    text-align: center;
+}
+
+.mora-penalty-badge {
+    display: inline-block;
+    padding: 0.3rem 0.85rem;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.18);
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    color: #fbbf24;
+    font-size: 0.8rem;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    margin-bottom: 0.75rem;
+}
+
+.mora-penalty-title {
+    font-size: 1.2rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin-bottom: 0.6rem;
+}
+
+.mora-penalty-card p {
+    font-size: 0.96rem;
+    line-height: 1.6;
+    color: #e2e8f0;
+    margin: 0 auto;
 }
 
 .love-card {
@@ -345,6 +410,15 @@ nav.glass-nav {
         padding: 1rem;
         width: 100% !important;
         margin-top: 1rem;
+    }
+
+    .mora-penalty-card {
+        padding: 1.1rem;
+        margin: 1rem auto 1.25rem auto;
+    }
+
+    .mora-penalty-title {
+        font-size: 1.05rem;
     }
 
     .love-subtitle {
