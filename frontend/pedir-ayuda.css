@@ -1,6 +1,11 @@
-/* Estilos específicos para Pedir Ayuda */
-/* Custom BG for Help Page */
-.help-bg {
+/* ============================================================================
+   Estilos específicos de Pedir Ayuda y Caso Práctico de Venta
+   Aislamiento de especificidad (.pedir-ayuda-page ... = (0,2,0)):
+   Prevalece de forma determinista aunque Vite emita landing.css después.
+   ============================================================================ */
+
+/* Fondo específico de la guía */
+.pedir-ayuda-page .help-bg {
     background: radial-gradient(circle at 10% 20%, rgba(59, 130, 246, 0.15), transparent 60%),
         radial-gradient(circle at 90% 80%, rgba(16, 185, 129, 0.1), transparent 60%),
         linear-gradient(to bottom, #020617, #0F172A);
@@ -12,254 +17,567 @@
     z-index: -1;
 }
 
-.help-hero {
-    text-align: center;
-    padding-top: 15rem;
-    padding-bottom: 5rem;
+/* Barra superior consistente y sin compresión */
+.pedir-ayuda-page nav.glass-nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1rem 5%;
 }
 
-.help-hero h1 {
-    font-size: 4rem;
+.pedir-ayuda-page .btn-back-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: #ffffff;
+    text-decoration: none;
+    font-weight: 600;
+    padding: 0.5rem 1rem;
+    border-radius: 50px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    transition: all 0.25s ease;
+    margin-right: auto;
+}
+
+.pedir-ayuda-page .btn-back-nav:hover {
+    background: #ffffff;
+    color: #020617;
+}
+
+/* Hero superior equilibrado y accesos rápidos */
+.pedir-ayuda-page .help-hero {
+    text-align: center;
+    padding-top: 9.5rem;
+    padding-bottom: 3rem;
+}
+
+.pedir-ayuda-page .help-hero h1 {
+    font-size: 3.75rem;
     font-weight: 800;
     margin-bottom: 1rem;
     font-family: var(--font-heading);
+    line-height: 1.12;
 }
 
-.help-hero .hero-subtitle {
-    font-size: 1.25rem;
+.pedir-ayuda-page .help-hero .hero-subtitle {
+    font-size: 1.2rem;
     color: var(--text-secondary);
-    max-width: 600px;
-    margin: 0 auto;
+    max-width: 680px;
+    margin: 0 auto 2rem auto;
+    line-height: 1.6;
 }
 
-.text-gradient {
+.pedir-ayuda-page .text-gradient {
     background: linear-gradient(90deg, #60A5FA, #2DD4BF);
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
 }
 
-/* Nav Back Button */
-.btn-back-nav {
+.pedir-ayuda-page .hero-quick-nav {
     display: flex;
+    justify-content: center;
     align-items: center;
-    gap: 0.5rem;
-    color: white;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.pedir-ayuda-page .quick-nav-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.55rem 1.05rem;
+    border-radius: 999px;
+    font-size: 0.88rem;
+    font-weight: 700;
     text-decoration: none;
-    font-weight: 600;
-    padding: 0.5rem 1rem;
-    border-radius: 50px;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    transition: all 0.3s;
-    margin-right: auto;
-    /* Push others right if flex */
+    transition: transform 0.2s ease, background 0.2s ease;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(15, 23, 42, 0.75);
+    color: #e2e8f0;
 }
 
-.btn-back-nav:hover {
-    background: white;
-    color: black;
+.pedir-ayuda-page .quick-nav-pill.pill-sell {
+    border-color: rgba(255, 193, 7, 0.45);
+    color: #fbbf24;
+    background: rgba(255, 193, 7, 0.12);
 }
 
-/* Nav Override for Back Button */
-nav.glass-nav {
-    display: flex;
-    justify-content: space-between;
-    /* Ensure spreading */
-    padding: 1rem 5%;
+.pedir-ayuda-page .quick-nav-pill.pill-request {
+    border-color: rgba(96, 165, 250, 0.4);
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.12);
 }
 
-/* Pasos */
-.steps-process {
-    padding: 3rem 0;
+.pedir-ayuda-page .quick-nav-pill.pill-cycle {
+    border-color: rgba(239, 68, 68, 0.4);
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.1);
 }
 
-.step-card {
+.pedir-ayuda-page .quick-nav-pill:hover {
+    transform: translateY(-2px);
+}
+
+/* Cabeceras de sección */
+.pedir-ayuda-page .steps-process,
+.pedir-ayuda-page .debt-explanation {
+    scroll-margin-top: 5.5rem;
+}
+
+.pedir-ayuda-page .steps-process {
+    padding: 2.5rem 0 3.5rem 0;
+}
+
+.pedir-ayuda-page .steps-process.section-alt {
+    padding-top: 3.5rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.pedir-ayuda-page .guide-section-header {
+    text-align: center;
+    max-width: 720px;
+    margin: 0 auto 2.5rem auto;
+}
+
+.pedir-ayuda-page .guide-badge {
+    display: inline-block;
+    padding: 0.35rem 0.95rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.7px;
+    margin-bottom: 0.9rem;
+}
+
+.pedir-ayuda-page .guide-badge-sell {
+    background: rgba(255, 193, 7, 0.15);
+    border: 1px solid rgba(255, 193, 7, 0.45);
+    color: #fbbf24;
+}
+
+.pedir-ayuda-page .guide-badge-request {
+    background: rgba(59, 130, 246, 0.14);
+    border: 1px solid rgba(59, 130, 246, 0.4);
+    color: #93c5fd;
+}
+
+.pedir-ayuda-page .guide-section-header h2 {
+    font-size: 2.25rem;
+    font-weight: 800;
+    margin: 0 0 0.75rem 0;
+    color: #ffffff;
+    font-family: var(--font-heading);
+}
+
+.pedir-ayuda-page .guide-section-header p {
+    margin: 0;
+    font-size: 1.08rem;
+    color: #cbd5e1;
+    line-height: 1.6;
+}
+
+/* Tarjetas paso a paso (neutraliza position:absolute y grid de landing.css) */
+.pedir-ayuda-page .step-card {
     display: flex;
     align-items: center;
-    gap: 3rem;
-    padding: 3rem;
-    margin-bottom: 3rem;
-    background: rgba(255, 255, 255, 0.03);
+    gap: 2.5rem;
+    padding: 2.5rem;
+    margin-bottom: 1.75rem;
+    background: rgba(15, 23, 42, 0.72);
     border-radius: 20px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    transition: transform 0.3s;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    position: relative;
+    overflow: hidden;
+    transition: transform 0.25s ease, border-color 0.25s ease;
 }
 
-.step-card:hover {
-    transform: translateY(-5px);
-    border-color: rgba(96, 165, 250, 0.3);
+.pedir-ayuda-page .step-card:hover {
+    transform: translateY(-4px);
+    border-color: rgba(96, 165, 250, 0.35);
 }
 
-.step-card.reverse {
+.pedir-ayuda-page .step-card.reverse {
     flex-direction: row-reverse;
-    border-left: none;
-    border-right: 1px solid rgba(255, 255, 255, 0.05);
-    /* Igual que el resto */
 }
 
-.step-number {
-    font-size: 6rem;
+.pedir-ayuda-page .step-number {
+    position: static;
+    top: auto;
+    right: auto;
+    font-size: 4.5rem;
     font-weight: 900;
-    color: rgba(255, 255, 255, 0.2);
-    /* Más visible */
+    color: rgba(255, 255, 255, 0.22);
     text-shadow: 0 0 20px rgba(59, 130, 246, 0.3);
-    /* Glow sutil */
     line-height: 1;
-    min-width: 120px;
-    /* Evita que se colapse */
+    min-width: 96px;
     text-align: center;
+    flex-shrink: 0;
+    font-family: var(--font-heading);
 }
 
-.step-content {
+.pedir-ayuda-page .step-content {
     flex: 1;
+    min-width: 0;
 }
 
-.step-highlight {
+.pedir-ayuda-page .step-content h3 {
+    margin: 0 0 0.75rem 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: #ffffff;
+    font-family: var(--font-heading);
+}
+
+.pedir-ayuda-page .step-content p {
+    margin: 0;
+    color: #cbd5e1;
+    font-size: 1rem;
+    line-height: 1.6;
+}
+
+.pedir-ayuda-page .step-highlight {
     margin-top: 1rem;
-    padding: 0.8rem 1rem;
+    padding: 0.7rem 1rem;
     background: rgba(45, 212, 191, 0.1);
-    border-radius: 8px;
+    border: 1px solid rgba(45, 212, 191, 0.22);
+    border-radius: 10px;
     color: #2DD4BF;
     font-weight: 600;
+    font-size: 0.92rem;
     display: inline-block;
 }
 
-.step-visual {
-    width: 200px;
-    height: 150px;
-    background: rgba(0, 0, 0, 0.2);
-    border-radius: 12px;
+.pedir-ayuda-page .step-highlight.highlight-sell {
+    background: rgba(255, 193, 7, 0.1);
+    border-color: rgba(255, 193, 7, 0.32);
+    color: #fbbf24;
+}
+
+.pedir-ayuda-page .payment-logic {
+    list-style: none;
+    padding: 0;
+    margin: 1rem 0 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    color: #cbd5e1;
+    font-size: 0.95rem;
+}
+
+.pedir-ayuda-page .step-connector {
+    height: 12px;
+}
+
+/* Mockups visuales laterales dentro de .step-card */
+.pedir-ayuda-page .step-visual {
+    width: 225px;
+    min-height: 148px;
+    flex-shrink: 0;
+    background: rgba(2, 6, 23, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
     position: relative;
-    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.85rem;
+    box-sizing: border-box;
 }
 
-/* Visual Mocks */
-.mock-post,
-.mock-profile,
-.transaction-mock {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 80%;
-    height: 80%;
+.pedir-ayuda-page .mock-post,
+.pedir-ayuda-page .mock-profile,
+.pedir-ayuda-page .transaction-mock {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    width: 100%;
     background: rgba(255, 255, 255, 0.05);
-    border-radius: 8px;
-    padding: 1rem;
+    border-radius: 10px;
+    padding: 0.85rem;
+    box-sizing: border-box;
 }
 
-.line {
+.pedir-ayuda-page .mock-sell-card {
+    border: 1px solid rgba(255, 193, 7, 0.32);
+}
+
+.pedir-ayuda-page .mock-sell-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+}
+
+.pedir-ayuda-page .mock-sell-type {
+    font-size: 0.68rem;
+    font-weight: 800;
+    color: #94a3b8;
+    letter-spacing: 0.6px;
+}
+
+.pedir-ayuda-page .mock-sell-ribbon {
+    background-color: #ffc107;
+    color: #000000;
+    font-weight: 800;
+    font-size: 0.78rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 6px;
+    white-space: nowrap;
+}
+
+.pedir-ayuda-page .mock-sell-title {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 0.25rem;
+}
+
+.pedir-ayuda-page .mock-sell-author {
+    font-size: 0.76rem;
+    color: #cbd5e1;
+}
+
+.pedir-ayuda-page .line {
     height: 10px;
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.14);
     margin-bottom: 0.5rem;
     border-radius: 4px;
 }
 
-.desc-line {
+.pedir-ayuda-page .desc-line {
     width: 80%;
 }
 
-.short {
+.pedir-ayuda-page .short {
     width: 50%;
+    margin-bottom: 1.6rem;
 }
 
-.badge-offer {
+.pedir-ayuda-page .badge-offer {
     background: var(--accent-blue);
-    color: white;
+    color: #ffffff;
     font-size: 0.7rem;
+    font-weight: 700;
     padding: 4px 8px;
-    border-radius: 4px;
-    position: absolute;
-    bottom: 10px;
-    right: 10px;
+    border-radius: 6px;
+    display: inline-block;
 }
 
-/* Debt Explanation Expanded */
-.debt-explanation {
-    padding: 5rem 0;
+.pedir-ayuda-page .mock-profile {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55rem;
+}
+
+.pedir-ayuda-page .mock-profile .avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgba(96, 165, 250, 0.25);
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    color: #93c5fd;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 0.85rem;
+    flex-shrink: 0;
+}
+
+.pedir-ayuda-page .mock-profile .info {
+    flex: 1;
+    min-width: 0;
+}
+
+.pedir-ayuda-page .mock-buyer-name {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.pedir-ayuda-page .mock-buyer-cap {
+    font-size: 0.68rem;
+    color: #34d399;
+    font-weight: 600;
+}
+
+.pedir-ayuda-page .stars {
+    font-size: 0.72rem;
+    color: #fbbf24;
+}
+
+.pedir-ayuda-page .btn-mock {
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.35rem 0.6rem;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+
+.pedir-ayuda-page .transaction-mock {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
     text-align: center;
 }
 
-.explanation-box {
-    background: rgba(15, 23, 42, 0.8);
+.pedir-ayuda-page .tx-row {
+    font-size: 0.8rem;
+    font-weight: 700;
+    padding: 0.28rem 0.5rem;
+    border-radius: 6px;
+}
+
+.pedir-ayuda-page .blue-tx {
+    background: rgba(59, 130, 246, 0.16);
+    color: #93c5fd;
+}
+
+.pedir-ayuda-page .red-tx {
+    background: rgba(239, 68, 68, 0.16);
+    color: #fca5a5;
+}
+
+.pedir-ayuda-page .settle-tx {
+    background: rgba(16, 185, 129, 0.16);
+    color: #6ee7b7;
+}
+
+.pedir-ayuda-page .tx-status {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #34d399;
+    margin-top: 0.15rem;
+}
+
+.pedir-ayuda-page .case-summary-strip {
+    margin-top: 1.5rem;
+    padding: 1.15rem 1.4rem;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.32);
+    border-radius: 14px;
+    color: #a7f3d0;
+    font-size: 0.98rem;
+    line-height: 1.6;
+    text-align: center;
+}
+
+/* Sección 3: Ciclo de 30 días y Penalización por Mora */
+.pedir-ayuda-page .debt-explanation {
+    padding: 4rem 0 5rem 0;
+    text-align: center;
+}
+
+.pedir-ayuda-page .explanation-box {
+    background: rgba(15, 23, 42, 0.85);
     border: 1px solid rgba(255, 255, 255, 0.1);
     padding: 3rem;
     border-radius: 20px;
-    max-width: 900px;
-    /* Wider for new content */
+    max-width: 960px;
     margin: 0 auto;
 }
 
-/* Intro del ciclo de 30 días y texto con énfasis RED */
-.cycle-intro {
-    max-width: 680px;
+.pedir-ayuda-page .explanation-box h2 {
+    margin: 0;
+    font-size: 2.15rem;
+    font-weight: 800;
+    color: #ffffff;
+    font-family: var(--font-heading);
+}
+
+.pedir-ayuda-page .cycle-intro {
+    max-width: 700px;
     margin: 1rem auto 0 auto;
     font-size: 1.05rem;
     line-height: 1.65;
     color: #cbd5e1;
 }
 
-.red {
+.pedir-ayuda-page .red {
     color: var(--accent-red);
     font-weight: 700;
 }
 
-.blue {
+.pedir-ayuda-page .blue {
     color: var(--accent-blue);
     font-weight: 700;
 }
 
-/* Debt Cycle Grid */
-.debt-cycle {
+.pedir-ayuda-page .debt-cycle {
     display: flex;
-    justify-content: space-around;
-    align-items: center;
-    margin: 3rem 0;
-    gap: 2rem;
+    justify-content: space-between;
+    align-items: stretch;
+    margin: 2.5rem 0;
+    gap: 1.25rem;
 }
 
-.cycle-step {
+.pedir-ayuda-page .cycle-step {
     flex: 1;
-    background: rgba(255, 255, 255, 0.02);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
     padding: 1.5rem;
     border-radius: 16px;
 }
 
-.step-icon {
-    font-size: 2.5rem;
-    display: block;
-    margin-bottom: 1rem;
+.pedir-ayuda-page .cycle-step h3 {
+    margin: 0 0 0.6rem 0;
+    font-size: 1.15rem;
+    color: #ffffff;
 }
 
-.cycle-arrow {
+.pedir-ayuda-page .cycle-step p {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: #cbd5e1;
+}
+
+/* Neutraliza width/height fijos de landing.css (.step-icon) */
+.pedir-ayuda-page .cycle-step .step-icon {
+    width: auto;
+    height: auto;
+    color: inherit;
+    font-size: 2.4rem;
+    display: block;
+    margin-bottom: 0.85rem;
+}
+
+.pedir-ayuda-page .cycle-arrow {
     font-size: 2rem;
     color: #60A5FA;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
-/* Warning Zone (LOVE List) */
-.warning-zone {
-    margin: 3rem 0;
+.pedir-ayuda-page .warning-zone {
+    margin: 2.5rem 0;
     padding: 2rem;
     background: rgba(239, 68, 68, 0.05);
     border: 1px dashed rgba(239, 68, 68, 0.3);
     border-radius: 16px;
 }
 
-.warning-zone h3 {
+.pedir-ayuda-page .warning-zone h3 {
     color: #EF4444;
-    margin-bottom: 1rem;
+    margin: 0 0 0.9rem 0;
     font-size: 1.5rem;
 }
 
-.warning-subintro {
+.pedir-ayuda-page .warning-subintro {
     margin: 0.5rem auto 1rem auto;
     color: #cbd5e1;
     font-size: 1rem;
 }
 
-/* Tarjeta destacada de reducción al 50% de disponibilidad por mora */
-.mora-penalty-card {
+.pedir-ayuda-page .mora-penalty-card {
     background: rgba(245, 158, 11, 0.08);
     border: 1.5px solid rgba(245, 158, 11, 0.45);
     padding: 1.5rem;
@@ -271,7 +589,7 @@ nav.glass-nav {
     text-align: center;
 }
 
-.mora-penalty-badge {
+.pedir-ayuda-page .mora-penalty-badge {
     display: inline-block;
     padding: 0.3rem 0.85rem;
     border-radius: 999px;
@@ -284,22 +602,22 @@ nav.glass-nav {
     margin-bottom: 0.75rem;
 }
 
-.mora-penalty-title {
+.pedir-ayuda-page .mora-penalty-title {
     font-size: 1.2rem;
     font-weight: 800;
     color: #ffffff;
     margin-bottom: 0.6rem;
 }
 
-.mora-penalty-card p {
+.pedir-ayuda-page .mora-penalty-card p {
     font-size: 0.96rem;
     line-height: 1.6;
     color: #e2e8f0;
     margin: 0 auto;
 }
 
-.love-card {
-    background: #000;
+.pedir-ayuda-page .love-card {
+    background: #000000;
     border: 2px solid #EF4444;
     padding: 2rem;
     border-radius: 16px;
@@ -313,8 +631,7 @@ nav.glass-nav {
     overflow: hidden;
 }
 
-/* Efecto marca de agua */
-.love-card::before {
+.pedir-ayuda-page .love-card::before {
     content: '⚠️';
     position: absolute;
     top: -20px;
@@ -324,7 +641,7 @@ nav.glass-nav {
     pointer-events: none;
 }
 
-.love-title {
+.pedir-ayuda-page .love-title {
     font-size: 4rem;
     font-weight: 900;
     color: #EF4444;
@@ -334,10 +651,10 @@ nav.glass-nav {
     text-align: center;
 }
 
-.love-subtitle {
+.pedir-ayuda-page .love-subtitle {
     font-size: 1.1rem;
     font-weight: 700;
-    color: white;
+    color: #ffffff;
     text-transform: uppercase;
     letter-spacing: 1px;
     margin-bottom: 1.5rem;
@@ -346,7 +663,7 @@ nav.glass-nav {
     display: inline-block;
 }
 
-.love-card p {
+.pedir-ayuda-page .love-card p {
     font-size: 1rem;
     line-height: 1.6;
     color: #cbd5e1;
@@ -355,501 +672,79 @@ nav.glass-nav {
     margin: 0 auto;
 }
 
-.math-equation {
-    font-size: 2rem;
-    margin: 2rem 0;
-    color: white;
-}
-
-.token.red {
-    color: var(--accent-red);
-    font-weight: 800;
-}
-
-.token.blue {
-    color: var(--accent-blue);
-    font-weight: 800;
-}
-
-.result {
-    color: #10B981;
-    font-weight: 800;
-}
-
+/* ============================================================================
+   RESPONSIVE MÓVIL (Siempre al final para garantizar precedencia en cascada)
+   ============================================================================ */
 @media (max-width: 768px) {
+    .pedir-ayuda-page .help-hero {
+        padding-top: 6.5rem;
+        padding-bottom: 2rem;
+    }
 
-    .step-card,
-    .step-card.reverse {
+    .pedir-ayuda-page .help-hero h1 {
+        font-size: 2.35rem;
+    }
+
+    .pedir-ayuda-page .guide-section-header h2 {
+        font-size: 1.7rem;
+    }
+
+    .pedir-ayuda-page .step-card,
+    .pedir-ayuda-page .step-card.reverse {
         flex-direction: column;
         text-align: center;
-        gap: 1.5rem;
+        gap: 1.25rem;
+        padding: 1.65rem 1.25rem;
     }
 
-    .debt-cycle {
+    .pedir-ayuda-page .step-number {
+        font-size: 3.25rem;
+        min-width: auto;
+    }
+
+    .pedir-ayuda-page .step-visual {
+        width: 100%;
+        max-width: 300px;
+    }
+
+    .pedir-ayuda-page .debt-cycle {
         flex-direction: column;
     }
 
-    .explanation-box {
-        padding: 1.5rem;
-    }
-
-    .warning-zone {
-        padding: 1rem;
-    }
-
-    .cycle-arrow {
+    .pedir-ayuda-page .cycle-arrow {
         transform: rotate(90deg);
     }
 
-    .love-title {
+    .pedir-ayuda-page .explanation-box {
+        padding: 1.5rem 1.15rem;
+    }
+
+    .pedir-ayuda-page .warning-zone {
+        padding: 1.25rem 1rem;
+    }
+
+    .pedir-ayuda-page .mora-penalty-card {
+        padding: 1.15rem;
+        margin: 1rem auto 1.25rem auto;
+    }
+
+    .pedir-ayuda-page .mora-penalty-title {
+        font-size: 1.05rem;
+    }
+
+    .pedir-ayuda-page .love-title {
         font-size: 2.5rem;
         margin-bottom: 0.2rem;
     }
 
-    .love-card {
-        padding: 1rem;
-        width: 100% !important;
+    .pedir-ayuda-page .love-card {
+        padding: 1.15rem;
+        width: 100%;
         margin-top: 1rem;
     }
 
-    .mora-penalty-card {
-        padding: 1.1rem;
-        margin: 1rem auto 1.25rem auto;
-    }
-
-    .mora-penalty-title {
-        font-size: 1.05rem;
-    }
-
-    .love-subtitle {
+    .pedir-ayuda-page .love-subtitle {
         font-size: 0.9rem;
         letter-spacing: 0;
-    }
-
-    .help-hero h1 {
-        font-size: 2.5rem;
-    }
-}
-
-/* ============================================================================
-   CASO PRÁCTICO DE COMPRA EN PUBLICACIÓN DE VENTA (Ej. Harina de Maíz)
-   ============================================================================ */
-.sell-use-case-section {
-    padding: 2rem 0 1rem 0;
-}
-
-.sell-case-box {
-    background: rgba(15, 23, 42, 0.85);
-    border: 1px solid rgba(255, 193, 7, 0.28);
-    border-radius: 20px;
-    padding: 3rem;
-    max-width: 900px;
-    margin: 0 auto;
-    text-align: center;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
-}
-
-.sell-case-badge {
-    display: inline-block;
-    padding: 0.35rem 0.9rem;
-    border-radius: 999px;
-    background: rgba(255, 193, 7, 0.16);
-    border: 1px solid rgba(255, 193, 7, 0.45);
-    color: #fbbf24;
-    font-size: 0.78rem;
-    font-weight: 800;
-    letter-spacing: 0.8px;
-    margin-bottom: 1rem;
-}
-
-.sell-case-subtitle {
-    max-width: 680px;
-    margin: 0.9rem auto 1.75rem auto;
-    color: #cbd5e1;
-    font-size: 1.05rem;
-    line-height: 1.6;
-}
-
-.sell-mock-card {
-    background: linear-gradient(135deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.95));
-    border: 1px solid rgba(59, 130, 246, 0.35);
-    border-radius: 16px;
-    padding: 1.25rem 1.5rem;
-    max-width: 440px;
-    margin: 0 auto 2.25rem auto;
-    text-align: left;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
-}
-
-.sell-mock-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.75rem;
-    gap: 0.75rem;
-}
-
-.sell-mock-tag {
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: #94a3b8;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
-}
-
-.sell-mock-ribbon {
-    background-color: #ffc107;
-    color: #000000;
-    font-weight: 800;
-    font-size: 0.95rem;
-    padding: 0.25rem 0.8rem;
-    border-radius: 8px;
-    white-space: nowrap;
-}
-
-.sell-mock-card h3 {
-    margin: 0 0 0.35rem 0;
-    font-size: 1.15rem;
-    color: #ffffff;
-}
-
-.sell-mock-meta {
-    margin: 0;
-    font-size: 0.88rem;
-    color: #cbd5e1;
-}
-
-.case-timeline {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.25rem;
-    text-align: left;
-}
-
-.case-step-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 16px;
-    padding: 1.4rem;
-}
-
-.case-step-num {
-    display: inline-block;
-    font-size: 0.8rem;
-    font-weight: 800;
-    color: #60A5FA;
-    background: rgba(59, 130, 246, 0.14);
-    border: 1px solid rgba(59, 130, 246, 0.3);
-    border-radius: 999px;
-    padding: 0.2rem 0.65rem;
-    margin-bottom: 0.7rem;
-}
-
-.case-step-card h3 {
-    margin: 0 0 0.5rem 0;
-    font-size: 1.05rem;
-    color: #ffffff;
-}
-
-.case-step-card p {
-    margin: 0;
-    font-size: 0.94rem;
-    line-height: 1.55;
-    color: #cbd5e1;
-}
-
-.case-summary-strip {
-    margin-top: 1.75rem;
-    padding: 1rem 1.25rem;
-    background: rgba(16, 185, 129, 0.1);
-    border: 1px solid rgba(16, 185, 129, 0.3);
-    border-radius: 12px;
-    color: #a7f3d0;
-    font-size: 0.95rem;
-    line-height: 1.55;
-}
-
-/* Override móvil al final de la sección (garantiza prevalencia en la cascada CSS) */
-@media (max-width: 768px) {
-    .sell-case-box {
-        padding: 1.5rem;
-    }
-
-    .case-timeline {
-        grid-template-columns: 1fr;
-    }
-}
-
-/* Estilos específicos para Pedir Ayuda - Sección FOMO */
-.fomo-viral-section {
-    padding: 6rem 0;
-    position: relative;
-    overflow: hidden;
-    background: #020617;
-    /* Fondo de seguridad */
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-    z-index: 10;
-}
-
-/* Fondo sutil tipo "Party" */
-.fomo-viral-section::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: radial-gradient(circle at 80% 20%, rgba(236, 72, 153, 0.1), transparent 40%),
-        radial-gradient(circle at 20% 80%, rgba(139, 92, 246, 0.1), transparent 40%);
-    z-index: -1;
-}
-
-.viral-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4rem;
-    align-items: center;
-}
-
-/* Textos Explosivos */
-.viral-content h2 {
-    font-size: 3.5rem;
-    line-height: 1.1;
-    margin-bottom: 1.5rem;
-    font-weight: 900;
-}
-
-.gradient-text-explosive {
-    background: linear-gradient(90deg, #F472B6, #8B5CF6, #FBBF24);
-    background-size: 200% auto;
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    animation: gradientShift 3s linear infinite;
-}
-
-@keyframes gradientShift {
-    0% {
-        background-position: 0% center;
-    }
-
-    100% {
-        background-position: 200% center;
-    }
-}
-
-.badge-hot {
-    display: inline-block;
-    background: #DC2626;
-    color: white;
-    font-weight: 800;
-    padding: 0.5rem 1rem;
-    border-radius: 8px;
-    margin-bottom: 1rem;
-    font-size: 0.9rem;
-    box-shadow: 0 0 15px rgba(220, 38, 38, 0.5);
-    animation: pulseHot 1.5s infinite;
-}
-
-@keyframes pulseHot {
-    0% {
-        transform: scale(1);
-    }
-
-    50% {
-        transform: scale(1.05);
-    }
-
-    100% {
-        transform: scale(1);
-    }
-}
-
-.viral-copy {
-    font-size: 1.2rem;
-    color: var(--text-secondary);
-    margin-bottom: 1rem;
-}
-
-.viral-highlight {
-    font-size: 1.1rem;
-    color: white;
-    font-weight: 600;
-    padding-left: 1rem;
-    border-left: 4px solid #FBBF24;
-    /* Yellow pop */
-    margin-bottom: 2rem;
-}
-
-/* Lista de Beneficios */
-.viral-benefits {
-    list-style: none;
-    padding: 0;
-    margin-bottom: 2.5rem;
-}
-
-.viral-benefits li {
-    background: rgba(255, 255, 255, 0.05);
-    margin-bottom: 0.8rem;
-    padding: 1rem;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    transition: transform 0.2s;
-}
-
-.viral-benefits li:hover {
-    transform: translateX(10px);
-    border-color: rgba(139, 92, 246, 0.5);
-}
-
-/* Botón Explosivo */
-.btn-explosive {
-    display: inline-block;
-    padding: 1.2rem 2.5rem;
-    background: linear-gradient(45deg, #EC4899, #8B5CF6);
-    color: white;
-    font-weight: 800;
-    text-transform: uppercase;
-    text-decoration: none;
-    border-radius: 50px;
-    box-shadow: 0 10px 25px rgba(236, 72, 153, 0.4);
-    transition: all 0.3s;
-    position: relative;
-    overflow: hidden;
-}
-
-.btn-explosive:hover {
-    transform: translateY(-5px);
-    box-shadow: 0 15px 35px rgba(236, 72, 153, 0.6);
-}
-
-/* Visuales e Imagen */
-.viral-visual {
-    position: relative;
-    perspective: 1000px;
-}
-
-.viral-hero-img {
-    width: 100%;
-    border-radius: 20px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-    border: 2px solid rgba(255, 255, 255, 0.1);
-    transform: rotateY(-10deg) rotateX(5deg);
-    transition: transform 0.5s;
-}
-
-.viral-visual:hover .viral-hero-img {
-    transform: rotateY(0deg) rotateX(0deg);
-}
-
-/* Iconos Flotantes */
-.float-icon {
-    position: absolute;
-    width: 50px;
-    height: 50px;
-    border-radius: 50%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    font-size: 1.5rem;
-    font-weight: bold;
-    color: white;
-    background-color: var(--accent-blue);
-    /* Fallback */
-    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.3);
-    animation: floatIcon 6s ease-in-out infinite;
-    z-index: 10;
-}
-
-.icon-fb {
-    top: -20px;
-    left: -20px;
-    background: #1877F2;
-    animation-delay: 0s;
-}
-
-.icon-ig {
-    bottom: 20px;
-    left: -30px;
-    background: linear-gradient(45deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888);
-    animation-delay: 1s;
-}
-
-.icon-yt {
-    top: 40%;
-    right: -30px;
-    background: #FF0000;
-    animation-delay: 2s;
-}
-
-.icon-tt {
-    top: -40px;
-    right: 20px;
-    background: #000000;
-    border: 1px solid #333;
-    animation-delay: 1.5s;
-}
-
-.icon-coin {
-    bottom: -20px;
-    right: 40px;
-    background: #FFD700;
-    color: #B45309;
-    animation-delay: 0.5s;
-    font-size: 2rem;
-}
-
-@keyframes floatIcon {
-
-    0%,
-    100% {
-        transform: translateY(0);
-    }
-
-    50% {
-        transform: translateY(-20px);
-    }
-}
-
-/* Responsive Extra adjustments */
-@media (max-width: 768px) {
-    .viral-grid {
-        grid-template-columns: 1fr;
-        text-align: center;
-        gap: 3rem;
-    }
-
-    .viral-visual {
-        order: -1;
-        margin-bottom: 1rem;
-    }
-
-    .viral-hero-img {
-        transform: none !important;
-        max-width: 100%;
-        margin: 0 auto;
-        display: block;
-    }
-
-    .viral-content h2 {
-        font-size: 2.5rem;
-    }
-
-    .float-icon {
-        width: 40px;
-        height: 40px;
-        font-size: 1.2rem;
-    }
-
-    .icon-fb {
-        left: 0;
-    }
-
-    .icon-ig {
-        left: 0;
-    }
-
-    .icon-yt {
-        right: 0;
     }
 }
