@@ -9,7 +9,6 @@ import EmergencyBanner from '../components/landing/EmergencyBanner';
 import HeroSection from '../components/landing/HeroSection';
 import CommunitySection from '../components/landing/CommunitySection';
 import StepsSection from '../components/landing/StepsSection';
-import TrustSection from '../components/landing/TrustSection';
 import IntegritySection from '../components/landing/IntegritySection';
 import SecuritySection from '../components/landing/SecuritySection';
 import CareersSection from '../components/landing/CareersSection';
@@ -48,7 +47,7 @@ function Home() {
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Elementos animados a lo largo de las 13 secciones modulares
+    // Elementos animados a lo largo de las 12 secciones modulares
     const animatedElements = containerRef.current.querySelectorAll(
       '.step-card, .trust-content, .token-card, .community-visual-section, .integrity-section, .timeline-item, .sec-card'
     );
@@ -85,34 +84,31 @@ function Home() {
       {/* 3. Flujo Paso a Paso */}
       <StepsSection />
 
-      {/* 4. Red de Confianza y Anti-Especulación */}
-      <TrustSection />
-
-      {/* 5. Gente de Palabra y Timeline de 5 Hitos */}
+      {/* 4. Gente de Palabra y Timeline de 5 Hitos */}
       <IntegritySection />
 
-      {/* 6. La Bóveda Inmutable de Seguridad 3D */}
+      {/* 5. La Bóveda Inmutable de Seguridad 3D */}
       <SecuritySection />
 
-      {/* 7. Reclutamiento y Talento */}
+      {/* 6. Reclutamiento y Talento */}
       <CareersSection />
 
-      {/* 8. Galaxia de Servicios Marketplace */}
+      {/* 7. Galaxia de Servicios Marketplace */}
       <MarketplaceSection />
 
-      {/* 9. Tu Capacidad es tu Capital */}
+      {/* 8. Tu Capacidad es tu Capital */}
       <GlassActionSection />
 
-      {/* 10. Economía Dual (Token BLUE y RED) */}
+      {/* 9. Economía Dual (Token BLUE y RED) */}
       <EconomicsSection />
 
-      {/* 11. Programa Momentum para Creadores */}
+      {/* 10. Programa Momentum para Creadores */}
       <MomentumSection />
 
-      {/* 12. Winton Solidario */}
+      {/* 11. Winton Solidario */}
       <SolidarioSection />
 
-      {/* 13. Campaña de Emergencia Venezuela */}
+      {/* 12. Campaña de Emergencia Venezuela */}
       <EmergencyBanner />
     </div>
   );

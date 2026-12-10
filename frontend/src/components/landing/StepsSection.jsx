@@ -13,7 +13,7 @@ function StepsSection() {
       <div className="container">
         <div className="section-header">
           <h2>
-            Aquí se crea automáticamente el token <span className="text-blue">BLUE</span> al momento de pagar, ¿cómo?
+            Aquí se crea el token <span className="text-blue">BLUE</span> al momento de pagar, ¿cómo?
           </h2>
         </div>
 
@@ -60,7 +60,7 @@ function StepsSection() {
             </div>
             <h3>Confirmas y "Minteas"</h3>
             <p>
-              Al confirmar el trabajo, el Smart Contract crea automáticamente los Tokens BLUE (para el
+              Al confirmar el trabajo, el Smart Contract crea los Tokens BLUE (para el
               trabajador) y RED (tu compromiso de reciprocidad).
             </p>
           </div>

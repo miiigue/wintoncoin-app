@@ -10,7 +10,7 @@ import React from 'react';
  */
 function SecuritySection() {
   return (
-    <section className="security-section">
+    <section className="security-section" id="valores">
       <div className="container">
         <div className="section-title-center">
           <h2>
