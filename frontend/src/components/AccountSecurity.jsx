@@ -116,13 +116,35 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
       }
       setActivationState(['failed','conflict','abandoned'].includes(result.state)?'stopped':result.requiresSignature?'authorization':'waiting');
       setMessage(result.message||'Operación en proceso. Comprobaremos su confirmación.');
-    }catch(e){reportError(e);}finally{endAction();}
+      return { busy: Boolean(result.busy), deferred: Boolean(result.deferred), retryAfterMs: result.retryAfterMs };
+    }catch(e){reportError(e);return { error: true };}finally{endAction();}
   }
   useEffect(() => {
     if (!operation||sessionExpired||['authorization','stopped','confirmed'].includes(activationState))return;
-    // Polling cada 3s durante la espera para detectar la confirmación de bloques de inmediato
-    const timer=setInterval(()=>{if(document.visibilityState==='visible')checkActivation(false);},3000);
-    return ()=>clearInterval(timer);
+    // Polling secuencial con backoff (3s -> 5s -> 8s -> 12s): nunca solapa dos peticiones simultáneas
+    // ni satura el límite de 120 req/15min cuando el relayer está confirmando otra operación.
+    let cancelled=false;
+    let timer=null;
+    let delayMs=3000;
+    const scheduleNext=(nextDelay)=>{
+      if(cancelled)return;
+      timer=setTimeout(async()=>{
+        if(cancelled)return;
+        if(document.visibilityState==='visible'){
+          const outcome=await checkActivation(false);
+          if(outcome?.busy||outcome?.deferred){
+            delayMs=Math.min(12000,Math.max(Number(outcome.retryAfterMs)||5000,Math.round(delayMs*1.5)));
+          }else if(outcome?.error){
+            delayMs=Math.min(12000,Math.round(delayMs*1.5));
+          }else{
+            delayMs=3000;
+          }
+        }
+        scheduleNext(delayMs);
+      },nextDelay);
+    };
+    scheduleNext(delayMs);
+    return ()=>{cancelled=true;if(timer)clearTimeout(timer);};
   }, [operation?.operationId,sessionExpired,activationState]);
 
   const isActive=context?.account?.state==='active';

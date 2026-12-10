@@ -654,14 +654,23 @@ cron.schedule('*/5 * * * *', async () => {
 });
 
 if (process.env.NODE_ENV !== 'test') {
+    // Guardia anti-solapamiento: impide apilar dos ciclos de reconciliación simultáneos
+    // compitiendo por el mismo advisory lock global del relayer.
+    let chainRecoveryRunning = false;
     cron.schedule('*/20 * * * * *', async()=>{
-        const tasks=[
-            ['administration',()=>require('./src/services/durableAdministration').reconcile()],
-            ['marketplace',()=>require('./src/services/marketplacePayments').service().sweep()],
-            ['credit-policy',()=>require('./src/services/creditPolicyJobs').tick(pool,require('./src/services/creditScoringService'))]
-        ];
-        for(const [name,run] of tasks){
-            try{await run();}catch{console.warn(`[CHAIN RECOVERY] ${name}: ciclo pendiente; se conserva el registro para reintentar.`);}
+        if (chainRecoveryRunning) return;
+        chainRecoveryRunning = true;
+        try {
+            const tasks=[
+                ['administration',()=>require('./src/services/durableAdministration').reconcile()],
+                ['marketplace',()=>require('./src/services/marketplacePayments').service().sweep()],
+                ['credit-policy',()=>require('./src/services/creditPolicyJobs').tick(pool,require('./src/services/creditScoringService'))]
+            ];
+            for(const [name,run] of tasks){
+                try{await run();}catch{console.warn(`[CHAIN RECOVERY] ${name}: ciclo pendiente; se conserva el registro para reintentar.`);}
+            }
+        } finally {
+            chainRecoveryRunning = false;
         }
     });
     startServer();

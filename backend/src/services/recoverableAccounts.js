@@ -116,7 +116,26 @@ class RecoverableAccounts {
     async activationStatus(userId,id) {
         let row=await this.store.get(id,userId);
         if(row.kind!=='accountActivation'||row.payload?.manifestHash!==this.config.hash)throw error('Operación inválida.',400);
-        const result=await this.store.reconcile(id);
+        let result;
+        try {
+            result=await this.store.reconcile(id);
+        } catch(err) {
+            if(err?.status===409) {
+                // Otra operación del mismo relayer ocupa momentáneamente el lock; respondemos
+                // de forma controlada sin estrellar el polling con 409 ni saltarnos el lock.
+                const current=await this.store.get(id,userId);
+                const nextStep=current.payload?.plan?.[current.steps.length];
+                return {
+                    ...publicResult(current),
+                    busy:true,
+                    retryAfterMs:4000,
+                    requiresSignature:false,
+                    next:nextStep?.label,
+                    message:'Otra operación de la red está confirmándose en este instante. Reintentaremos automáticamente en unos segundos.'
+                };
+            }
+            throw err;
+        }
         row=await this.store.get(id,userId);
         if(result.success) {
             const a=await signing.account(this.pool,userId,this.config.chainId,{active:false});
@@ -151,13 +170,28 @@ class RecoverableAccounts {
             }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
         }
         const next=row.payload.plan[row.steps.length];
+        let autoStepWarning=null;
         if(row.state==='prepared'&&next&&!next.userSignature) {
             try { return await this.activate(userId,id); }
-            catch(err) { console.warn('[RECOVERABLE_ACCOUNTS] Paso automático diferido:', err.message); }
+            catch(err) {
+                console.warn('[RECOVERABLE_ACCOUNTS] Paso automático diferido:', err.message);
+                // Exponemos únicamente mensajes controlados (sin stack ni secretos) para que el usuario
+                // no quede esperando indefinidamente si el paso automático fue bloqueado por gas/cuota/lock.
+                if(err?.status===409) {
+                    autoStepWarning='Otra operación de la red está confirmándose en este instante. Reintentaremos automáticamente en unos segundos.';
+                } else if([402,429,503].includes(Number(err?.status)) && err?.message) {
+                    autoStepWarning=err.message;
+                }
+            }
         }
         const needsUserSignature=Boolean(result.requiresSignature&&next?.userSignature);
-        return {...result,requiresSignature:needsUserSignature,next:next?.label,authorization:needsUserSignature?
-            await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false}):null};
+        return {
+            ...result,
+            ...(autoStepWarning?{deferred:true,retryAfterMs:5000,message:autoStepWarning}:{}),
+            requiresSignature:needsUserSignature,
+            next:next?.label,
+            authorization:needsUserSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false}):null
+        };
     }
     async activate(userId,id,{signature,hash}={}) {
         const row=await this.store.get(id,userId);

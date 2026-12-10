@@ -222,7 +222,12 @@ async function cancelUnsentPreparedAdminOperation({operationId,actor='admin',rea
 async function reconcile() {
     const rpc=deployment.provider();
     try {
-        const result=await new ChainOperationStore(pool,rpc).sweep();
+        // En Demo (Optimism Sepolia 11155420) alineamos la finalidad rápida (2 confirmaciones)
+        // con RecoverableAccounts para no retener el lock global del relayer esperando `safe`.
+        const cfg=deployment.configuration();
+        const isDemoFastFinality=String(cfg?.chainId)==='11155420';
+        const storeOptions=isDemoFastFinality?{finality:null,confirmations:2}:{};
+        const result=await new ChainOperationStore(pool,rpc,storeOptions).sweep();
         const migrations=await require('./legacyMigrationExecution').sweep(pool,rpc);
         return {...result,migrations};
     }finally{rpc.destroy();}
