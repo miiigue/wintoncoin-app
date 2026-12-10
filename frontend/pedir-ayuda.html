@@ -11,7 +11,7 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Outfit:wght@300;500;700&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="landing.css"> <!-- Reusamos base -->
-    <link rel="stylesheet" href="pedir-ayuda.css?v=3"> <!-- Estilos específicos -->
+    <link rel="stylesheet" href="pedir-ayuda.css?v=4"> <!-- Estilos específicos -->
 </head>
 
 <body>
@@ -42,7 +42,7 @@
     <header class="help-hero">
         <div class="container">
             <h1>Consigue Ayuda <span class="text-gradient">Sin Dinero</span></h1>
-            <p class="hero-subtitle">El poder de la colaboración en 3 simples pasos. Tu reputación es tu moneda.</p>
+            <p class="hero-subtitle">Solicita ayuda o compra productos publicados sin dinero previo. Tu reputación es tu respaldo.</p>
         </div>
     </header>
 
@@ -116,6 +116,57 @@
         </div>
     </section>
 
+    <section class="sell-use-case-section" id="caso-practico-venta">
+        <div class="container">
+            <div class="sell-case-box">
+                <span class="sell-case-badge">🛒 CASO PRÁCTICO · PUBLICACIÓN DE VENTA</span>
+                <h2>¿Y si quieres comprar algo publicado en Venta?</h2>
+                <p class="sell-case-subtitle">Mira paso a paso cómo funciona con un ejemplo real: <strong>Carlos</strong> necesita harina de maíz hoy, pero no tiene dinero ni tokens <span class="blue">BLUE</span>.</p>
+
+                <!-- Tarjeta simulada de publicación de Venta con badge amarillo (#ffc107) -->
+                <div class="sell-mock-card" aria-label="Ejemplo visual de publicación de venta">
+                    <div class="sell-mock-top">
+                        <span class="sell-mock-tag">Publicación de Venta</span>
+                        <span class="sell-mock-ribbon">2 BLUE</span>
+                    </div>
+                    <h3>Harina de maíz (1 kg)</h3>
+                    <p class="sell-mock-meta">Publicado por: <strong>Ana</strong> · Disponible hoy</p>
+                </div>
+
+                <!-- Flujo de 4 pasos del caso de uso con nombres reales -->
+                <div class="case-timeline">
+                    <article class="case-step-card">
+                        <div class="case-step-num">01</div>
+                        <h3>Ana publica la venta</h3>
+                        <p><strong>Ana</strong> tiene harina de maíz para vender y crea una publicación de <strong>Venta</strong> por <strong>2 BLUE</strong> (con su etiqueta amarilla). Publicar una venta no consume su capacidad RED.</p>
+                    </article>
+
+                    <article class="case-step-card">
+                        <div class="case-step-num">02</div>
+                        <h3>Carlos compra sin tener dinero ni BLUE</h3>
+                        <p><strong>Carlos</strong> necesita harina de maíz hoy. Encuentra la publicación de <strong>Ana</strong>, acepta la compra usando su capacidad de <span class="red">compromiso RED</span> disponible y coordina la entrega.</p>
+                    </article>
+
+                    <article class="case-step-card">
+                        <div class="case-step-num">03</div>
+                        <h3>Carlos recibe la harina y confirma el pago</h3>
+                        <p>Al recibir la harina de maíz, <strong>Carlos</strong> confirma y autoriza el pago en la app. <strong>Ana</strong> recibe <strong>+2 BLUE</strong> y <strong>Carlos</strong> asume el <span class="red">compromiso RED</span> correspondiente (más la comisión vigente del protocolo).</p>
+                    </article>
+
+                    <article class="case-step-card">
+                        <div class="case-step-num">04</div>
+                        <h3>Carlos cancela su compromiso en menos de 30 días</h3>
+                        <p>Dentro de los <strong>30 días</strong>, <strong>Carlos</strong> realiza una actividad para <strong>Lucía</strong> (por ejemplo, reparar una llave de agua o ayudar con un trámite digital) y recibe tokens <span class="blue">BLUE</span>. Al recibirlos, compensa su <span class="red">compromiso RED</span> (<strong>1 BLUE + 1 RED = 0</strong>) y recupera su capacidad disponible.</p>
+                    </article>
+                </div>
+
+                <div class="case-summary-strip">
+                    ✅ <strong>Resultado:</strong> Ana vendió su harina y recibió BLUE · Carlos resolvió su necesidad hoy sin dinero · Lucía obtuvo ayuda · Todos se beneficiaron manteniendo el equilibrio del protocolo.
+                </div>
+            </div>
+        </div>
+    </section>
+
     <section class="debt-explanation">
         <div class="container">
             <div class="explanation-box">
@@ -165,7 +216,7 @@
 
     <footer>
         <div class="container">
-            <p>&copy; 2026 WintonCoin. La moneda de la gente.</p>
+            <p>&copy; 2026 WintonCoin. Economía colaborativa.</p>
         </div>
     </footer>
 
