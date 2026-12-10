@@ -13,10 +13,8 @@ function StepsSection() {
       <div className="container">
         <div className="section-header">
           <h2>
-            Es como tener el Poder de un Banco <br />
-            <span className="text-blue">en tus manos</span>
+            Aquí se crea automáticamente el token <span className="text-blue">BLUE</span> al momento de pagar, ¿cómo?
           </h2>
-          <p>Aquí emites tu propia moneda al momento de pagar.</p>
         </div>
 
         <div className="steps-grid">

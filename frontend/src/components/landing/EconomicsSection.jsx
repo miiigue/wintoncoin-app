@@ -43,8 +43,7 @@ function EconomicsSection() {
               Emisión y quema <span className="unit-fx">pareadas 1:1</span>
             </div>
             <p>
-              Es tu promesa de valor futuro. Representa el compromiso de trabajo que debes a la comunidad
-              WintonCoin.
+              Representa tu compromiso de reciprocidad y colaboración con la comunidad WintonCoin.
             </p>
           </div>
         </div>
