@@ -52,6 +52,7 @@ function SecuritySection() {
               <div className="data-header">
                 <span className="block-id">BLK_003</span>
                 <div className="data-header-stack">
+                  <h3>Anti-Estafas</h3>
                   <h3>Anti-Rug Pull</h3>
                   <h3>Anti-Ballenas</h3>
                 </div>
