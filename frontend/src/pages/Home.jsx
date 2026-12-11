@@ -13,9 +13,7 @@ import IntegritySection from '../components/landing/IntegritySection';
 import SecuritySection from '../components/landing/SecuritySection';
 import CareersSection from '../components/landing/CareersSection';
 import MarketplaceSection from '../components/landing/MarketplaceSection';
-import GlassActionSection from '../components/landing/GlassActionSection';
 import EconomicsSection from '../components/landing/EconomicsSection';
-import MomentumSection from '../components/landing/MomentumSection';
 import SolidarioSection from '../components/landing/SolidarioSection';
 
 /**
@@ -47,7 +45,7 @@ function Home() {
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Elementos animados a lo largo de las 12 secciones modulares
+    // Elementos animados a lo largo de las 10 secciones modulares
     const animatedElements = containerRef.current.querySelectorAll(
       '.step-card, .trust-content, .token-card, .community-visual-section, .integrity-section, .timeline-item, .sec-card'
     );
@@ -96,19 +94,13 @@ function Home() {
       {/* 7. Galaxia de Servicios Marketplace */}
       <MarketplaceSection />
 
-      {/* 8. Tu Capacidad es tu Capital */}
-      <GlassActionSection />
-
-      {/* 9. Economía Dual (Token BLUE y RED) */}
+      {/* 8. Economía Dual (Token BLUE y RED) */}
       <EconomicsSection />
 
-      {/* 10. Programa Momentum para Creadores */}
-      <MomentumSection />
-
-      {/* 11. Winton Solidario */}
+      {/* 9. Winton Solidario */}
       <SolidarioSection />
 
-      {/* 12. Campaña de Emergencia Venezuela */}
+      {/* 10. Campaña de Emergencia Venezuela */}
       <EmergencyBanner />
     </div>
   );

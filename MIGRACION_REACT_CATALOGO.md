@@ -100,7 +100,7 @@
 | 26 | `sos-venezuela.html` | `src/pages/SosVenezuela.jsx` (`/sos-venezuela`) | **Pendiente** | Hub principal de causas sociales y donaciones con parking protocolar. |
 | 27 | `causa-solidaria.html` | `src/pages/CausaSolidaria.jsx` (`/causa-solidaria/:id`) | **Pendiente** | Ficha de recaudación y auditoría de fondos para una causa social específica. |
 | 28 | `solicitud-solidaria.html` | `src/pages/SolicitudSolidaria.jsx` (`/solicitud-solidaria`) | **Pendiente** | Formulario formal de postulación comunitaria. |
-| 29 | `ofrecer-ayuda.html` | `src/pages/OfrecerAyuda.jsx` (`/ofrecer-ayuda`) | **Pendiente** | Registro de padrinos y donantes voluntarios. |
+| 29 | `ofrecer-ayuda.html` | — | **Retirada / Eliminada (2026-12-11)** | Página retirada junto con la sección "Tu Capacidad es tu Capital"; no se migra. |
 | 30 | `pedir-ayuda.html` | `src/pages/PedirAyuda.jsx` (`/pedir-ayuda`) | **Pendiente** | Portal de asistencia alimentaria/médica de emergencia. |
 
 ---

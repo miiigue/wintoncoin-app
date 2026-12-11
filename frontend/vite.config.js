@@ -189,7 +189,6 @@ export default defineConfig(({ mode }) => ({
 
         // Páginas de Marketing
         faq: resolve(__dirname, 'faq.html'),
-        ofrecerAyuda: resolve(__dirname, 'ofrecer-ayuda.html'),
         pedirAyuda: resolve(__dirname, 'pedir-ayuda.html'),
 
         // Web3 React SPA 2026 (Oficial)
