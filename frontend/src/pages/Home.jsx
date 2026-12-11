@@ -3,14 +3,12 @@ import EmergencyBanner from '../components/landing/EmergencyBanner';
 import HeroSection from '../components/landing/HeroSection';
 import CommunitySection from '../components/landing/CommunitySection';
 import StepsSection from '../components/landing/StepsSection';
-import TrustSection from '../components/landing/TrustSection';
 import IntegritySection from '../components/landing/IntegritySection';
 import SecuritySection from '../components/landing/SecuritySection';
 import CareersSection from '../components/landing/CareersSection';
 import MarketplaceSection from '../components/landing/MarketplaceSection';
 import GlassActionSection from '../components/landing/GlassActionSection';
 import EconomicsSection from '../components/landing/EconomicsSection';
-import FomoSection from '../components/landing/FomoSection';
 import MomentumSection from '../components/landing/MomentumSection';
 import SolidarioSection from '../components/landing/SolidarioSection';
 
@@ -32,9 +30,8 @@ function Home() {
 
   useEffect(() => {
     if (!containerRef.current) return;
-    console.log('[React Home] Orquestador montado. Inicializando observador de animaciones.');
 
-    // Elementos animados a lo largo de las 14 secciones modulares
+    // Elementos animados a lo largo de las 12 secciones modulares
     const animatedElements = containerRef.current.querySelectorAll(
       '.step-card, .trust-content, .token-card, .community-visual-section, .integrity-section, .timeline-item, .sec-card'
     );
@@ -62,47 +59,41 @@ function Home() {
 
   return (
     <div ref={containerRef}>
-      {/* 1. Campaña de Emergencia Venezuela */}
-      <EmergencyBanner />
-
-      {/* 2. Héroe y Monedas 3D Giratorias */}
+      {/* 1. Héroe y Monedas 3D Giratorias */}
       <HeroSection />
 
-      {/* 3. Manifiesto y Valores de Comunidad */}
+      {/* 2. Manifiesto y Valores de Comunidad */}
       <CommunitySection />
 
-      {/* 4. Flujo Paso a Paso (El Poder de un Banco) */}
+      {/* 3. Flujo Paso a Paso */}
       <StepsSection />
 
-      {/* 5. Red de Confianza y Anti-Especulación */}
-      <TrustSection />
-
-      {/* 6. Gente de Palabra y Timeline de 5 Hitos */}
+      {/* 4. Gente de Palabra y Timeline de 5 Hitos */}
       <IntegritySection />
 
-      {/* 7. La Bóveda Inmutable de Seguridad 3D */}
+      {/* 5. La Bóveda Inmutable de Seguridad 3D */}
       <SecuritySection />
 
-      {/* 8. Reclutamiento y Talento */}
+      {/* 6. Reclutamiento y Talento */}
       <CareersSection />
 
-      {/* 9. Galaxia de Servicios Marketplace */}
+      {/* 7. Galaxia de Servicios Marketplace */}
       <MarketplaceSection />
 
-      {/* 10. Tu Capacidad es tu Capital */}
+      {/* 8. Tu Capacidad es tu Capital */}
       <GlassActionSection />
 
-      {/* 11. Economía Dual (Token BLUE y RED) */}
+      {/* 9. Economía Dual (Token BLUE y RED) */}
       <EconomicsSection />
 
-      {/* 12. Viralidad y FOMO sin Bots */}
-      <FomoSection />
-
-      {/* 13. Programa Momentum para Creadores */}
+      {/* 10. Programa Momentum para Creadores */}
       <MomentumSection />
 
-      {/* 14. Winton Solidario */}
+      {/* 11. Winton Solidario */}
       <SolidarioSection />
+
+      {/* 12. Campaña de Emergencia Venezuela */}
+      <EmergencyBanner />
     </div>
   );
 }

@@ -13,10 +13,8 @@ function StepsSection() {
       <div className="container">
         <div className="section-header">
           <h2>
-            Es como tener el Poder de un Banco <br />
-            <span className="text-blue">en tus manos</span>
+            Aquí se crea el token <span className="text-blue">BLUE</span> al momento de pagar, ¿cómo?
           </h2>
-          <p>Aquí emites tu propia moneda al momento de pagar.</p>
         </div>
 
         <div className="steps-grid">
@@ -60,9 +58,9 @@ function StepsSection() {
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
             </div>
-            <h3>Confirmas y "Minteas"</h3>
+            <h3>Confirmas</h3>
             <p>
-              Al confirmar el trabajo, el Smart Contract crea automáticamente los Tokens BLUE (para el
+              Al confirmar el trabajo, la Blockchain crea los Tokens BLUE (para el
               trabajador) y RED (tu compromiso de reciprocidad).
             </p>
           </div>

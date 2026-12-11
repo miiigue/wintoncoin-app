@@ -600,8 +600,9 @@
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
-    padding: 10rem 0 8.5rem;
+    padding: 7rem 0;
     margin-top: 0;
+    border-top: 1px solid rgba(236, 72, 153, 0.15);
     border-bottom: 1px solid rgba(236, 72, 153, 0.15);
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5), inset 0 0 100px rgba(0, 0, 0, 0.8);
     overflow: hidden;
@@ -734,7 +735,7 @@
 /* RESPONSIVE BANNER */
 @media (max-width: 768px) {
     .emergency-hero-banner {
-        padding: 7rem 0 5.5rem;
+        padding: 5rem 0;
     }
 
     .emergency-banner-content h2 {

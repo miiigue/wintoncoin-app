@@ -15,10 +15,10 @@ function MomentumSection() {
         <div className="momentum-badge">⚡ PROGRAMA PARA CREADORES</div>
         <h2 className="momentum-title">
           ¿Eres creador de contenido?<br />
-          <span className="momentum-gradient-text">Monetiza tu influencia.</span>
+          <span className="momentum-gradient-text">Impulsa tu comunidad.</span>
         </h2>
         <p className="momentum-subtitle">
-          Crea contenido y gana <strong>BLUE IOU</strong>. Estás minando dólares digitales futuros.
+          Crea contenido y recibe unidades utilitarias <strong>BLUE IOU</strong> según T&amp;C.
         </p>
         <a href="momentum-landing.html" className="momentum-cta">
           Creadores de contenido

@@ -52,7 +52,7 @@ function IntegritySection() {
                 <div className="timeline-dot dot-cyan"></div>
                 <div className="timeline-content-box">
                   <span className="timeline-badge badge-welcome">03. Identidad</span>
-                  <h4>Verificación KYC/AML</h4>
+                  <h4>Verificación de identidad</h4>
                   <p>Validación de identidad estricta bajo estándares internacionales para proteger a la comunidad.</p>
                 </div>
               </div>
