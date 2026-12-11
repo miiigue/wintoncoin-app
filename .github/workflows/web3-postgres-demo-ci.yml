@@ -136,7 +136,7 @@ jobs:
           retention-days: 14
 
   v6-concurrency-pg:
-    name: V6 concurrent publication capacity (32/32, 0 skipped - CODEX-251)
+    name: V6 concurrent publication capacity (0 skipped, invariants verified - CODEX-251/261)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -195,13 +195,18 @@ jobs:
       - name: Run v6CreditAndPublication with 20 concurrent minor publications (0 skipped)
         run: |
           set -euo pipefail
-          npx --prefix backend jest backend/__tests__/v6CreditAndPublication.test.js --runInBand \
+          npx --prefix backend jest backend/__tests__/v6CreditAndPublication.test.js --runInBand --verbose \
             2>&1 | tee v6-concurrency-results.log
           if grep -Eq '[1-9][0-9]* skipped' v6-concurrency-results.log; then
             echo 'v6CreditAndPublication had skipped tests.' >&2
             exit 1
           fi
-          grep -Eq '32 passed, 32 total' v6-concurrency-results.log
+          if grep -Eq '[1-9][0-9]* failed' v6-concurrency-results.log; then
+            echo 'v6CreditAndPublication had failed tests.' >&2
+            exit 1
+          fi
+          grep -Fq '20 publicaciones simultáneas de tutelados comparten capacidad real PostgreSQL sin sobrerreservar' v6-concurrency-results.log
+          node -e "const fs=require('fs');const log=fs.readFileSync('v6-concurrency-results.log','utf8');const m=log.match(/Tests:\s+(\d+)\s+passed,\s+(\d+)\s+total/);if(!m){console.error('Missing Jest summary');process.exit(1);}const p=Number(m[1]),t=Number(m[2]);if(p!==t||p<34){console.error('Expected all >=34 tests passed without skips, got '+p+'/'+t);process.exit(1);}console.log('Verified v6CreditAndPublication invariants: '+p+'/'+t+' PASS, 0 skipped');"
 
       - name: Preserve concurrency failure evidence
         if: failure()
