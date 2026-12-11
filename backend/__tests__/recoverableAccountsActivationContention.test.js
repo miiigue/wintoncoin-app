@@ -1,11 +1,19 @@
 'use strict';
 
 /**
- * Pruebas unitarias de contención de lock, manejo de errores en pasos automáticos
- * y finalidad rápida en Demo para activación de billeteras recuperables.
+ * Pruebas unitarias de endurecimiento CODEX-257:
+ * - Clasificación estricta de HTTP 409 (`SIGNER_LOCK_BUSY` vs 409 de negocio/write-gate).
+ * - Lista blanca estricta de mensajes en pasos automáticos (cero exposición de texto crudo RPC).
+ * - Finalidad rápida restringida a época explícita V6_DEMO + `accountActivation`, conservando `safe`
+ *   para operaciones críticas y cualquier red no Demo (`chainId: 10`).
+ * - Pruebas de estado `pending` (confirmaciones insuficientes) y reorg en `chainConfirmation`.
  */
-describe('RecoverableAccounts activationStatus & Demo fast finality contention guards', () => {
+describe('CODEX-257: RecoverableAccounts contention, allowlist, Demo epoch scoping & finality guards', () => {
     afterEach(() => {
+        jest.dontMock('../src/config/db');
+        jest.dontMock('../src/services/marketplaceDeployment');
+        jest.dontMock('../src/services/chainOperationStore');
+        jest.dontMock('../src/services/legacyMigrationExecution');
         jest.resetModules();
         jest.clearAllMocks();
     });
@@ -29,23 +37,48 @@ describe('RecoverableAccounts activationStatus & Demo fast finality contention g
         };
     }
 
-    test('activationStatus devuelve estado busy controlado cuando reconcile lanza 409 (lock ocupado)', async () => {
+    test('activationStatus devuelve busy SOLO ante 409 con code=SIGNER_LOCK_BUSY', async () => {
+        const { SIGNER_LOCK_BUSY_CODE } = require('../src/services/chainOperationStore');
         const { RecoverableAccounts } = require('../src/services/recoverableAccounts');
         const svc = new RecoverableAccounts({}, {}, { chainId: '11155420', hash: 'manifest-demo-v6', contracts: {} });
         const row = buildAccountRow({ state: 'pending', steps: [{ hash: '0xabc', confirmed: false }] });
         svc.store = {
             get: jest.fn(async () => row),
             reconcile: jest.fn(async () => {
-                throw Object.assign(new Error('Ya hay una operación en curso. Espera su confirmación.'), { status: 409 });
+                throw Object.assign(new Error('Ya hay una operación en curso. Espera su confirmación.'), {
+                    status: 409,
+                    code: SIGNER_LOCK_BUSY_CODE
+                });
             })
         };
 
         const out = await svc.activationStatus(5, row.id);
         expect(out.busy).toBe(true);
+        expect(out.code).toBe(SIGNER_LOCK_BUSY_CODE);
         expect(out.retryAfterMs).toBe(4000);
         expect(out.requiresSignature).toBe(false);
         expect(out.state).toBe('pending');
         expect(out.message).toMatch(/Otra operación de la red está confirmándose/);
+    });
+
+    test('activationStatus propaga fail-closed cualquier otro 409 (negocio / write gate / conflicto sin SIGNER_LOCK_BUSY)', async () => {
+        const { RecoverableAccounts } = require('../src/services/recoverableAccounts');
+        const svc = new RecoverableAccounts({}, {}, { chainId: '11155420', hash: 'manifest-demo-v6', contracts: {} });
+        const row = buildAccountRow({ state: 'pending' });
+        svc.store = {
+            get: jest.fn(async () => row),
+            reconcile: jest.fn(async () => {
+                throw Object.assign(new Error('Conflicto de negocio en operación.'), {
+                    status: 409,
+                    code: 'ECONOMIC_WRITE_GATE_CONFLICT'
+                });
+            })
+        };
+
+        await expect(svc.activationStatus(5, row.id)).rejects.toMatchObject({
+            status: 409,
+            code: 'ECONOMIC_WRITE_GATE_CONFLICT'
+        });
     });
 
     test('activationStatus propaga fail-closed errores 500 inesperados de reconcile', async () => {
@@ -62,7 +95,8 @@ describe('RecoverableAccounts activationStatus & Demo fast finality contention g
         await expect(svc.activationStatus(5, row.id)).rejects.toThrow('DB connection lost');
     });
 
-    test('activationStatus expone mensaje controlado (402/429/503) cuando falla un paso automático en vez de tragarlo', async () => {
+    test('activationStatus usa lista blanca estricta para 402/429/503 en pasos automáticos y nunca filtra texto crudo de RPC', async () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
         const { RecoverableAccounts } = require('../src/services/recoverableAccounts');
         const svc = new RecoverableAccounts({}, {}, { chainId: '11155420', hash: 'manifest-demo-v6', contracts: {} });
         const row = buildAccountRow();
@@ -71,28 +105,36 @@ describe('RecoverableAccounts activationStatus & Demo fast finality contention g
             reconcile: jest.fn(async () => ({ success: false, state: 'prepared', requiresSignature: false }))
         };
         svc.activate = jest.fn(async () => {
-            throw Object.assign(new Error('El presupuesto diario de patrocinio de gas se agotó temporalmente.'), { status: 402 });
+            throw Object.assign(new Error('SENSITIVE_RPC_URL=https://secret.alchemy.com/key123 insufficient funds'), { status: 402 });
         });
 
         const out = await svc.activationStatus(5, row.id);
         expect(out.deferred).toBe(true);
+        expect(out.deferredCode).toBe('402');
         expect(out.retryAfterMs).toBe(5000);
-        expect(out.message).toContain('presupuesto diario de patrocinio de gas');
+        expect(out.message).toContain('patrocinio de gas');
+        expect(out.message).not.toContain('SENSITIVE_RPC_URL');
+        expect(out.message).not.toContain('alchemy');
+        // El log también queda sanitizado al código seguro
+        expect(warnSpy).toHaveBeenCalledWith('[RECOVERABLE_ACCOUNTS] Paso automático diferido:', 402);
+        warnSpy.mockRestore();
     });
 
-    test('durableAdministration.reconcile usa finalidad rápida (confirmations: 2) en Demo 11155420', async () => {
-        const capturedOptions = [];
+    test('durableAdministration.reconcile acelera SOLO accountActivation en época explícita V6_DEMO (11155420) y mantiene safe para el resto', async () => {
+        const storeCalls = [];
         const destroy = jest.fn();
         jest.doMock('../src/config/db', () => ({ query: jest.fn() }));
         jest.doMock('../src/services/marketplaceDeployment', () => ({
             provider: jest.fn(() => ({ destroy })),
-            configuration: jest.fn(() => ({ chainId: '11155420' }))
+            configuration: jest.fn(() => ({ chainId: '11155420', epoch: 'V6_DEMO' }))
         }));
         jest.doMock('../src/services/chainOperationStore', () => ({
-            ChainOperationStore: jest.fn((_pool, _rpc, opts) => {
-                capturedOptions.push(opts);
-                return { sweep: jest.fn(async () => ({ checked: 1 })) };
-            }),
+            ChainOperationStore: jest.fn((_pool, _rpc, opts) => ({
+                sweep: jest.fn(async (limit, filter) => {
+                    storeCalls.push({ opts: opts || {}, limit: limit ?? 25, filter: filter || null });
+                    return { checked: 1, confirmed: 1 };
+                })
+            })),
             locked: jest.fn(),
             publicResult: jest.fn(),
             error: jest.fn()
@@ -103,8 +145,268 @@ describe('RecoverableAccounts activationStatus & Demo fast finality contention g
 
         const { reconcile } = require('../src/services/durableAdministration');
         const res = await reconcile();
-        expect(res).toEqual({ checked: 1, migrations: { migrated: 0 } });
-        expect(capturedOptions).toEqual([{ finality: null, confirmations: 2 }]);
+        expect(res.fastActivation).toEqual({ checked: 1, confirmed: 1 });
+        expect(storeCalls).toEqual([
+            { opts: { finality: null, confirmations: 2 }, limit: 25, filter: { kinds: ['accountActivation'] } },
+            { opts: {}, limit: 25, filter: { excludeKinds: ['accountActivation'] } }
+        ]);
         expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    test('durableAdministration.reconcile NUNCA usa finalidad rápida en red no Demo (chainId 10) ni sin época V6_DEMO', async () => {
+        for (const cfg of [
+            { chainId: '10', epoch: 'V6_MAINNET' },
+            { chainId: '11155420', epoch: 'V5_LEGACY' }
+        ]) {
+            jest.resetModules();
+            const storeCalls = [];
+            const destroy = jest.fn();
+            jest.doMock('../src/config/db', () => ({ query: jest.fn() }));
+            jest.doMock('../src/services/marketplaceDeployment', () => ({
+                provider: jest.fn(() => ({ destroy })),
+                configuration: jest.fn(() => cfg)
+            }));
+            jest.doMock('../src/services/chainOperationStore', () => ({
+                ChainOperationStore: jest.fn((_pool, _rpc, opts) => ({
+                    sweep: jest.fn(async (limit, filter) => {
+                        storeCalls.push({ opts: opts || {}, limit: limit ?? 25, filter: filter || null });
+                        return { checked: 0, confirmed: 0 };
+                    })
+                })),
+                locked: jest.fn(),
+                publicResult: jest.fn(),
+                error: jest.fn()
+            }));
+            jest.doMock('../src/services/legacyMigrationExecution', () => ({
+                sweep: jest.fn(async () => ({ migrated: 0 }))
+            }));
+
+            const { reconcile } = require('../src/services/durableAdministration');
+            const res = await reconcile();
+            expect(res.fastActivation).toEqual({ checked: 0, confirmed: 0 });
+            expect(storeCalls).toEqual([{ opts: {}, limit: 25, filter: null }]);
+            expect(destroy).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    test('chainConfirmation mantiene pending con <2 confirmaciones y rechaza confirmación ante reorg (blockHash distinto)', async () => {
+        const { confirmedReceipt } = require('../src/services/chainConfirmation');
+        const txHash = '0x' + 'a'.repeat(64);
+
+        // Caso 1: solo 1 confirmación (receipt en bloque 100, head 'latest' en 100) -> pending (null)
+        const pendingRpc = {
+            getTransactionReceipt: jest.fn(async () => ({ status: 1, blockNumber: 100, blockHash: '0xhash100' })),
+            getBlock: jest.fn(async tag => tag === 'latest' || tag === 100 ? { number: 100, hash: '0xhash100' } : null)
+        };
+        const rPending = await confirmedReceipt(pendingRpc, txHash, { finality: null, confirmations: 2 });
+        expect(rPending).toBeNull();
+
+        // Caso 2: 2+ confirmaciones pero hubo reorg (bloque canónico 100 tiene hash diferente) -> NO confirma (null)
+        const reorgRpc = {
+            getTransactionReceipt: jest.fn(async () => ({ status: 1, blockNumber: 100, blockHash: '0xorphan100' })),
+            getBlock: jest.fn(async tag => {
+                if (tag === 'latest' || tag === 105) return { number: 105, hash: '0xhead105' };
+                if (tag === 100) return { number: 100, hash: '0xcanonical100' };
+                return null;
+            })
+        };
+        const rReorg = await confirmedReceipt(reorgRpc, txHash, { finality: null, confirmations: 2 });
+        expect(rReorg).toBeNull();
+
+        // Caso 3: 2+ confirmaciones y bloque canónico + ancla coinciden -> confirma recibo
+        const okRpc = {
+            getTransactionReceipt: jest.fn(async () => ({ status: 1, blockNumber: 100, blockHash: '0xcanonical100' })),
+            getBlock: jest.fn(async tag => {
+                if (tag === 'latest' || tag === 102) return { number: 102, hash: '0xhead102' };
+                if (tag === 100) return { number: 100, hash: '0xcanonical100' };
+                return null;
+            })
+        };
+        const rOk = await confirmedReceipt(okRpc, txHash, { finality: null, confirmations: 2 });
+        expect(rOk).toEqual({ status: 1, blockNumber: 100, blockHash: '0xcanonical100' });
+    });
+
+    test('CODEX-258: selección SQL con doble simulado (fakePool) en V6_DEMO NO re-selecciona accountActivation pending (<2 confirmaciones) en el barrido safe', async () => {
+        const sqlQueries = [];
+        const reconciledCalls = [];
+        const fakeDbRows = [
+            { id: 'op-act-pending', kind: 'accountActivation', state: 'pending' },
+            { id: 'op-credit-pending', kind: 'setCreditLimit', state: 'pending' }
+        ];
+        const fakePool = {
+            query: jest.fn(async (sql, params) => {
+                sqlQueries.push({ sql, params });
+                let filtered = fakeDbRows.filter(r => r.state === 'pending');
+                if (/AND kind=ANY\(\$5::text\[\]\)/.test(sql)) {
+                    filtered = filtered.filter(r => params[4].includes(r.kind));
+                }
+                if (/AND NOT \(kind=ANY\(\$5::text\[\]\)\)/.test(sql)) {
+                    filtered = filtered.filter(r => !params[4].includes(r.kind));
+                }
+                return { rows: filtered.map(r => ({ id: r.id })), rowCount: filtered.length };
+            })
+        };
+        const destroy = jest.fn();
+        jest.doMock('../src/config/db', () => fakePool);
+        jest.doMock('../src/services/marketplaceDeployment', () => ({
+            provider: jest.fn(() => ({ destroy })),
+            configuration: jest.fn(() => ({ chainId: '11155420', epoch: 'V6_DEMO' }))
+        }));
+        jest.doMock('../src/services/legacyMigrationExecution', () => ({
+            sweep: jest.fn(async () => ({ migrated: 0 }))
+        }));
+
+        const { ChainOperationStore } = require('../src/services/chainOperationStore');
+        const reconcileSpy = jest.spyOn(ChainOperationStore.prototype, 'reconcile').mockImplementation(async function (id) {
+            reconciledCalls.push({ id, finality: this.finality, confirmations: this.confirmations });
+            // op-act-pending sigue con <2 confirmaciones -> permanece pending (success: false)
+            return { success: id === 'op-credit-pending', state: id === 'op-credit-pending' ? 'confirmed' : 'pending' };
+        });
+
+        const { reconcile } = require('../src/services/durableAdministration');
+        const out = await reconcile();
+
+        // Dos consultas SQL estrictamente disjuntas
+        expect(sqlQueries).toHaveLength(2);
+        expect(sqlQueries[0].sql).toMatch(/AND kind=ANY\(\$5::text\[\]\)/);
+        expect(sqlQueries[0].params[4]).toEqual(['accountActivation']);
+        expect(sqlQueries[1].sql).toMatch(/AND NOT \(kind=ANY\(\$5::text\[\]\)\)/);
+        expect(sqlQueries[1].params[4]).toEqual(['accountActivation']);
+
+        // op-act-pending SOLO se procesa una vez con finalidad rápida (2 confs) y NUNCA en el barrido safe
+        expect(reconciledCalls).toEqual([
+            { id: 'op-act-pending', finality: null, confirmations: 2 },
+            { id: 'op-credit-pending', finality: 'safe', confirmations: 2 }
+        ]);
+        expect(out.fastActivation).toEqual({ checked: 1, confirmed: 0 });
+        expect(out.checked).toBe(1);
+        expect(out.confirmed).toBe(1);
+        expect(destroy).toHaveBeenCalledTimes(1);
+        reconcileSpy.mockRestore();
+    });
+
+    test('CODEX-258: activationStatus propaga fail-closed un 409 no-lock dentro de this.activate() con mensaje y log sanitizados', async () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const { RecoverableAccounts } = require('../src/services/recoverableAccounts');
+        const svc = new RecoverableAccounts({}, {}, { chainId: '11155420', hash: 'manifest-demo-v6', contracts: {} });
+        const row = buildAccountRow();
+        svc.store = {
+            get: jest.fn(async () => row),
+            reconcile: jest.fn(async () => ({ success: false, state: 'prepared', requiresSignature: false }))
+        };
+        svc.activate = jest.fn(async () => {
+            throw Object.assign(new Error('INTERNAL_RPC_LEAK write gate blocked for 0xdeadbeef'), {
+                status: 409,
+                code: 'ECONOMIC_WRITE_GATE_CONFLICT'
+            });
+        });
+
+        await expect(svc.activationStatus(5, row.id)).rejects.toMatchObject({
+            status: 409,
+            code: 'ECONOMIC_WRITE_GATE_CONFLICT'
+        });
+        // Verifica que ni la excepción ni el log expongan texto crudo interno
+        await svc.activationStatus(5, row.id).catch(err => {
+            expect(err.message).not.toContain('INTERNAL_RPC_LEAK');
+            expect(err.message).not.toContain('0xdeadbeef');
+        });
+        expect(warnSpy).toHaveBeenCalledWith(
+            '[RECOVERABLE_ACCOUNTS] Fallo en paso automático (fail-closed):',
+            'ECONOMIC_WRITE_GATE_CONFLICT'
+        );
+        warnSpy.mockRestore();
+    });
+
+    test('CODEX-258: activationStatus propaga fail-closed un 500 dentro de this.activate() sin disfrazarlo de pendiente ni filtrar RPC/BD', async () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const { RecoverableAccounts } = require('../src/services/recoverableAccounts');
+        const svc = new RecoverableAccounts({}, {}, { chainId: '11155420', hash: 'manifest-demo-v6', contracts: {} });
+        const row = buildAccountRow();
+        svc.store = {
+            get: jest.fn(async () => row),
+            reconcile: jest.fn(async () => ({ success: false, state: 'prepared', requiresSignature: false }))
+        };
+        svc.activate = jest.fn(async () => {
+            throw Object.assign(new Error('postgres://secret-user:secret-pass@db.internal:5432/winton'), { status: 500 });
+        });
+
+        await expect(svc.activationStatus(5, row.id)).rejects.toMatchObject({ status: 500 });
+        await svc.activationStatus(5, row.id).catch(err => {
+            expect(err.message).not.toContain('secret-pass');
+            expect(err.message).not.toContain('db.internal');
+        });
+        expect(warnSpy).toHaveBeenCalledWith(
+            '[RECOVERABLE_ACCOUNTS] Fallo en paso automático (fail-closed):',
+            'ACTIVATION_AUTO_STEP_FAILED'
+        );
+        warnSpy.mockRestore();
+    });
+
+    test('CODEX-259: activationStatus reemplaza un err.code malicioso con URL/credencial por código público fijo tanto en excepción como en log', async () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const { RecoverableAccounts } = require('../src/services/recoverableAccounts');
+        const svc = new RecoverableAccounts({}, {}, { chainId: '11155420', hash: 'manifest-demo-v6', contracts: {} });
+        const row = buildAccountRow();
+        const maliciousCode = 'ERR_RPC_https://admin:super-secret-pass@rpc.internal.example/v2/key999';
+
+        svc.store = {
+            get: jest.fn(async () => row),
+            reconcile: jest.fn(async () => ({ success: false, state: 'prepared', requiresSignature: false }))
+        };
+
+        // Caso 1: status 500 con err.code malicioso
+        svc.activate = jest.fn(async () => {
+            throw Object.assign(new Error('raw rpc failure with https://user:pw@secret.host'), {
+                status: 500,
+                code: maliciousCode
+            });
+        });
+
+        let caught500 = null;
+        try {
+            await svc.activationStatus(5, row.id);
+        } catch (err) {
+            caught500 = err;
+        }
+        expect(caught500).not.toBeNull();
+        expect(caught500.status).toBe(500);
+        expect(caught500.code).toBe('ACTIVATION_AUTO_STEP_FAILED');
+        expect(caught500.code).not.toContain('super-secret-pass');
+        expect(caught500.code).not.toContain('rpc.internal');
+        expect(caught500.message).not.toContain('super-secret-pass');
+        expect(caught500.message).not.toContain('secret.host');
+        expect(warnSpy).toHaveBeenCalledWith(
+            '[RECOVERABLE_ACCOUNTS] Fallo en paso automático (fail-closed):',
+            'ACTIVATION_AUTO_STEP_FAILED'
+        );
+
+        // Caso 2: status 409 con err.code malicioso fuera de lista blanca
+        warnSpy.mockClear();
+        svc.activate = jest.fn(async () => {
+            throw Object.assign(new Error('raw conflict with https://user:pw@secret.host'), {
+                status: 409,
+                code: maliciousCode
+            });
+        });
+
+        let caught409 = null;
+        try {
+            await svc.activationStatus(5, row.id);
+        } catch (err) {
+            caught409 = err;
+        }
+        expect(caught409).not.toBeNull();
+        expect(caught409.status).toBe(409);
+        expect(caught409.code).toBe('ACTIVATION_AUTO_STEP_CONFLICT');
+        expect(caught409.code).not.toContain('super-secret-pass');
+        expect(caught409.message).not.toContain('secret.host');
+        expect(warnSpy).toHaveBeenCalledWith(
+            '[RECOVERABLE_ACCOUNTS] Fallo en paso automático (fail-closed):',
+            'ACTIVATION_AUTO_STEP_CONFLICT'
+        );
+        const allLogText = warnSpy.mock.calls.flat().join(' ');
+        expect(allLogText).not.toContain('super-secret-pass');
+        expect(allLogText).not.toContain('rpc.internal');
+        warnSpy.mockRestore();
     });
 });

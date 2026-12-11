@@ -219,17 +219,27 @@ async function cancelUnsentPreparedAdminOperation({operationId,actor='admin',rea
 
     return alreadyLocked?runUnderSignerLock():locked(pool,creditLockKey,runUnderSignerLock);
 }
+const DEMO_FAST_FINALITY_SWEEP_KINDS=Object.freeze(['accountActivation']);
+
 async function reconcile() {
     const rpc=deployment.provider();
     try {
-        // En Demo (Optimism Sepolia 11155420) alineamos la finalidad rápida (2 confirmaciones)
-        // con RecoverableAccounts para no retener el lock global del relayer esperando `safe`.
+        // Las operaciones administrativas, KYC y límites conservan siempre finalidad estricta (`safe`).
+        // Únicamente en época explícita V6_DEMO sobre chainId 11155420 se acelera `accountActivation`
+        // con 2 confirmaciones (alineado con RecoverableAccounts), sin debilitar ninguna otra ruta.
         const cfg=deployment.configuration();
-        const isDemoFastFinality=String(cfg?.chainId)==='11155420';
-        const storeOptions=isDemoFastFinality?{finality:null,confirmations:2}:{};
-        const result=await new ChainOperationStore(pool,rpc,storeOptions).sweep();
+        const isExplicitDemoEpoch=String(cfg?.chainId)==='11155420' && String(cfg?.epoch||'').toUpperCase()==='V6_DEMO';
+        const fastActivation=isExplicitDemoEpoch
+            ? await new ChainOperationStore(pool,rpc,{finality:null,confirmations:2}).sweep(25,{kinds:DEMO_FAST_FINALITY_SWEEP_KINDS})
+            : {checked:0,confirmed:0};
+        // Barrido general estrictamente disjunto en V6_DEMO (CODEX-258): excluye los tipos ya
+        // procesados por fastActivation para no re-seleccionar activaciones `pending` con finalidad
+        // `safe` ni re-competir por el lock del firmante.
+        const result=isExplicitDemoEpoch
+            ? await new ChainOperationStore(pool,rpc).sweep(25,{excludeKinds:DEMO_FAST_FINALITY_SWEEP_KINDS})
+            : await new ChainOperationStore(pool,rpc).sweep();
         const migrations=await require('./legacyMigrationExecution').sweep(pool,rpc);
-        return {...result,migrations};
+        return {...result,fastActivation,migrations};
     }finally{rpc.destroy();}
 }
 module.exports={execute,credit,reconcile,cancelUnsentPreparedAdminOperation};

@@ -4,7 +4,24 @@ const {randomUUID}=require('crypto');
 const {Contract,Interface,ZeroAddress,keccak256,concat,zeroPadValue,toBeHex,getCreate2Address,verifyMessage,getAddress}=require('ethers');
 const {generateRegistrationOptions,verifyRegistrationResponse}=require('@simplewebauthn/server');
 const {decodeCredentialPublicKey}=require('@simplewebauthn/server/helpers');
-const {ChainOperationStore,publicResult,error}=require('./chainOperationStore');
+const {ChainOperationStore,publicResult,error,SIGNER_LOCK_BUSY_CODE}=require('./chainOperationStore');
+// Lista blanca estricta de mensajes seguros hacia el cliente ante fallos de pasos automáticos (CODEX-257):
+// nunca se expone texto crudo de RPC ni detalles internos.
+const AUTO_STEP_SAFE_MESSAGES=Object.freeze({
+    [SIGNER_LOCK_BUSY_CODE]:'Otra operación de la red está confirmándose en este instante. Reintentaremos automáticamente en unos segundos.',
+    402:'El patrocinio de gas temporalmente no tiene presupuesto disponible. Intenta de nuevo más tarde o contacta con soporte.',
+    429:'Se alcanzó el límite temporal de operaciones patrocinadas. Espera unos minutos antes de reintentar.',
+    503:'La red blockchain o el servicio de activación no está disponible temporalmente. Reintentaremos automáticamente.'
+});
+// Lista blanca estricta de códigos internos permitidos al propagar errores fail-closed (CODEX-259).
+// Cualquier otro err.code externo/no clasificado se reemplaza por un código público fijo.
+const AUTO_STEP_PROPAGATED_ERROR_CODES=Object.freeze(new Set([
+    'ECONOMIC_WRITE_GATE_CONFLICT',
+    'PRELAUNCH_ACTIVE',
+    'V6_WRITES_NOT_ENABLED',
+    'MORA_CHANGED_POST_CONFIRMATION',
+    'EXISTING_PREPARED_INTENT_MISMATCH'
+]));
 const {ensureIdentity}=require('./accountIdentity');
 const policy=require('./safeAccountPolicy');
 const signing=require('./safeExecution');
@@ -120,18 +137,19 @@ class RecoverableAccounts {
         try {
             result=await this.store.reconcile(id);
         } catch(err) {
-            if(err?.status===409) {
-                // Otra operación del mismo relayer ocupa momentáneamente el lock; respondemos
-                // de forma controlada sin estrellar el polling con 409 ni saltarnos el lock.
+            if(err?.status===409 && err?.code===SIGNER_LOCK_BUSY_CODE) {
+                // Clasificación estricta (CODEX-257): únicamente el lock ocupado del firmante devuelve busy;
+                // cualquier otro 409 (write gate, conflicto o regla de negocio) se propaga fail-closed.
                 const current=await this.store.get(id,userId);
                 const nextStep=current.payload?.plan?.[current.steps.length];
                 return {
                     ...publicResult(current),
                     busy:true,
+                    code:SIGNER_LOCK_BUSY_CODE,
                     retryAfterMs:4000,
                     requiresSignature:false,
                     next:nextStep?.label,
-                    message:'Otra operación de la red está confirmándose en este instante. Reintentaremos automáticamente en unos segundos.'
+                    message:AUTO_STEP_SAFE_MESSAGES[SIGNER_LOCK_BUSY_CODE]
                 };
             }
             throw err;
@@ -171,23 +189,42 @@ class RecoverableAccounts {
         }
         const next=row.payload.plan[row.steps.length];
         let autoStepWarning=null;
+        let autoStepCode=null;
         if(row.state==='prepared'&&next&&!next.userSignature) {
             try { return await this.activate(userId,id); }
             catch(err) {
-                console.warn('[RECOVERABLE_ACCOUNTS] Paso automático diferido:', err.message);
-                // Exponemos únicamente mensajes controlados (sin stack ni secretos) para que el usuario
-                // no quede esperando indefinidamente si el paso automático fue bloqueado por gas/cuota/lock.
-                if(err?.status===409) {
-                    autoStepWarning='Otra operación de la red está confirmándose en este instante. Reintentaremos automáticamente en unos segundos.';
-                } else if([402,429,503].includes(Number(err?.status)) && err?.message) {
-                    autoStepWarning=err.message;
+                const safeCode=(err?.status===409 && err?.code===SIGNER_LOCK_BUSY_CODE)
+                    ? SIGNER_LOCK_BUSY_CODE
+                    : [402,429,503].includes(Number(err?.status)) ? Number(err.status) : null;
+                if(safeCode && AUTO_STEP_SAFE_MESSAGES[safeCode]) {
+                    // Log sanitizado: registra únicamente el código permitido sin volcar texto crudo de RPC.
+                    console.warn('[RECOVERABLE_ACCOUNTS] Paso automático diferido:', safeCode);
+                    autoStepCode=String(safeCode);
+                    autoStepWarning=AUTO_STEP_SAFE_MESSAGES[safeCode];
+                } else {
+                    // Fail-closed (CODEX-258 / CODEX-259): cualquier error fuera de la lista blanca
+                    // (incluidos 409 de negocio/write gate y 500) se propaga sanitizado. Solo se
+                    // conservan códigos internos explícitamente permitidos; cualquier otro err.code
+                    // se reemplaza por un código público fijo tanto en la excepción como en logs.
+                    const status=Number(err?.status)||500;
+                    const rawCode=typeof err?.code==='string'?err.code:'';
+                    const safePublicCode=AUTO_STEP_PROPAGATED_ERROR_CODES.has(rawCode)
+                        ? rawCode
+                        : (status>=500?'ACTIVATION_AUTO_STEP_FAILED':'ACTIVATION_AUTO_STEP_CONFLICT');
+                    console.warn('[RECOVERABLE_ACCOUNTS] Fallo en paso automático (fail-closed):', safePublicCode);
+                    const safeMessage=status>=500
+                        ? 'No se pudo continuar la activación de tu billetera en este momento. Intenta nuevamente.'
+                        : 'No se pudo continuar la activación por una condición de seguridad o estado de la operación.';
+                    const sanitized=error(safeMessage,status);
+                    sanitized.code=safePublicCode;
+                    throw sanitized;
                 }
             }
         }
         const needsUserSignature=Boolean(result.requiresSignature&&next?.userSignature);
         return {
             ...result,
-            ...(autoStepWarning?{deferred:true,retryAfterMs:5000,message:autoStepWarning}:{}),
+            ...(autoStepWarning?{deferred:true,deferredCode:autoStepCode,retryAfterMs:5000,message:autoStepWarning}:{}),
             requiresSignature:needsUserSignature,
             next:next?.label,
             authorization:needsUserSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false}):null

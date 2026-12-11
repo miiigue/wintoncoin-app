@@ -85,7 +85,8 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
     }finally{endAction();}
   }
   async function checkActivation(userInitiated=false){
-    if(!operation||sessionExpired||!startAction())return;
+    if(!operation||sessionExpired)return { skipped: true };
+    if(!startAction())return { skippedInFlight: true };
     try {
       let result=await accountRequest('/activation/'+operation.operationId);
       if(!mounted.current)return;
@@ -132,7 +133,9 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
         if(cancelled)return;
         if(document.visibilityState==='visible'){
           const outcome=await checkActivation(false);
-          if(outcome?.busy||outcome?.deferred){
+          if(outcome?.skippedInFlight){
+            // Una consulta o firma manual ya está en vuelo; reprogramar sin alterar el backoff.
+          }else if(outcome?.busy||outcome?.deferred){
             delayMs=Math.min(12000,Math.max(Number(outcome.retryAfterMs)||5000,Math.round(delayMs*1.5)));
           }else if(outcome?.error){
             delayMs=Math.min(12000,Math.round(delayMs*1.5));

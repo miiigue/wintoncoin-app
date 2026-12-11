@@ -17,6 +17,7 @@ const POST_CONFIRMATION_POLICY_CONFLICT_CODES=[
 ];
 const RECONCILED_SUPERSEDED_CODE='RECONCILED_SUPERSEDED_POST_CONFIRMATION';
 const RECOVERABLE_QUARANTINE_CODES=[PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE];
+const SIGNER_LOCK_BUSY_CODE='SIGNER_LOCK_BUSY';
 const SAFE_CONTAINMENT_KINDS=['pause','pause_protocol','pause_vault','pause_exchange','pause_treasury',
     'owner:pause_protocol','owner:pause_vault','owner:pause_exchange','owner:pause_treasury',
     'v6_mode_emergency_exit','v6_mode_freeze_all','v6_mode_normal',
@@ -29,7 +30,7 @@ async function locked(pool,key,fn) {
     const client=await pool.connect(); let acquired=false;
     try {
         acquired=(await client.query('SELECT pg_try_advisory_lock(hashtextextended($1, 778)) AS acquired',[key])).rows[0].acquired;
-        if(!acquired)throw error('Ya hay una operación en curso. Espera su confirmación.');
+        if(!acquired)throw Object.assign(error('Ya hay una operación en curso. Espera su confirmación.',409),{code:SIGNER_LOCK_BUSY_CODE});
         return await fn(client);
     } finally {
         let discard=false;
@@ -689,21 +690,37 @@ class ChainOperationStore {
             return this.advanceLocked(current,client);
         });
     }
-    async sweep(limit=25) {
+    async sweep(limit=25,{kinds=null,excludeKinds=null}={}) {
+        const hasKinds=Array.isArray(kinds)&&kinds.length>0;
+        const hasExcludeKinds=Array.isArray(excludeKinds)&&excludeKinds.length>0;
+        const params=[limit,SAFE_CONTAINMENT_KINDS,economicWriteGate.PRELAUNCH_SETTING,RECOVERABLE_QUARANTINE_CODES];
+        const clauses=[];
+        // Filtros SQL 100% parametrizados para particionar barridos disjuntos (CODEX-258)
+        if(hasKinds) {
+            params.push(kinds);
+            clauses.push(`AND kind=ANY($${params.length}::text[])`);
+        }
+        if(hasExcludeKinds) {
+            params.push(excludeKinds);
+            clauses.push(`AND NOT (kind=ANY($${params.length}::text[]))`);
+        }
         const rows=await this.pool.query(`SELECT id FROM chain_operations
-            WHERE state='pending'
-               OR (state='conflict' AND error_code=ANY($4::text[]) AND NOT EXISTS(
-                   SELECT 1 FROM app_settings WHERE setting_key=$3 AND setting_value='true'))
-               OR (state='prepared' AND kind<>ALL($2::text[]) AND EXISTS(
-                   SELECT 1 FROM app_settings WHERE setting_key=$3 AND setting_value='true'))
+            WHERE (
+                state='pending'
+                OR (state='conflict' AND error_code=ANY($4::text[]) AND NOT EXISTS(
+                    SELECT 1 FROM app_settings WHERE setting_key=$3 AND setting_value='true'))
+                OR (state='prepared' AND kind<>ALL($2::text[]) AND EXISTS(
+                    SELECT 1 FROM app_settings WHERE setting_key=$3 AND setting_value='true'))
+            )
+            ${clauses.join('\n            ')}
             ORDER BY CASE WHEN state='pending' THEN 0 ELSE 1 END,updated_at LIMIT $1`,
-        [limit,SAFE_CONTAINMENT_KINDS,economicWriteGate.PRELAUNCH_SETTING,RECOVERABLE_QUARANTINE_CODES]);
+        params);
         let confirmed=0;
         for(const row of rows.rows)try {if((await this.reconcile(row.id)).success)confirmed++;}catch { /* Retry next cycle; never erase a signed intent. */ }
         return {checked:rows.rowCount,confirmed};
     }
 }
 module.exports={ChainOperationStore,locked,publicResult,error,gateOperation,creditLimitLockKey,findActiveCreditLimitOperation,SAFE_CONTAINMENT_KINDS,
-    PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE,DEPLOYMENT_QUARANTINE,CONTAINMENT_INTENT_QUARANTINE,
+    SIGNER_LOCK_BUSY_CODE,PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE,DEPLOYMENT_QUARANTINE,CONTAINMENT_INTENT_QUARANTINE,
     POST_CONFIRMATION_POLICY_CONFLICT_CODES,RECONCILED_SUPERSEDED_CODE,
     SET_KYC_STATUS_SELECTOR,SET_CREDIT_LIMIT_SELECTOR};
