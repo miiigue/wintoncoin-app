@@ -124,7 +124,6 @@ export default defineConfig(({ mode }) => ({
 
         // Páginas de Marketing
         faq: resolve(__dirname, 'faq.html'),
-        ofrecerAyuda: resolve(__dirname, 'ofrecer-ayuda.html'),
         pedirAyuda: resolve(__dirname, 'pedir-ayuda.html'),
 
         // P2P

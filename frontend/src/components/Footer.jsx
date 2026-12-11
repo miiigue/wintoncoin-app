@@ -32,7 +32,7 @@ function Footer() {
           <div className="footer-col">
             <h5>Boosters</h5>
             <a href="https://boosters.wintoncoin.com/" target="_blank" rel="noopener noreferrer">Programa para Impulsores</a>
-            <a href="momentum-landing.html">Winton Momentum</a>
+            <a href="momentum-landing.html">Creadores de contenido</a>
           </div>
           <div className="footer-col social">
             <h5>Comunidad</h5>
