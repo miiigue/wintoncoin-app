@@ -84,3 +84,19 @@ describe('read-only recovery of REORG_AFTER_CONFIRMATION',()=>{
     });
 });
 
+
+describe('incomplete historical RPC reads after confirmation',()=>{
+ test('missing confirmed receipt stays pending without advancing or broadcasting',async()=>{
+  const f=fixture({receipt:null});f.row.state='pending';f.row.error_code=null;
+  const result=await f.store.advanceLocked(f.row,f.client);
+  expect(result.state).toBe('pending');
+  expect(f.client.query.mock.calls.some(([sql])=>sql.includes("state='conflict'"))).toBe(false);
+  expect(f.provider.broadcastTransaction).not.toHaveBeenCalled();
+ });
+ test('a different receipt block remains a real conflict',async()=>{
+  const f=fixture({receipt:{status:1,blockNumber:1,blockHash:hash(99)}});f.row.state='pending';
+  expect(await f.store.advanceLocked(f.row,f.client)).toMatchObject({state:'conflict'});
+  expect(f.client.query).toHaveBeenCalledWith(expect.stringContaining("error_code='REORG_AFTER_CONFIRMATION'"),[f.row.id]);
+  expect(f.provider.broadcastTransaction).not.toHaveBeenCalled();
+ });
+});

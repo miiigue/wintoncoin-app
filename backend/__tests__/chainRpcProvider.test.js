@@ -40,3 +40,39 @@ test('unknown RPC mutation is not failed over',async()=>{
 });
 
 test('connection refused also fails over',async()=>{const p=fixture();p.transport=async(url,payload)=>{if(url.includes('primary'))throw Object.assign(new Error('refused'),{code:'ECONNREFUSED'});return payload.method==='eth_chainId'?chain:{id:1,jsonrpc:'2.0',result:'0x123'};};expect((await p._send(query))[0].result).toBe('0x123');});
+
+const receiptQuery={...query,method:'eth_getTransactionReceipt',params:['0xhash']};
+test('missing historical receipt falls back to a verified same-chain endpoint',async()=>{
+ const p=fixture();const receipt={status:'0x1',blockHash:'0xblock'};
+ p.transport=jest.fn(async(url,payload)=>payload.method==='eth_chainId'?chain:{jsonrpc:'2.0',id:1,result:url.includes('primary')?null:receipt});
+ expect(await p._send(receiptQuery)).toEqual([{jsonrpc:'2.0',id:1,result:receipt}]);
+ expect(p.transport.mock.calls.filter(([,payload])=>payload.method==='eth_chainId')).toHaveLength(2);
+ expect(p.transport.mock.calls.filter(([,payload])=>payload.method==='eth_getTransactionReceipt').map(([url])=>url)).toEqual(['http://primary','http://backup']);
+});
+test('all endpoints missing receipt preserve null',async()=>{
+ const p=fixture();p.transport=jest.fn(async(_,payload)=>payload.method==='eth_chainId'?chain:{jsonrpc:'2.0',id:1,result:null});
+ expect(await p._send(receiptQuery)).toEqual([{jsonrpc:'2.0',id:1,result:null}]);
+ expect(p.transport.mock.calls.filter(([,payload])=>payload.method==='eth_getTransactionReceipt')).toHaveLength(2);
+});
+test('fallback cannot accept missing receipt from a different chain',async()=>{
+ const p=fixture();p.transport=jest.fn(async(url,payload)=>payload.method==='eth_chainId'?(url.includes('primary')?chain:{...chain,result:'0x1'}):{jsonrpc:'2.0',id:1,result:null});
+ await expect(p._send(receiptQuery)).rejects.toMatchObject({code:'NETWORK_MISMATCH'});
+ expect(p.transport.mock.calls.filter(([url,payload])=>url.includes('backup')&&payload.method==='eth_getTransactionReceipt')).toHaveLength(0);
+});
+test('receipt RPC errors are preserved without absence fallback',async()=>{
+ const p=fixture();const rejected={jsonrpc:'2.0',id:1,error:{code:3,message:'execution reverted'}};
+ p.transport=jest.fn(async(_,payload)=>payload.method==='eth_chainId'?chain:rejected);
+ expect(await p._send(receiptQuery)).toEqual([rejected]);
+ expect(p.transport.mock.calls.every(([url])=>url==='http://primary')).toBe(true);
+});
+test.each(['eth_call','eth_sendRawTransaction'])('null %s result does not trigger receipt fallback',async method=>{
+ const p=fixture();p.transport=jest.fn(async(_,payload)=>payload.method==='eth_chainId'?chain:{jsonrpc:'2.0',id:1,result:null});
+ expect(await p._send({...query,method})).toEqual([{jsonrpc:'2.0',id:1,result:null}]);
+ expect(p.transport.mock.calls.every(([url])=>url==='http://primary')).toBe(true);
+});
+test('non-null reverted receipt is preserved without fallback',async()=>{
+ const p=fixture();const result={status:'0x0',blockHash:'0xblock'};
+ p.transport=jest.fn(async(_,payload)=>payload.method==='eth_chainId'?chain:{jsonrpc:'2.0',id:1,result});
+ expect((await p._send(receiptQuery))[0].result).toEqual(result);
+ expect(p.transport.mock.calls.every(([url])=>url==='http://primary')).toBe(true);
+});

@@ -42,6 +42,12 @@ class ChainRpcProvider extends JsonRpcProvider{
     }
     const data=await this.transport(url,payload);
     const results=Array.isArray(data)?data:[data];
+    // A single historical receipt may be absent from an otherwise healthy RPC.
+    // Consult the remaining verified endpoints before accepting absence. This
+    // branch never retries mutations, contract errors or non-null receipts.
+    const missingReceipt=entries.length===1&&entries[0].method==='eth_getTransactionReceipt'&&
+      results.length===1&&!results[0].error&&results[0].result===null;
+    if(missingReceipt&&offset+1<this.urls.length)continue;
     const rangeLimited = entries.every(entry=>entry.method==='eth_getLogs') &&
       results.some(result=>result.error && /block range|range.{0,30}(limit|wide)|limit.{0,35}blocks/i.test(String(result.error.message)));
     const historyUnavailable = entries.every(entry=>['eth_getCode','eth_call','eth_getBlockByNumber','eth_getLogs'].includes(entry.method)) &&

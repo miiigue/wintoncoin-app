@@ -474,10 +474,10 @@ class ChainOperationStore {
             const step=steps[i];
             const receipt=await this.provider.getTransactionReceipt(step.hash);
             if(!receipt) {
-                if(step.confirmed) { // Never advance a later stage across a reorganization.
-                    await client.query("UPDATE chain_operations SET state='conflict',error_code='REORG_AFTER_CONFIRMATION',updated_at=NOW() WHERE id=$1",[row.id]);
-                    return publicResult({...row,state:'conflict'});
-                }
+                // Absence alone can be an incomplete RPC history. Keep the
+                // operation pending and never advance or retransmit this attempt.
+                // A differing saved block hash below remains a reorg conflict.
+                if(step.confirmed)return publicResult(row);
                 // Receipt reconciliation remains read-only during containment. The gate is
                 // re-evaluated immediately before the only branch that can broadcast bytes.
                 const gate=await this.ensureBroadcastAllowed(row,client);
