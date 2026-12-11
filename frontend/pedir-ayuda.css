@@ -64,7 +64,7 @@
     font-size: 1.2rem;
     color: var(--text-secondary);
     max-width: 680px;
-    margin: 0 auto 2rem auto;
+    margin: 0 auto;
     line-height: 1.6;
 }
 
@@ -73,51 +73,6 @@
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
-}
-
-.pedir-ayuda-page .hero-quick-nav {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-}
-
-.pedir-ayuda-page .quick-nav-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.55rem 1.05rem;
-    border-radius: 999px;
-    font-size: 0.88rem;
-    font-weight: 700;
-    text-decoration: none;
-    transition: transform 0.2s ease, background 0.2s ease;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(15, 23, 42, 0.75);
-    color: #e2e8f0;
-}
-
-.pedir-ayuda-page .quick-nav-pill.pill-sell {
-    border-color: rgba(255, 193, 7, 0.45);
-    color: #fbbf24;
-    background: rgba(255, 193, 7, 0.12);
-}
-
-.pedir-ayuda-page .quick-nav-pill.pill-request {
-    border-color: rgba(96, 165, 250, 0.4);
-    color: #93c5fd;
-    background: rgba(59, 130, 246, 0.12);
-}
-
-.pedir-ayuda-page .quick-nav-pill.pill-cycle {
-    border-color: rgba(239, 68, 68, 0.4);
-    color: #fca5a5;
-    background: rgba(239, 68, 68, 0.1);
-}
-
-.pedir-ayuda-page .quick-nav-pill:hover {
-    transform: translateY(-2px);
 }
 
 /* Cabeceras de sección */
@@ -139,28 +94,6 @@
     text-align: center;
     max-width: 720px;
     margin: 0 auto 2.5rem auto;
-}
-
-.pedir-ayuda-page .guide-badge {
-    display: inline-block;
-    padding: 0.35rem 0.95rem;
-    border-radius: 999px;
-    font-size: 0.78rem;
-    font-weight: 800;
-    letter-spacing: 0.7px;
-    margin-bottom: 0.9rem;
-}
-
-.pedir-ayuda-page .guide-badge-sell {
-    background: rgba(255, 193, 7, 0.15);
-    border: 1px solid rgba(255, 193, 7, 0.45);
-    color: #fbbf24;
-}
-
-.pedir-ayuda-page .guide-badge-request {
-    background: rgba(59, 130, 246, 0.14);
-    border: 1px solid rgba(59, 130, 246, 0.4);
-    color: #93c5fd;
 }
 
 .pedir-ayuda-page .guide-section-header h2 {
@@ -249,12 +182,6 @@
     display: inline-block;
 }
 
-.pedir-ayuda-page .step-highlight.highlight-sell {
-    background: rgba(255, 193, 7, 0.1);
-    border-color: rgba(255, 193, 7, 0.32);
-    color: #fbbf24;
-}
-
 .pedir-ayuda-page .payment-logic {
     list-style: none;
     padding: 0;
@@ -341,6 +268,19 @@
     color: #cbd5e1;
 }
 
+.pedir-ayuda-page .mock-buy-btn {
+    margin-top: 0.65rem;
+    width: 100%;
+    text-align: center;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 0.8rem;
+    font-weight: 700;
+    padding: 0.42rem 0.75rem;
+    border-radius: 8px;
+    box-sizing: border-box;
+}
+
 .pedir-ayuda-page .line {
     height: 10px;
     background: rgba(255, 255, 255, 0.14);
@@ -394,18 +334,6 @@
     min-width: 0;
 }
 
-.pedir-ayuda-page .mock-buyer-name {
-    font-size: 0.82rem;
-    font-weight: 700;
-    color: #ffffff;
-}
-
-.pedir-ayuda-page .mock-buyer-cap {
-    font-size: 0.68rem;
-    color: #34d399;
-    font-weight: 600;
-}
-
 .pedir-ayuda-page .stars {
     font-size: 0.72rem;
     color: #fbbf24;
@@ -445,28 +373,11 @@
     color: #fca5a5;
 }
 
-.pedir-ayuda-page .settle-tx {
-    background: rgba(16, 185, 129, 0.16);
-    color: #6ee7b7;
-}
-
 .pedir-ayuda-page .tx-status {
     font-size: 0.74rem;
     font-weight: 700;
     color: #34d399;
     margin-top: 0.15rem;
-}
-
-.pedir-ayuda-page .case-summary-strip {
-    margin-top: 1.5rem;
-    padding: 1.15rem 1.4rem;
-    background: rgba(16, 185, 129, 0.1);
-    border: 1px solid rgba(16, 185, 129, 0.32);
-    border-radius: 14px;
-    color: #a7f3d0;
-    font-size: 0.98rem;
-    line-height: 1.6;
-    text-align: center;
 }
 
 /* Sección 3: Ciclo de 30 días y Penalización por Mora */
