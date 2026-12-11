@@ -42,6 +42,29 @@ test('unknown RPC mutation is not failed over',async()=>{
 test('connection refused also fails over',async()=>{const p=fixture();p.transport=async(url,payload)=>{if(url.includes('primary'))throw Object.assign(new Error('refused'),{code:'ECONNREFUSED'});return payload.method==='eth_chainId'?chain:{id:1,jsonrpc:'2.0',result:'0x123'};};expect((await p._send(query))[0].result).toBe('0x123');});
 
 const receiptQuery={...query,method:'eth_getTransactionReceipt',params:['0xhash']};
+test('Demo contract read retries once on timeout and preserves the requested block',async()=>{
+ const p=new ChainRpcProvider(['http://primary'],11155420);providers.push(p);
+ const call={...query,method:'eth_call',params:[{},'0x123']};
+ const reads=[];
+ p.transport=async(_,payload)=>{
+  if(payload.method==='eth_chainId')return chain;
+  reads.push(JSON.parse(JSON.stringify(payload)));
+  if(reads.length===1)throw makeError('timeout','TIMEOUT',{});
+  return {...chain,id:1,result:'0x42'};
+ };
+ expect((await p._send(call))[0].result).toBe('0x42');
+ expect(reads).toEqual([call,call]);
+});
+test.each([[11155420,'eth_getCode',3],[11155420,'eth_sendRawTransaction',2],[1337,'eth_call',2]])('bounded timeouts on %i %s',async(network,method,expected)=>{
+ const p=new ChainRpcProvider(['http://primary','http://backup'],network);providers.push(p);
+ let reads=0;
+ p.transport=async(_,payload)=>{
+  if(payload.method==='eth_chainId')return {...chain,result:'0x'+network.toString(16)};
+  reads++;throw makeError('timeout','TIMEOUT',{});
+ };
+ await expect(p._send({...query,method})).rejects.toMatchObject({code:'SERVER_ERROR'});
+ expect(reads).toBe(expected);
+});
 test('missing historical receipt falls back to a verified same-chain endpoint',async()=>{
  const p=fixture();const receipt={status:'0x1',blockHash:'0xblock'};
  p.transport=jest.fn(async(url,payload)=>payload.method==='eth_chainId'?chain:{jsonrpc:'2.0',id:1,result:url.includes('primary')?null:receipt});

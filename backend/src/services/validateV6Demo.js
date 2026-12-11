@@ -19,6 +19,16 @@ const LINKS = {
   CollateralVaultV6: { usdt:'USDT', modes:'ProtocolModeController', risk:'RiskRegistry', engine:'PaymentEngine', router:'ExchangeRouter', adapter:'AmortizationAdapter', exchangeCustody:'ExchangeCustody' },
 };
 
+// Bound concurrent read calls and drain in-flight requests before destroying the provider.
+async function verifyGroup(items, verify) {
+  const list = Array.from(items);
+  for (let i = 0; i < list.length; i += 3) {
+    const results = await Promise.allSettled(list.slice(i, i + 3).map(verify));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  }
+}
+
 async function validateV6Demo({provider, contracts, Contract, getAddress, keccak256, manifest, localRehearsal = false, requireFrozen = true}) {
   const chainId = String((await provider.getNetwork()).chainId);
   if (chainId !== (localRehearsal ? '1337' : '11155420')) throw new Error('Red distinta de Demo.');
@@ -29,20 +39,20 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
   if (!localRehearsal && !manifest) throw new Error('Manifiesto V6 Demo incompleto.');
   if (manifest && (manifest.epoch !== 'V6_DEMO' || String(manifest.chainId) !== chainId || !manifest.codeHashes || !manifest.owners || !manifest.roles || !keccak256)) throw new Error('Manifiesto V6 Demo incompleto.');
   const addresses = {};
-  for (const name of names) {
+  await verifyGroup(names, async name => {
     addresses[name] = getAddress(contracts[name]);
     const code = await provider.getCode(addresses[name], blockTag);
     if (/^0x0{40}$/i.test(addresses[name]) || code === '0x') throw new Error('Contrato ausente: ' + name);
     if (manifest && (!manifest.contracts || getAddress(manifest.contracts[name]) !== addresses[name] || !manifest.codeHashes[name] || keccak256(code).toLowerCase() !== manifest.codeHashes[name].toLowerCase())) throw new Error('Identidad incorrecta: ' + name);
-  }
+  });
   if (new Set(Object.values(addresses).map(a => a.toLowerCase())).size !== names.size) throw new Error('Direcciones de contratos repetidas.');
   if (manifest) {
-    for (const name of names) {
-      if (name === 'USDT' || name === 'ExchangeRouter') continue;
+    await verifyGroup(names, async name => {
+      if (name === 'USDT' || name === 'ExchangeRouter') return;
       if (!manifest.owners[name]) throw new Error('Propietario no definido: ' + name);
       const instance = new Contract(addresses[name], ['function owner() view returns(address)'], provider);
       if (getAddress(await instance.owner({blockTag})) !== getAddress(manifest.owners[name])) throw new Error('Propietario incorrecto: ' + name);
-    }
+    });
     for (const [name, method, role] of [['ProtocolModeController','guardian','guardian'], ['RiskRegistry','riskOperator','riskOperator']]) {
       const expected = getAddress(manifest.roles[role]);
       if (/^0x0{40}$/i.test(expected)) throw new Error('Rol no configurado: ' + role);
@@ -50,13 +60,17 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
       if (getAddress(await instance[method]({blockTag})) !== expected) throw new Error('Rol incorrecto: ' + role);
     }
   }
+  const checks = [];
   for (const [source, links] of Object.entries(LINKS)) {
     const methods = Object.keys(links);
     const instance = new Contract(addresses[source], methods.map(name => `function ${name}() view returns(address)`), provider);
     for (const [method, target] of Object.entries(links)) {
-      if (getAddress(await instance[method]({blockTag})) !== addresses[target]) throw new Error(`Enlace incorrecto: ${source}.${method}`);
+      checks.push(async () => {
+        if (getAddress(await instance[method]({blockTag})) !== addresses[target]) throw new Error(`Enlace incorrecto: ${source}.${method}`);
+      });
     }
   }
+  await verifyGroup(checks, run => run());
   const mode = new Contract(addresses.ProtocolModeController, ['function mode() view returns(uint8)'], provider);
   const currentMode = await mode.mode({blockTag});
   const modes = ['NORMAL', 'PRELAUNCH_FROZEN', 'EMERGENCY_EXIT_ONLY'];

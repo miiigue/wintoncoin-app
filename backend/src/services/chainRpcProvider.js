@@ -31,7 +31,8 @@ class ChainRpcProvider extends JsonRpcProvider{
   const permitted=entries.every(p=>/^(eth_(chainId|blockNumber|getBalance|getCode|getStorageAt|getTransactionCount|getBlockByNumber|getBlockByHash|getTransactionByHash|getTransactionReceipt|getLogs|call|estimateGas|gasPrice|maxPriorityFeePerGas|feeHistory|sendRawTransaction)|net_version)$/.test(p.method));
   let last;
   const first=Date.now()>=this.retryPrimaryAt?0:this.preferred;
-  for(let offset=0;offset<(permitted?this.urls.length:1);offset++){
+  let attempts=permitted?this.urls.length:1;
+  for(let offset=0;offset<attempts;offset++){
    const index=(first+offset)%this.urls.length,url=this.urls[index];
    try{
     if(!this.checked.has(index)||Date.now()-this.checked.get(index)>30000){
@@ -61,6 +62,9 @@ class ChainRpcProvider extends JsonRpcProvider{
    }catch(e){
     last=e;this.checked.delete(index);
     if(!RETRY_CODES.has(e.code))throw e;
+    // Retry one timed-out Demo contract read after exhausting verified endpoints.
+    if(e.code==='TIMEOUT' && this.expectedChain===11155420n && offset+1===this.urls.length &&
+       entries.length===1 && ['eth_getCode','eth_call'].includes(entries[0].method)) attempts++;
    }
   }
   throw makeError('No se pudo conectar con la blockchain. Intenta consultar el estado nuevamente.','SERVER_ERROR',{info:{causeCode:last?.code||'UNAVAILABLE'}});

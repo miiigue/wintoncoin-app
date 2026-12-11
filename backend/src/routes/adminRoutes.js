@@ -222,7 +222,16 @@ router.post('/web3/owner/prepare', web3RpcLimiter, (req,res,next)=>{
                 target:result.to,pending:result.pending===true,txHash:result.txHash||null}
         });
         res.json({success:true,...result});
-    }catch(e){res.status(e.status||503).json({success:false,message:e.status?e.message:'No se pudo preparar la operación en blockchain.'});}
+    }catch(e){
+        const code=['TIMEOUT','NETWORK_ERROR','SERVER_ERROR','BAD_DATA','CALL_EXCEPTION','V6_STATUS_UNAVAILABLE','V6_INDEXER_NOT_READY','NETWORK_MISMATCH'].includes(e.code)?e.code:'PREPARATION_FAILED';
+        console.warn('[WEB3_OWNER_PREPARE]',{code,kyc:req.body?.action==='kyc'});
+        const unavailable=['TIMEOUT','NETWORK_ERROR','SERVER_ERROR'].includes(code);
+        const message=code==='V6_INDEXER_NOT_READY'?'La sincronización de V6 está pendiente. Espera a que finalice antes de preparar el cambio.':
+            code==='V6_STATUS_UNAVAILABLE'?'No se pudo comprobar el estado de V6. Comprueba la preparación del servicio e inténtalo de nuevo.':
+            unavailable?'No se pudo consultar la red. Espera unos segundos y vuelve a preparar el cambio.':
+            e.status?e.message:'No se pudo validar la operación. Consulta el registro de preparación del servidor.';
+        res.status(e.status||503).json({success:false,code,message});
+    }
     finally{rpc.destroy();}
 });
 router.post('/web3/owner/confirm', web3RpcLimiter, async(req,res)=>{
