@@ -58,9 +58,9 @@ function StepsSection() {
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
             </div>
-            <h3>Confirmas y "Minteas"</h3>
+            <h3>Confirmas</h3>
             <p>
-              Al confirmar el trabajo, el Smart Contract crea los Tokens BLUE (para el
+              Al confirmar el trabajo, la Blockchain crea los Tokens BLUE (para el
               trabajador) y RED (tu compromiso de reciprocidad).
             </p>
           </div>

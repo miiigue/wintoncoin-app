@@ -45,7 +45,7 @@
     color: #020617;
 }
 
-/* Hero superior equilibrado y accesos rápidos */
+/* Hero superior equilibrado */
 .pedir-ayuda-page .help-hero {
     text-align: center;
     padding-top: 9.5rem;
@@ -231,6 +231,10 @@
     border: 1px solid rgba(255, 193, 7, 0.32);
 }
 
+.pedir-ayuda-page .mock-request-card {
+    border: 1px solid rgba(124, 58, 237, 0.42);
+}
+
 .pedir-ayuda-page .mock-sell-header {
     display: flex;
     align-items: center;
@@ -249,6 +253,16 @@
 .pedir-ayuda-page .mock-sell-ribbon {
     background-color: #ffc107;
     color: #000000;
+    font-weight: 800;
+    font-size: 0.78rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 6px;
+    white-space: nowrap;
+}
+
+.pedir-ayuda-page .mock-request-ribbon {
+    background-color: #7c3aed;
+    color: #ffffff;
     font-weight: 800;
     font-size: 0.78rem;
     padding: 0.2rem 0.55rem;
@@ -281,72 +295,9 @@
     box-sizing: border-box;
 }
 
-.pedir-ayuda-page .line {
-    height: 10px;
-    background: rgba(255, 255, 255, 0.14);
-    margin-bottom: 0.5rem;
-    border-radius: 4px;
-}
-
-.pedir-ayuda-page .desc-line {
-    width: 80%;
-}
-
-.pedir-ayuda-page .short {
-    width: 50%;
-    margin-bottom: 1.6rem;
-}
-
-.pedir-ayuda-page .badge-offer {
-    background: var(--accent-blue);
-    color: #ffffff;
-    font-size: 0.7rem;
-    font-weight: 700;
-    padding: 4px 8px;
-    border-radius: 6px;
-    display: inline-block;
-}
-
-.pedir-ayuda-page .mock-profile {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.55rem;
-}
-
-.pedir-ayuda-page .mock-profile .avatar {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: rgba(96, 165, 250, 0.25);
-    border: 1px solid rgba(96, 165, 250, 0.45);
-    color: #93c5fd;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 800;
-    font-size: 0.85rem;
-    flex-shrink: 0;
-}
-
-.pedir-ayuda-page .mock-profile .info {
-    flex: 1;
-    min-width: 0;
-}
-
 .pedir-ayuda-page .stars {
     font-size: 0.72rem;
     color: #fbbf24;
-}
-
-.pedir-ayuda-page .btn-mock {
-    background: #2563eb;
-    color: #ffffff;
-    font-size: 0.72rem;
-    font-weight: 700;
-    padding: 0.35rem 0.6rem;
-    border-radius: 6px;
-    flex-shrink: 0;
 }
 
 .pedir-ayuda-page .transaction-mock {
