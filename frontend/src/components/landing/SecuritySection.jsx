@@ -10,7 +10,7 @@ import React from 'react';
  */
 function SecuritySection() {
   return (
-    <section className="security-section">
+    <section className="security-section" id="valores">
       <div className="container">
         <div className="section-title-center">
           <h2>
@@ -35,7 +35,7 @@ function SecuritySection() {
             <div className="sec-card data-block">
               <div className="data-header">
                 <span className="block-id">BLK_001</span>
-                <h3>Arquitectura de Smart Contracts</h3>
+                <h3>Arquitectura Blockchain</h3>
               </div>
               <p>Reglas de emisión y quema automatizadas on-chain. Cada token BLUE tiene su compromiso RED equivalente 1:1.</p>
             </div>
@@ -52,6 +52,7 @@ function SecuritySection() {
               <div className="data-header">
                 <span className="block-id">BLK_003</span>
                 <div className="data-header-stack">
+                  <h3>Anti-Estafas</h3>
                   <h3>Anti-Rug Pull</h3>
                   <h3>Anti-Ballenas</h3>
                 </div>

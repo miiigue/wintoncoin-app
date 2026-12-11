@@ -4,17 +4,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cómo Pedir Ayuda | WintonCoin</title>
+    <title>Cómo Comprar y Pedir Ayuda | WintonCoin</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Outfit:wght@300;500;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="landing.css"> <!-- Reusamos base -->
-    <link rel="stylesheet" href="pedir-ayuda.css?v=2"> <!-- Estilos específicos -->
+    <link rel="stylesheet" href="landing.css">
+    <link rel="stylesheet" href="pedir-ayuda.css">
 </head>
 
-<body>
+<body class="pedir-ayuda-page">
 
     <!-- Fondo Animado (Reutilizado) -->
     <div class="background-mesh">
@@ -27,7 +27,7 @@
     <!-- Navegación -->
     <nav class="glass-nav">
         <a href="index.html" class="btn-back-nav">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M19 12H5M12 19l-7-7 7-7" />
             </svg>
             Volver
@@ -41,13 +41,95 @@
 
     <header class="help-hero">
         <div class="container">
-            <h1>Consigue Ayuda <span class="text-gradient">Sin Dinero</span></h1>
-            <p class="hero-subtitle">El poder de la colaboración en 3 simples pasos. Tu reputación es tu moneda.</p>
+            <h1>Consigue lo que Necesitas <span class="text-gradient">Sin Dinero</span></h1>
+            <p class="hero-subtitle">Compra productos publicados en Venta o solicita ayuda a la comunidad sin dinero previo. Tu reputación es tu respaldo.</p>
         </div>
     </header>
 
-    <section class="steps-process">
+    <!-- ====================================================================== -->
+    <!-- SECCIÓN 1 (PRINCIPAL): CASO PRÁCTICO DE COMPRA EN PUBLICACIÓN DE VENTA -->
+    <!-- ====================================================================== -->
+    <section class="steps-process" id="caso-practico-venta">
         <div class="container">
+            <div class="guide-section-header">
+                <h2>¿Cómo comprar algo publicado en Venta?</h2>
+                <p>Ejemplo paso a paso: <strong>Carlos</strong> necesita harina de maíz hoy, pero no tiene dinero ni tokens <span class="blue">BLUE</span>.</p>
+            </div>
+
+            <!-- Paso 01 del Caso Práctico -->
+            <div class="step-card fade-in-up" style="--delay: 0.1s">
+                <div class="step-number">01</div>
+                <div class="step-content">
+                    <h3>Ana publica su harina de maíz en Venta</h3>
+                    <p><strong>Ana</strong> tiene harina de maíz para vender y crea una publicación de <strong>Venta</strong> por <strong>2 BLUE</strong> (identificada con su etiqueta amarilla).</p>
+                </div>
+                <div class="step-visual visual-sell-post" aria-hidden="true">
+                    <div class="mock-post mock-sell-card">
+                        <div class="mock-sell-header">
+                            <span class="mock-sell-type">VENTA</span>
+                            <span class="mock-sell-ribbon">2 BLUE</span>
+                        </div>
+                        <div class="mock-sell-title">Harina de maíz (1 kg)</div>
+                        <div class="mock-sell-author">Publicado por: Ana</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="step-connector"></div>
+
+            <!-- Paso 02 del Caso Práctico -->
+            <div class="step-card reverse fade-in-up" style="--delay: 0.2s">
+                <div class="step-number">02</div>
+                <div class="step-content">
+                    <h3>Carlos acepta la compra sin dinero ni BLUE</h3>
+                    <p><strong>Carlos</strong> necesita harina de maíz hoy. Encuentra la publicación de <strong>Ana</strong>, pulsa <strong>Comprar</strong> usando su capacidad de <span class="red">compromiso RED</span> disponible y coordina la entrega.</p>
+                </div>
+                <div class="step-visual visual-accept" aria-hidden="true">
+                    <div class="mock-post mock-sell-card">
+                        <div class="mock-sell-header">
+                            <span class="mock-sell-type">VENTA · Ana</span>
+                            <span class="mock-sell-ribbon">2 BLUE</span>
+                        </div>
+                        <div class="mock-sell-title">Harina de maíz (1 kg)</div>
+                        <div class="mock-buy-btn">Comprar</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="step-connector"></div>
+
+            <!-- Paso 03 del Caso Práctico -->
+            <div class="step-card fade-in-up" style="--delay: 0.3s">
+                <div class="step-number">03</div>
+                <div class="step-content">
+                    <h3>Carlos recibe la harina y confirma el pago</h3>
+                    <p>Al recibir el producto, <strong>Carlos</strong> confirma y autoriza el pago en la app. <strong>Ana</strong> recibe <strong>+2 BLUE</strong> y <strong>Carlos</strong> recibe <strong>+2 tokens RED</strong> (<span class="red">compromiso</span> + comisión vigente).</p>
+                    <ul class="payment-logic">
+                        <li><span class="blue">Ana (vendedora):</span> Recibe +2 BLUE (Unidad utilitaria)</li>
+                        <li><span class="red">Carlos (comprador):</span> Asume compromiso +2 tokens RED + comisión</li>
+                    </ul>
+                </div>
+                <div class="step-visual visual-confirm" aria-hidden="true">
+                    <div class="transaction-mock">
+                        <div class="tx-row blue-tx">Ana: +2 BLUE</div>
+                        <div class="tx-row red-tx">Carlos: +2 RED</div>
+                        <div class="tx-status">Confirmado</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ====================================================================== -->
+    <!-- SECCIÓN 2: SOLICITAR UNA AYUDA O SERVICIO EN 3 PASOS                   -->
+    <!-- ====================================================================== -->
+    <section class="steps-process section-alt" id="publicar-solicitud">
+        <div class="container">
+            <div class="guide-section-header">
+                <h2>¿Y si necesitas publicar una solicitud de ayuda?</h2>
+                <p>Describe exactamente qué necesitas y elige al colaborador ideal en 3 pasos.</p>
+            </div>
+
             <div class="step-card fade-in-up" style="--delay: 0.2s">
                 <div class="step-number">01</div>
                 <div class="step-content">
@@ -58,13 +140,14 @@
                         <span class="icon">💡</span> No necesitas tener Dinero ni tokens BLUE para publicar.
                     </div>
                 </div>
-                <div class="step-visual visual-publish">
-                    <!-- Espacio para ilustración CSS o Imagen -->
-                    <div class="mock-post">
-                        <div class="line title-line"></div>
-                        <div class="line desc-line"></div>
-                        <div class="line desc-line short"></div>
-                        <div class="badge-offer">Offering: 100 BLUE</div>
+                <div class="step-visual visual-publish" aria-hidden="true">
+                    <div class="mock-post mock-request-card">
+                        <div class="mock-sell-header">
+                            <span class="mock-sell-type">SOLICITUD</span>
+                            <span class="mock-request-ribbon">100 BLUE</span>
+                        </div>
+                        <div class="mock-sell-title">Pintar sala y comedor</div>
+                        <div class="mock-sell-author">Publicado por: Lucía</div>
                     </div>
                 </div>
             </div>
@@ -77,18 +160,15 @@
                     <h3>Acepta al Colaborador</h3>
                     <p>Revisa quién se postula. Mira su reputación y estrellas. Si te convence, acéptalo y coordina los
                         detalles.</p>
-                    <div class="step-highlight">
-                        <span class="icon">🤝</span> Todo se basa en la confianza mutua.
-                    </div>
                 </div>
-                <div class="step-visual visual-accept">
-                    <div class="mock-profile">
-                        <div class="avatar"></div>
-                        <div class="info">
-                            <div class="line name-line"></div>
-                            <div class="stars">★★★★★</div>
+                <div class="step-visual visual-accept" aria-hidden="true">
+                    <div class="mock-post mock-request-card">
+                        <div class="mock-sell-header">
+                            <span class="mock-sell-type">POSTULANTE</span>
+                            <span class="stars">★★★★★</span>
                         </div>
-                        <div class="btn-mock">Aceptar</div>
+                        <div class="mock-sell-title">Mateo</div>
+                        <div class="mock-buy-btn">Aceptar</div>
                     </div>
                 </div>
             </div>
@@ -99,51 +179,60 @@
                 <div class="step-number">03</div>
                 <div class="step-content">
                     <h3>Confirma y Paga</h3>
-                    <p>Cuando el trabajo esté hecho, pulsa <strong>OK</strong>. El sistema genera los tokens
-                        automáticamente.</p>
+                    <p>Cuando el trabajo esté hecho, pulsa <strong>OK</strong>. El sistema genera los tokens.</p>
                     <ul class="payment-logic">
-                        <li><span class="blue">Colaborador:</span> Recibe +100 BLUE (Ganancia)</li>
-                        <li><span class="red">Tú:</span> Recibes +100 RED (Compromiso)</li>
+                        <li><span class="blue">Mateo (colaborador):</span> Recibe +100 BLUE (Unidad utilitaria)</li>
+                        <li><span class="red">Lucía (solicitante):</span> Asume compromiso +100 tokens RED + comisión</li>
                     </ul>
                 </div>
-                <div class="step-visual visual-confirm">
+                <div class="step-visual visual-confirm" aria-hidden="true">
                     <div class="transaction-mock">
-                        <div class="tx-row blue-tx">+100 BLUE</div>
-                        <div class="tx-row red-tx">+100 RED</div>
-                        <div class="tx-status">Success</div>
+                        <div class="tx-row blue-tx">Mateo: +100 BLUE</div>
+                        <div class="tx-row red-tx">Lucía: +100 RED</div>
+                        <div class="tx-status">Confirmado</div>
                     </div>
                 </div>
             </div>
         </div>
     </section>
 
-    <section class="debt-explanation">
+    <!-- ====================================================================== -->
+    <!-- SECCIÓN 3: CICLO DE 30 DÍAS Y PENALIZACIÓN POR MORA (-50%)             -->
+    <!-- ====================================================================== -->
+    <section class="debt-explanation" id="como-amortizar">
         <div class="container">
             <div class="explanation-box">
                 <h2>¿Cómo amortizo mi compromiso?</h2>
+                <p class="cycle-intro">Después de confirmar un pago, tienes <strong>30 días</strong> para realizar actividades, ofrecer servicios o ayudar a otros miembros, conseguir tokens <span class="blue">BLUE</span> y cancelar tu compromiso <span class="red">RED</span> sin penalización.</p>
                 <div class="debt-cycle">
                     <div class="cycle-step">
-                        <span class="step-icon">⏳</span>
-                        <h4>Tienes un Ciclo</h4>
-                        <p>Para amortizar tu compromiso sin penalización.</p>
+                        <span class="step-icon" aria-hidden="true">⏳</span>
+                        <h3>Tienes 30 Días</h3>
+                        <p>Dispones de <strong>30 días</strong> desde el pago para trabajar o colaborar y cancelar tu compromiso <span class="red">RED</span> sin caer en mora.</p>
                     </div>
-                    <div class="cycle-arrow">→</div>
+                    <div class="cycle-arrow" aria-hidden="true">→</div>
                     <div class="cycle-step">
-                        <span class="step-icon">🛠️</span>
-                        <h4>Ayuda a Otros</h4>
-                        <p>Realiza tareas y gana <span class="blue">BLUE</span>.</p>
+                        <span class="step-icon" aria-hidden="true">🛠️</span>
+                        <h3>Realiza una Actividad</h3>
+                        <p>Completa tareas o ayuda a otros miembros de la comunidad para conseguir tokens <span class="blue">BLUE</span>.</p>
                     </div>
-                    <div class="cycle-arrow">→</div>
+                    <div class="cycle-arrow" aria-hidden="true">→</div>
                     <div class="cycle-step">
-                        <span class="step-icon">🔥</span>
-                        <h4>Quema Tokens</h4>
-                        <p>1 RED + 1 BLUE = 0. ¡Compromiso amortizado!</p>
+                        <span class="step-icon" aria-hidden="true">🔥</span>
+                        <h3>Cancela tu Compromiso</h3>
+                        <p>Con esos tokens <span class="blue">BLUE</span> cancelas tu compromiso <span class="red">RED</span> (1 BLUE + 1 RED = 0) y recuperas tu capacidad disponible.</p>
                     </div>
                 </div>
 
                 <div class="warning-zone">
                     <h3>⚠️ ¿Qué pasa si no cumplo a tiempo?</h3>
-                    <p>Si expira el plazo del compromiso, tu perfil ingresará automáticamente a la:</p>
+                    <p>Si vencen los 30 días sin cancelar tu compromiso RED, caes en mora y se aplican estas consecuencias:</p>
+                    <div class="mora-penalty-card">
+                        <div class="mora-penalty-badge">📉 -50% DE CAPACIDAD</div>
+                        <div class="mora-penalty-title">Tu disponibilidad RED se reduce a la mitad</div>
+                        <p>Al caer en mora por no cancelar a tiempo, tu límite de compromiso RED disponible se reduce de inmediato al <strong>50%</strong>, perdiendo capacidad de compra dentro de la plataforma. Si el incumplimiento continúa, tu límite seguirá reduciéndose a la mitad cada mes hasta regularizar tu compromiso.</p>
+                    </div>
+                    <p class="warning-subintro">Además, tu perfil ingresa a la:</p>
                     <div class="love-card">
                         <div class="love-title">L.O.V.</div>
                         <div class="love-subtitle">Lista de Obligaciones Vencidas</div>
@@ -159,7 +248,7 @@
 
     <footer>
         <div class="container">
-            <p>&copy; 2026 WintonCoin. La moneda de la gente.</p>
+            <p>&copy; 2026 WintonCoin. Economía colaborativa.</p>
         </div>
     </footer>
 

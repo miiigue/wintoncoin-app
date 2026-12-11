@@ -55,7 +55,7 @@ function SolidarioSection() {
             </a>
           </div>
           <p className="canje-note">
-            Tokens BLUE IOU canjeables a partir de <strong>febrero de 2027</strong> según T&C.
+            Condiciones de participación y uso sujetas a los Términos y Condiciones vigentes.
           </p>
         </div>
       </div>
