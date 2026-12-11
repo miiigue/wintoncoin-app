@@ -6,7 +6,7 @@ async function signStep(provider,signer,call,chainId,maxFeeWei) {
     const sender=await signer.getAddress();
     const [network,fees,nonce,latest]=await Promise.all([provider.getNetwork(),provider.getFeeData(),provider.getTransactionCount(sender,'pending'),provider.getTransactionCount(sender,'latest')]);
     if(String(network.chainId)!==String(chainId))throw error('Red incorrecta.',503);
-    if(nonce!==latest)throw error('Tu billetera tiene otra transacción pendiente.');
+    if(nonce!==latest)throw Object.assign(error('Tu billetera tiene otra transacción pendiente.'),{code:'SIGNER_NONCE_PENDING'});
     const gasLimit=(await provider.estimateGas({...call,from:sender}))*125n/100n;
     if(gasLimit>8000000n)throw error('La operación requiere demasiado gas. Debe procesarse en partes.');
     const gasPrice=fees.gasPrice;

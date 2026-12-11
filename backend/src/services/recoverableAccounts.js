@@ -4,11 +4,12 @@ const {randomUUID}=require('crypto');
 const {Contract,Interface,ZeroAddress,keccak256,concat,zeroPadValue,toBeHex,getCreate2Address,verifyMessage,getAddress}=require('ethers');
 const {generateRegistrationOptions,verifyRegistrationResponse}=require('@simplewebauthn/server');
 const {decodeCredentialPublicKey}=require('@simplewebauthn/server/helpers');
-const {ChainOperationStore,publicResult,error,SIGNER_LOCK_BUSY_CODE}=require('./chainOperationStore');
+const {ChainOperationStore,publicResult,error,SIGNER_LOCK_BUSY_CODE,SIGNER_QUEUE_BLOCKED_CODE}=require('./chainOperationStore');
 // Lista blanca estricta de mensajes seguros hacia el cliente ante fallos de pasos automáticos (CODEX-257):
 // nunca se expone texto crudo de RPC ni detalles internos.
 const AUTO_STEP_SAFE_MESSAGES=Object.freeze({
     [SIGNER_LOCK_BUSY_CODE]:'Otra operación de la red está confirmándose en este instante. Reintentaremos automáticamente en unos segundos.',
+      SIGNER_NONCE_PENDING:'Otra transacción de la red está pendiente. Reintentaremos automáticamente cuando se confirme.',
     402:'El patrocinio de gas temporalmente no tiene presupuesto disponible. Intenta de nuevo más tarde o contacta con soporte.',
     429:'Se alcanzó el límite temporal de operaciones patrocinadas. Espera unos minutos antes de reintentar.',
     503:'La red blockchain o el servicio de activación no está disponible temporalmente. Reintentaremos automáticamente.'
@@ -16,6 +17,7 @@ const AUTO_STEP_SAFE_MESSAGES=Object.freeze({
 // Lista blanca estricta de códigos internos permitidos al propagar errores fail-closed (CODEX-259).
 // Cualquier otro err.code externo/no clasificado se reemplaza por un código público fijo.
 const AUTO_STEP_PROPAGATED_ERROR_CODES=Object.freeze(new Set([
+    SIGNER_QUEUE_BLOCKED_CODE,
     'ECONOMIC_WRITE_GATE_CONFLICT',
     'PRELAUNCH_ACTIVE',
     'V6_WRITES_NOT_ENABLED',
@@ -193,8 +195,8 @@ class RecoverableAccounts {
         if(row.state==='prepared'&&next&&!next.userSignature) {
             try { return await this.activate(userId,id); }
             catch(err) {
-                const safeCode=(err?.status===409 && err?.code===SIGNER_LOCK_BUSY_CODE)
-                    ? SIGNER_LOCK_BUSY_CODE
+                const safeCode=(err?.status===409 && [SIGNER_LOCK_BUSY_CODE,'SIGNER_NONCE_PENDING'].includes(err?.code))
+                    ? err.code
                     : [402,429,503].includes(Number(err?.status)) ? Number(err.status) : null;
                 if(safeCode && AUTO_STEP_SAFE_MESSAGES[safeCode]) {
                     // Log sanitizado: registra únicamente el código permitido sin volcar texto crudo de RPC.
@@ -212,11 +214,14 @@ class RecoverableAccounts {
                         ? rawCode
                         : (status>=500?'ACTIVATION_AUTO_STEP_FAILED':'ACTIVATION_AUTO_STEP_CONFLICT');
                     console.warn('[RECOVERABLE_ACCOUNTS] Fallo en paso automático (fail-closed):', safePublicCode);
-                    const safeMessage=status>=500
-                        ? 'No se pudo continuar la activación de tu billetera en este momento. Intenta nuevamente.'
-                        : 'No se pudo continuar la activación por una condición de seguridad o estado de la operación.';
+                    const safeMessage=safePublicCode===SIGNER_QUEUE_BLOCKED_CODE
+                        ? 'La activación está detenida por otra operación de la red pendiente de conciliación. El equipo debe revisarla; conserva esta referencia y no vuelvas a registrar la billetera.'
+                        : status>=500
+                            ? 'No se pudo continuar la activación de tu billetera en este momento. Intenta nuevamente.'
+                            : 'No se pudo continuar la activación por una condición de seguridad o estado de la operación.';
                     const sanitized=error(safeMessage,status);
                     sanitized.code=safePublicCode;
+                    sanitized.operationId=id;
                     throw sanitized;
                 }
             }

@@ -20,7 +20,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
   function startAction(){if(inFlight.current)return false;inFlight.current=true;setBusy(true);return true;}
   function endAction(){inFlight.current=false;if(mounted.current)setBusy(false);}
 
-  function reportError(e){if(!mounted.current)return;if(e.status===401)setSessionExpired(true);const msg=e.message?.includes('Origen no autorizado')?'No se pudo autorizar esta página. Abre la dirección oficial de WintonCoin; si el problema continúa, contacta con soporte. No se completó esta solicitud.':e.message||'No pudimos conectar con el servicio. Comprueba tu conexión y vuelve a intentarlo.';setMessage(msg);}
+  function reportError(e){if(!mounted.current)return;if(e.status===401)setSessionExpired(true);const msg=e.code==='SIGNER_QUEUE_BLOCKED'?'Otra operación de la red necesita conciliación antes de continuar. Contacta con soporte e indica la referencia de esta activación.':e.message?.includes('Origen no autorizado')?'No se pudo autorizar esta página. Abre la dirección oficial de WintonCoin; si el problema continúa, contacta con soporte. No se completó esta solicitud.':e.message||'No pudimos conectar con el servicio. Comprueba tu conexión y vuelve a intentarlo.';setMessage(msg);}
   const refresh=async()=>{
     try {
       const c=await accountRequest('/status');if(!mounted.current)return null;
@@ -118,12 +118,21 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
       setActivationState(['failed','conflict','abandoned'].includes(result.state)?'stopped':result.requiresSignature?'authorization':'waiting');
       setMessage(result.message||'Operación en proceso. Comprobaremos su confirmación.');
       return { busy: Boolean(result.busy), deferred: Boolean(result.deferred), retryAfterMs: result.retryAfterMs };
-    }catch(e){reportError(e);return { error: true };}finally{endAction();}
+    }catch(e){
+      reportError(e);
+      // A deterministic conflict must not look like an activation still progressing.
+      // Keep the same operation for review; never create or sign a replacement here.
+      if(e.status===409 && ['SIGNER_QUEUE_BLOCKED','ACTIVATION_AUTO_STEP_CONFLICT'].includes(e.code)){
+        setActivationState('stopped');
+        return {stopped:true};
+      }
+      return { error: true };
+    }finally{endAction();}
   }
   useEffect(() => {
     if (!operation||sessionExpired||['authorization','stopped','confirmed'].includes(activationState))return;
-    // Polling secuencial con backoff (3s -> 5s -> 8s -> 12s): nunca solapa dos peticiones simultáneas
-    // ni satura el límite de 120 req/15min cuando el relayer está confirmando otra operación.
+    // Consulta inicial tras 3 s, luego cada 12 s como mínimo. Las rutas de la cuenta
+    // comparten un límite de 120 solicitudes/15 min con el resto de acciones del usuario.
     let cancelled=false;
     let timer=null;
     let delayMs=3000;
@@ -131,19 +140,20 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
       if(cancelled)return;
       timer=setTimeout(async()=>{
         if(cancelled)return;
+        let outcome;
         if(document.visibilityState==='visible'){
-          const outcome=await checkActivation(false);
+          outcome=await checkActivation(false);
           if(outcome?.skippedInFlight){
             // Una consulta o firma manual ya está en vuelo; reprogramar sin alterar el backoff.
           }else if(outcome?.busy||outcome?.deferred){
-            delayMs=Math.min(12000,Math.max(Number(outcome.retryAfterMs)||5000,Math.round(delayMs*1.5)));
+            delayMs=Math.min(30000,Math.max(15000,Number(outcome.retryAfterMs)||0,Math.round(delayMs*1.5)));
           }else if(outcome?.error){
-            delayMs=Math.min(12000,Math.round(delayMs*1.5));
+            delayMs=Math.min(30000,Math.max(15000,Math.round(delayMs*1.5)));
           }else{
-            delayMs=3000;
+            delayMs=12000;
           }
         }
-        scheduleNext(delayMs);
+        if(!outcome?.stopped)scheduleNext(delayMs);
       },nextDelay);
     };
     scheduleNext(delayMs);
@@ -291,7 +301,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
     </form>}
     {operation&&!isActive&&(
       <div className="activation-pending-banner">
-        <div className="security-current-step-badge"><span className="step-badge-pill">Paso 4 de 4</span><strong>{activationState==='authorization'?(migrating?'Autoriza la actualización de tu billetera':'Autoriza la activación de tu billetera'):(migrating?'Actualizando tu billetera':'Activando tu billetera')}</strong></div>
+        <div className="security-current-step-badge"><span className="step-badge-pill">Paso 4 de 4</span><strong>{activationState==='stopped'?'Activación detenida':activationState==='authorization'?(migrating?'Autoriza la actualización de tu billetera':'Autoriza la activación de tu billetera'):(migrating?'Actualizando tu billetera':'Activando tu billetera')}</strong></div>
         <p className="activation-pending-title">{activationState==='authorization'?'Falta tu confirmación':activationState==='stopped'?'La activación necesita revisión':'Activación de tu billetera en blockchain'}</p>
 
         {/* Barra animada de progreso: visible únicamente mientras la red está trabajando */}
@@ -300,12 +310,14 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
         </div>}
 
         <p className="activation-pending-desc">
-          {activationState==='authorization'?'👉 Pulsa el botón abajo para confirmar con tu huella o Face ID.':activationState==='stopped'?'Operación detenida: revisa el mensaje':'Configurando tu billetera en la red blockchain. Espera unos momentos…'}
+          {activationState==='authorization'?'👉 Pulsa el botón abajo para confirmar con tu huella o Face ID.':activationState==='stopped'?'No inicies otra billetera ni repitas una firma. Contacta con soporte e indica la referencia de esta operación. Después de que el equipo confirme la conciliación, vuelve a abrir esta página.':'Configurando tu billetera en la red blockchain. Espera unos momentos…'}
         </p>
 
-        <button className={activationState==='authorization'?'btn-action-highlight':''} disabled={busy||sessionExpired} onClick={()=>checkActivation(true)}>
+        {activationState==='stopped'&&<p className="activation-pending-desc">Referencia de operación: <code>{operation.operationId}</code></p>}
+
+        {activationState!=='stopped'&&<button className={activationState==='authorization'?'btn-action-highlight':''} disabled={busy||sessionExpired} onClick={()=>checkActivation(true)}>
           {busy?'Comprobando…':activationState==='authorization'?(migrating?'Actualizar billetera y conservar saldo':'Confirmar siguiente paso'):'Consultar o continuar activación'}
-        </button>
+        </button>}
       </div>
     )}
     {/* Tarjeta de Felicitación de Activación Exitosa: visible hasta que el usuario la descarte explícitamente */}

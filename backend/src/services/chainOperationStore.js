@@ -17,7 +17,9 @@ const POST_CONFIRMATION_POLICY_CONFLICT_CODES=[
 ];
 const RECONCILED_SUPERSEDED_CODE='RECONCILED_SUPERSEDED_POST_CONFIRMATION';
 const RECOVERABLE_QUARANTINE_CODES=[PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE];
+const REORG_AFTER_CONFIRMATION='REORG_AFTER_CONFIRMATION';
 const SIGNER_LOCK_BUSY_CODE='SIGNER_LOCK_BUSY';
+const SIGNER_QUEUE_BLOCKED_CODE='SIGNER_QUEUE_BLOCKED';
 const SAFE_CONTAINMENT_KINDS=['pause','pause_protocol','pause_vault','pause_exchange','pause_treasury',
     'owner:pause_protocol','owner:pause_vault','owner:pause_exchange','owner:pause_treasury',
     'v6_mode_emergency_exit','v6_mode_freeze_all','v6_mode_normal',
@@ -298,7 +300,14 @@ class ChainOperationStore {
                       SELECT 1 FROM jsonb_array_elements(steps) AS s
                       WHERE COALESCE((s->>'confirmed')::boolean,false)=false
                   ))) LIMIT 1`,[row.chain_id,row.sender,row.resource_key,row.id]);
-            if(blocked.rowCount)throw error('Hay una operación pendiente de confirmación o recuperación.');
+            if(blocked.rowCount) {
+                // Keep the signer nonce queue fail-closed. Log only opaque operation IDs for
+                // operator reconciliation; never disclose another user's operation to the caller.
+                console.warn('[CHAIN_OPERATION] signer queue blocked',{
+                    operationId:row.id,blockingOperationId:blocked.rows[0]?.id||null
+                });
+                throw Object.assign(error('Hay una operación pendiente de confirmación o recuperación.'),{code:SIGNER_QUEUE_BLOCKED_CODE});
+            }
             const additions=await build(row,client);
             if(!Array.isArray(additions)||additions.length!==1)throw error('Solo se firma un paso después de confirmar el anterior.');
             for(const step of additions) {
@@ -325,6 +334,48 @@ class ChainOperationStore {
         const nextState=hasUnconfirmed?'pending':'prepared';
         await client.query("UPDATE chain_operations SET state=$2,error_code=NULL,updated_at=NOW() WHERE id=$1 AND state='conflict' AND error_code=ANY($3::text[])",
             [row.id,nextState,RECOVERABLE_QUARANTINE_CODES]);
+        return {...row,state:nextState,error_code:null};
+    }
+    async recoverReorgConflict(row,client) {
+        if(row.state!=='conflict'||row.error_code!==REORG_AFTER_CONFIRMATION)return row;
+        let config;
+        try { config=this.deployment.configuration(this.env); } catch { return row; }
+        if(config?.epoch!=='V6_DEMO'||String(config.chainId)!=='11155420'||String(row.chain_id)!=='11155420')return row;
+        const steps=row.steps||[];
+        const confirmed=steps.filter(step=>step.confirmed===true);
+        // Missing historical receipts never authorize releasing an intent.
+        // Recheck every saved confirmation against canonical finality first.
+        if(!confirmed.length)return row;
+        if(String((await this.provider.getNetwork()).chainId)!==String(row.chain_id))return row;
+        for(const step of confirmed) {
+            if(!/^0x[0-9a-f]{64}$/i.test(String(step.hash||''))||
+                !/^0x[0-9a-f]{64}$/i.test(String(step.blockHash||'')))return row;
+            const receipt=await confirmedReceipt(this.provider,step.hash,{finality:this.finality,confirmations:this.confirmations});
+            if(!receipt||receipt.status!==1||receipt.blockHash!==step.blockHash)return row;
+        }
+        if(String((await this.provider.getNetwork()).chainId)!==String(row.chain_id))return row;
+        const nextState=steps.some(step=>!step.confirmed)||steps.length>=(row.payload.planLength||1)?'pending':'prepared';
+        await client.query('BEGIN');
+        try {
+            const updated=await client.query(`UPDATE chain_operations SET state=$2,error_code=NULL,updated_at=NOW()
+                WHERE id=$1 AND state='conflict' AND error_code=$3 AND steps=$4::jsonb
+                  AND chain_id=$5 AND sender=$6 AND payload=$7::jsonb RETURNING id`,
+                [row.id,nextState,REORG_AFTER_CONFIRMATION,JSON.stringify(steps),row.chain_id,row.sender,JSON.stringify(row.payload)]);
+            if(!updated.rowCount)throw error('La operación cambió durante la revalidación de sus recibos.',409);
+            await client.query(`INSERT INTO audit_log
+                (event_type, actor_id, actor_username, target_username, publication_id, category, ip_address, user_agent, metadata)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,[
+                'CHAIN_OPERATION_REORG_REVALIDATED',null,'chain_reconciler',null,null,'BLOCKCHAIN',null,null,
+                JSON.stringify({operationId:row.id,previousConflictCode:REORG_AFTER_CONFIRMATION,nextState,
+                    chainId:String(row.chain_id),signer:row.sender,
+                    confirmedSteps:confirmed.map(step=>({hash:step.hash,blockHash:step.blockHash})),
+                    finality:this.finality,confirmations:this.confirmations})
+            ]);
+            await client.query('COMMIT');
+        } catch(e) {
+            await client.query('ROLLBACK');
+            throw e;
+        }
         return {...row,state:nextState,error_code:null};
     }
     containmentIntentMatches(row,config) {
@@ -680,6 +731,11 @@ class ChainOperationStore {
         const row=await this.get(id);
         return locked(this.pool,'signer:'+row.chain_id+':'+row.sender,async client=>{
             let current=await this.get(id);
+            if(current.state==='conflict' && current.error_code===REORG_AFTER_CONFIRMATION) {
+                // Recovery reads receipts only; delivery and projection require
+                // a subsequent reconcile with the usual broadcast policy checks.
+                return publicResult(await this.recoverReorgConflict(current,client));
+            }
             if(current.state==='conflict' && RECOVERABLE_QUARANTINE_CODES.includes(current.error_code)) {
                 current=await this.releaseRecoverableQuarantine(current,client);
             }
@@ -707,6 +763,7 @@ class ChainOperationStore {
         const rows=await this.pool.query(`SELECT id FROM chain_operations
             WHERE (
                 state='pending'
+                OR (state='conflict' AND error_code='REORG_AFTER_CONFIRMATION')
                 OR (state='conflict' AND error_code=ANY($4::text[]) AND NOT EXISTS(
                     SELECT 1 FROM app_settings WHERE setting_key=$3 AND setting_value='true'))
                 OR (state='prepared' AND kind<>ALL($2::text[]) AND EXISTS(
@@ -721,6 +778,6 @@ class ChainOperationStore {
     }
 }
 module.exports={ChainOperationStore,locked,publicResult,error,gateOperation,creditLimitLockKey,findActiveCreditLimitOperation,SAFE_CONTAINMENT_KINDS,
-    SIGNER_LOCK_BUSY_CODE,PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE,DEPLOYMENT_QUARANTINE,CONTAINMENT_INTENT_QUARANTINE,
+    SIGNER_LOCK_BUSY_CODE,SIGNER_QUEUE_BLOCKED_CODE,PRELAUNCH_QUARANTINE,WRITE_GATE_QUARANTINE,DEPLOYMENT_QUARANTINE,CONTAINMENT_INTENT_QUARANTINE,
     POST_CONFIRMATION_POLICY_CONFLICT_CODES,RECONCILED_SUPERSEDED_CODE,
     SET_KYC_STATUS_SELECTOR,SET_CREDIT_LIMIT_SELECTOR};

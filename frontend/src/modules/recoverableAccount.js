@@ -12,7 +12,12 @@ export async function accountRequest(path,body) {
     headers:{...(token?{Authorization:`Bearer ${token}`}:{ }),...(body?{'Content-Type':'application/json'}:{})},
     ...(body?{body:JSON.stringify(body)}:{})});
   const data=await response.json();
-  if(!response.ok)throw Object.assign(new Error(response.status===401?'Tu sesión venció. Inicia sesión nuevamente.':data.message||'No se pudo comprobar la cuenta.'),{status:response.status});
+  if(!response.ok){
+    // Only carry public activation codes. Never copy an arbitrary server/RPC code into UI state.
+    const activationCodes=new Set(['ACTIVATION_AUTO_STEP_CONFLICT','ACTIVATION_AUTO_STEP_FAILED','SIGNER_LOCK_BUSY','SIGNER_QUEUE_BLOCKED']);
+    const code=path.startsWith('/activation/')&&activationCodes.has(data.code)?data.code:null;
+    throw Object.assign(new Error(response.status===401?'Tu sesión venció. Inicia sesión nuevamente.':data.message||'No se pudo comprobar la cuenta.'),{status:response.status,...(code?{code}:{})});
+  }
   return data;
   }catch(e){if(e.name==='AbortError')throw new Error('La solicitud tardó demasiado. Comprueba el estado antes de repetirla; puede haberse registrado.');throw e;}finally{clearTimeout(timer);}
 }

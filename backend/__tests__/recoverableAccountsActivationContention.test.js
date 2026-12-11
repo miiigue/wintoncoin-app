@@ -14,6 +14,9 @@ describe('CODEX-257: RecoverableAccounts contention, allowlist, Demo epoch scopi
         jest.dontMock('../src/services/marketplaceDeployment');
         jest.dontMock('../src/services/chainOperationStore');
         jest.dontMock('../src/services/legacyMigrationExecution');
+        jest.dontMock('../src/middleware/authMiddleware');
+        jest.dontMock('../src/middleware/adminSession');
+        jest.dontMock('../src/services/recoverableAccounts');
         jest.resetModules();
         jest.clearAllMocks();
     });
@@ -79,6 +82,104 @@ describe('CODEX-257: RecoverableAccounts contention, allowlist, Demo epoch scopi
             status: 409,
             code: 'ECONOMIC_WRITE_GATE_CONFLICT'
         });
+    });
+
+    test('una operación pendiente del relayer compartido bloquea un paso nuevo sin firmar ni emitir otra transacción', async () => {
+        const {ChainOperationStore,SIGNER_QUEUE_BLOCKED_CODE}=require('../src/services/chainOperationStore');
+        const row={id:'operation-test5',user_id:5,chain_id:'11155420',sender:'0x0000000000000000000000000000000000000001',
+            resource_key:'account:test5',state:'prepared',kind:'accountActivation',steps:[],payload:{planLength:4}};
+        const blockingId='operation-other-user';
+        const client={query:jest.fn(async(sql)=>{
+            if(sql.includes('pg_try_advisory_lock'))return {rows:[{acquired:true}]};
+            if(sql.includes('pg_advisory_unlock'))return {rows:[{pg_advisory_unlock:true}]};
+            if(sql.includes('state IN (\'pending\',\'conflict\')'))return {rows:[{id:blockingId}],rowCount:1};
+            throw new Error('unexpected SQL');
+        }),release:jest.fn()};
+        const pool={connect:jest.fn(async()=>client)};
+        const store=new ChainOperationStore(pool,{});
+        store.get=jest.fn(async()=>row);
+        store.ensureBroadcastAllowed=jest.fn(async()=>({allowed:true}));
+        const build=jest.fn();
+        const log=jest.spyOn(console,'warn').mockImplementation(()=>{});
+
+        await expect(store.authorize(row.id,row.user_id,build)).rejects.toMatchObject({status:409,code:SIGNER_QUEUE_BLOCKED_CODE});
+        expect(build).not.toHaveBeenCalled();
+        expect(client.query).not.toHaveBeenCalledWith(expect.stringContaining('UPDATE chain_operations SET steps='),expect.anything());
+        expect(log).toHaveBeenCalledWith('[CHAIN_OPERATION] signer queue blocked',{
+            operationId:row.id,blockingOperationId:blockingId
+        });
+        expect(client.release).toHaveBeenCalled();
+        log.mockRestore();
+    });
+
+    test('activationStatus informa código seguro de cola bloqueada y solo su propio identificador', async () => {
+        const {RecoverableAccounts}=require('../src/services/recoverableAccounts');
+        const {SIGNER_QUEUE_BLOCKED_CODE}=require('../src/services/chainOperationStore');
+        const svc=new RecoverableAccounts({}, {}, {chainId:'11155420',hash:'manifest-demo-v6',contracts:{}});
+        const row=buildAccountRow();
+        svc.store={get:jest.fn(async()=>row),reconcile:jest.fn(async()=>({success:false,state:'prepared',requiresSignature:false}))};
+        svc.activate=jest.fn(async()=>{throw Object.assign(new Error('other account operation id must remain private'),{
+            status:409,code:SIGNER_QUEUE_BLOCKED_CODE
+        });});
+        const log=jest.spyOn(console,'warn').mockImplementation(()=>{});
+        await expect(svc.activationStatus(5,row.id)).rejects.toMatchObject({
+            status:409,code:SIGNER_QUEUE_BLOCKED_CODE,operationId:row.id
+        });
+        expect(log).toHaveBeenCalledWith('[RECOVERABLE_ACCOUNTS] Fallo en paso automático (fail-closed):',SIGNER_QUEUE_BLOCKED_CODE);
+        log.mockRestore();
+    });
+
+    test('activationStatus difiere un nonce pendiente sin convertirlo en conflicto definitivo', async () => {
+        const {RecoverableAccounts}=require('../src/services/recoverableAccounts');
+        const svc=new RecoverableAccounts({}, {}, {chainId:'11155420',hash:'manifest-demo-v6',contracts:{}});
+        const row=buildAccountRow();
+        svc.store={get:jest.fn(async()=>row),reconcile:jest.fn(async()=>({success:false,state:'prepared',requiresSignature:false}))};
+        svc.activate=jest.fn(async()=>{throw Object.assign(new Error('RPC_PRIVATE_URL'),{status:409,code:'SIGNER_NONCE_PENDING'});});
+        const log=jest.spyOn(console,'warn').mockImplementation(()=>{});
+        const result=await svc.activationStatus(5,row.id);
+        expect(result).toMatchObject({deferred:true,deferredCode:'SIGNER_NONCE_PENDING'});
+        expect(JSON.stringify(result)).not.toContain('RPC_PRIVATE_URL');
+        log.mockRestore();
+    });
+
+    test('la ruta revela solo código permitido y referencia propia, nunca códigos arbitrarios', async () => {
+        const express=require('express');
+        const request=require('supertest');
+        let mockThrown;
+        jest.doMock('../src/middleware/authMiddleware',()=>({authenticateToken:(req,_res,next)=>{req.user={userId:5};next();}}));
+        jest.doMock('../src/middleware/adminSession',()=>({trustedOrigin:()=>true}));
+        jest.doMock('../src/services/recoverableAccounts',()=>({RecoverableAccounts:class {
+            async activationStatus(){throw mockThrown;}
+            async activate(){throw mockThrown;}
+        }}));
+        const app=express();
+        app.use('/api/me/account',require('../src/routes/recoverableAccountRoutes'));
+        const ownId='11111111-1111-4111-8111-111111111111';
+        mockThrown=Object.assign(new Error('https://admin:secret@rpc.internal/path'),{
+            status:409,code:'SIGNER_QUEUE_BLOCKED',operationId:ownId
+        });
+        const safe=await request(app).get('/api/me/account/activation/'+ownId);
+        expect(safe.status).toBe(409);
+        expect(safe.body).toMatchObject({code:'SIGNER_QUEUE_BLOCKED',operationId:ownId});
+        expect(JSON.stringify(safe.body)).not.toContain('rpc.internal');
+        expect(JSON.stringify(safe.body)).not.toContain('secret');
+        mockThrown=Object.assign(new Error('https://admin:secret@rpc.internal/path'),{
+            status:409,code:'RPC_https://secret@example.invalid/key',operationId:'22222222-2222-4222-8222-222222222222'
+        });
+        const unsafe=await request(app).get('/api/me/account/activation/'+ownId);
+        expect(unsafe.status).toBe(409);
+        expect(unsafe.body.code).toBeUndefined();
+        expect(unsafe.body.operationId).toBe(ownId);
+        expect(JSON.stringify(unsafe.body)).not.toContain('rpc.internal');
+        expect(JSON.stringify(unsafe.body)).not.toContain('secret');
+        expect(JSON.stringify(unsafe.body)).not.toContain('22222222');
+        mockThrown=Object.assign(new Error('postgres://admin:secret@db.internal/winton'),{status:503,code:'RPC_SECRET'});
+        const post=await request(app).post('/api/me/account/activation/'+ownId).send({});
+        expect(post.status).toBe(503);
+        expect(post.body).toMatchObject({success:false,operationId:ownId});
+        expect(post.body.code).toBeUndefined();
+        expect(JSON.stringify(post.body)).not.toContain('secret');
+        expect(JSON.stringify(post.body)).not.toContain('db.internal');
     });
 
     test('activationStatus propaga fail-closed errores 500 inesperados de reconcile', async () => {
