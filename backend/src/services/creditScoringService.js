@@ -301,7 +301,7 @@ class CreditScoringService {
             // Si el RPC de Optimism Sepolia se encuentra atrasado, congestionado o desconectado,
             // la operación debe abortar de inmediato arrojando CHAIN_READ_FAILED sin mutar límites.
             // NUNCA asumir que el usuario no está en mora ante un fallo de red.
-            let onChainUnits, isDelinquent, overdueDueAt = 0, usesV6 = false;
+            let onChainUnits, isDelinquent, overdueDueAt = 0, usesV6 = false, verified = false;
             try {
                 const v6Bridge = require('./v6ChainBridge');
                 const v6Config = v6Bridge.activeV6Config();
@@ -314,6 +314,7 @@ class CreditScoringService {
                         ledger.matured(wallet)
                     ]);
                     onChainUnits = profile.creditLimit;
+                    verified = profile.kycVerified === true;
                     isDelinquent = maturedUnits > 0n;
                     if (isDelinquent) {
                         const firstId = await ledger.firstLotId(wallet);
@@ -334,6 +335,22 @@ class CreditScoringService {
                 throw Object.assign(new Error(`CHAIN_READ_FAILED: No se pudo verificar el estado on-chain del protocolo (${err.message})`), { status: 503 });
             }
             const onChainLimit = Number(ethers.formatUnits(onChainUnits, 6));
+            // Wallet activation queues an evaluation, not authorization to grant credit.
+            // KYC confirmation enqueues a fresh evaluation. Preserve delinquency processing.
+            if (usesV6 && !verified && !isDelinquent) {
+                if (resumableOwnPrepared) {
+                    await client.query('COMMIT');
+                    transactionOpen = false;
+                    await require('./durableAdministration').cancelUnsentPreparedAdminOperation({
+                        operationId: resumableOwnPrepared.id,
+                        actor: 'credit_scoring_auto',
+                        reason: 'AUTO_POLICY_AWAITING_KYC',
+                        alreadyLocked: true,
+                        client
+                    });
+                }
+                return { skipped: true, reason: 'awaiting_kyc', walletAddress: wallet };
+            }
 
             // Si está en mora, determinar los ciclos de mora transcurridos (30 días por ciclo de halving)
             let delinquentCycles = 1;

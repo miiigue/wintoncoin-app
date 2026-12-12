@@ -100,7 +100,7 @@ async function resolvePreLockProfileWallet(pool,action,input){
 // paired supply) for both NORMAL and PRELAUNCH_FROZEN. Never trust an injected
 // gate or an alternative deployment to perform that verification.
 function demoKyc(kind,config,injected,customDeployment,customGate,inspector){
-  return kind==='owner:kyc' && config?.epoch==='V6_DEMO' && config.chainId==='11155420'
+  return ['owner:kyc','owner:policy_credit_init'].includes(kind) && config?.epoch==='V6_DEMO' && config.chainId==='11155420'
     && injected===undefined && !customDeployment && !customGate && !inspector;
 }
 async function prepare({pool,provider,action,input,targetId,creditScoringService=null,v6StatusInspector=null,v6Config:injectedV6Config=undefined,deployment:injectedDeployment=null,writeGate=null,env=process.env}){
@@ -109,9 +109,10 @@ async function prepare({pool,provider,action,input,targetId,creditScoringService
   const v6Deployment=injectedDeployment||require('./marketplaceDeployment');
   const gate=writeGate||require('./economicWriteGate');
   let config;
-  const kyc=demoKyc('owner:'+action,v6Config,injectedV6Config,injectedDeployment,writeGate,v6StatusInspector);
+  const profileGate=demoKyc('owner:'+action,v6Config,injectedV6Config,injectedDeployment,writeGate,v6StatusInspector);
+  const kyc=profileGate && action==='kyc';
   if(v6Config){
-    if(!kyc)await v6Deployment.validate(provider,v6Config);
+    if(!profileGate)await v6Deployment.validate(provider,v6Config);
     config=v6Config;
   }else{
     config=await deployment.validate(provider);
@@ -119,14 +120,27 @@ async function prepare({pool,provider,action,input,targetId,creditScoringService
   const storeOpts={env,...(v6Config?{deployment:v6Deployment}:{}),...(v6StatusInspector?{v6StatusInspector}:{}),...(creditScoringService?{creditScoringService}:{}),...(writeGate?{writeGate}:{})};
   const store=new ChainOperationStore(pool,provider,storeOpts);
 
-  const checked=kyc?await gate.assertOperational({pool,env,config,operation:action}):null;
+  const checked=profileGate?await gate.assertOperational({pool,env,config,operation:action}):null;
   const executeLocked=async(client,lockedWallet)=>{
+    const allowInitialCredit=kyc && checked.enabled===true && checked.preLaunchActive===false && input.status===true;
+    const existing=allowInitialCredit && lockedWallet ? (await client.query(
+      "SELECT * FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict') ORDER BY created_at LIMIT 1",
+      [config.chainId,'external-owner:kyc:'+lockedWallet.toLowerCase()])).rows[0] : null;
     const plan=v6Config
-      ?await v6Bridge.buildV6OwnerActionPlan(provider,v6Config,action,input,{pool:client,creditScoringService})
+      ?await v6Bridge.buildV6OwnerActionPlan(provider,v6Config,action,input,{pool:client,creditScoringService,targetId,
+        allowInitialCredit,existingKyc:Boolean(existing && !existing.projection?.initialCredit)})
       :actionPlan(action,input,config.contracts);
+    const initial=plan.projection?.initialCredit;
+    const details=initial?{initialCreditLimit:initial.expectedLimit,initialCreditLevel:initial.level,policyVersionId:initial.policyVersionId}:{};
     const resolvedWallet=plan.projection?.wallet||(isAddress(String(input?.walletAddress||''))?getAddress(String(input.walletAddress)):null);
     if(lockedWallet&&resolvedWallet&&lockedWallet.toLowerCase()!==resolvedWallet.toLowerCase()){
       throw error('La billetera del usuario cambió concurrentemente; reintenta la preparación.',409);
+    }
+    if(['policy_credit_init','credit_limit'].includes(action)&&(lockedWallet||resolvedWallet)){
+      const crossLimitActive=await findActiveCreditLimitOperation(client,lockedWallet||resolvedWallet,{excludeResource:plan.resource});
+      if(crossLimitActive){
+        throw error('Existe otra operación de límite de compromiso RED activa sobre esta billetera; concíliala o espera su confirmación antes de preparar una nueva.',409);
+      }
     }
     let alreadyApplied=false;
     if(kyc){
@@ -142,32 +156,63 @@ async function prepare({pool,provider,action,input,targetId,creditScoringService
       const [mode,profile]=await Promise.all([modes.mode(),risk.profile(resolvedWallet)]);
       if(mode!==(checked.preLaunchActive?1n:0n))throw error('Cambió el modo de V6. Actualiza el panel.',409);
       alreadyApplied=profile.kycVerified===input.status;
+      if(initial && (!allowInitialCredit || input.supportsInitialCredit!==true))
+        throw error('Actualiza el panel para confirmar KYC y límite RED en una sola firma.',409);
+      if(initial && !alreadyApplied && (profile.creditLimit!==0n || Number(profile.level)!==initial.level))
+        throw error('El perfil cambió durante la preparación. Actualiza la auditoría antes de firmar.',409);
+    }else if(profileGate){
+      const settings=await client.query('SELECT setting_value FROM app_settings WHERE setting_key=$1',[gate.PRELAUNCH_SETTING]);
+      const modes=new Contract(config.contracts.ProtocolModeController,['function mode() view returns(uint8)'],provider);
+      const risk=new Contract(plan.target,['function profile(address) view returns (tuple(uint128 creditLimit,uint8 level,bool kycVerified))'],provider);
+      const [mode,profile]=await Promise.all([modes.mode(),risk.profile(resolvedWallet)]);
+      if(settings.rowCount!==1 || settings.rows[0].setting_value!==String(checked.preLaunchActive) ||
+         mode!==(checked.preLaunchActive?1n:0n))throw error('Cambió el modo de V6. Actualiza el panel.',409);
+      if(!profile.kycVerified || profile.creditLimit!==BigInt(plan.projection.previousOnChainLimitUnits))
+        throw error('Verifica el KYC y el límite actual antes de proceder.',409);
     }else await gate.assertOperational({pool:client,env,config,operation:action,inspectV6:v6StatusInspector});
     const contract=new Contract(plan.target,abi,provider);
     const owner=getAddress(await contract.owner());
+    const accepted=kyc && input.acceptedInitialCredit;
+    if(accepted && (!initial || accepted.data!==plan.data || accepted.to!==plan.target ||
+       accepted.owner!==owner || accepted.policyVersionId!==initial.policyVersionId))
+      throw error('La política o el perfil cambió. Revisa el nuevo límite antes de firmar.',409);
     await validatePausePreparation({contract,provider,owner,plan});
     const active=await client.query("SELECT * FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict') ORDER BY created_at LIMIT 1",[config.chainId,plan.resource]);
+    if(initial || (action==='user_benefits' && v6Config?.epoch==='V6_DEMO')){
+      const other=(await client.query(
+        "SELECT id FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict') LIMIT 1",
+        [config.chainId,'external-owner:'+(initial?'user_benefits':'kyc')+':'+resolvedWallet.toLowerCase()])).rows[0];
+      if(other || (initial && await findActiveCreditLimitOperation(client,resolvedWallet,{excludeResource:plan.resource})))
+        throw error('Hay un cambio de perfil o límite RED pendiente. Verifica su estado antes de continuar.',409);
+    }
     if(active.rows[0]){
       const old=active.rows[0];
       if(kyc && (old.kind!=='owner:kyc' || old.payload.fingerprint!==config.fingerprint ||
         old.projection?.wallet?.toLowerCase()!==resolvedWallet.toLowerCase() || old.projection.value!==input.status ||
+        old.sender!==owner.toLowerCase() || old.payload.to.toLowerCase()!==plan.target.toLowerCase() ||
         (old.state==='prepared' && old.steps?.length)))throw error('La solicitud KYC anterior requiere conciliación antes de continuar.',409);
+      if(kyc && old.projection?.initialCredit){
+        const prior=old.projection.initialCredit;
+        const expected=new Interface(['function setProfile(address,bool,uint128,uint8)'])
+          .encodeFunctionData('setProfile',[resolvedWallet,true,prior.expectedLimitUnits,prior.level]);
+        if(input.status!==true || Number(prior.userId)!==Number(targetId) || prior.wallet?.toLowerCase()!==resolvedWallet.toLowerCase() ||
+           old.payload.data!==expected || !prior.policyVersionId)throw error('La aprobación requiere revisión de identidad y política.',409);
+        if(alreadyApplied || old.state!=='prepared')return {operationId:old.id,chainId:config.chainId,owner,pending:true,txHash:old.steps?.[0]?.hash||null};
+        if(!initial || old.projection.initialCredit.userId!==initial.userId || old.projection.initialCredit.policyVersionId!==initial.policyVersionId)
+          throw error('El perfil o la política cambió. Revisa la solicitud '+old.id+' antes de continuar.',409);
+      }
       if(old.sender!==owner.toLowerCase()||old.payload.to.toLowerCase()!==plan.target.toLowerCase()||old.payload.data!==plan.data)throw error('Ya existe un cambio pendiente sobre este parámetro (referencia '+old.id+'). Comprueba su estado; si la billetera lo envió, verifica su transacción.',409);
-      return {operationId:old.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:alreadyApplied||old.state!=='prepared',txHash:old.steps?.[0]?.hash||null};
+      return {operationId:old.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:alreadyApplied||old.state!=='prepared',txHash:old.steps?.[0]?.hash||null,...details};
     }
     if(alreadyApplied)throw error('La blockchain ya muestra el estado KYC solicitado. No hace falta otra firma.',409);
-    if(['policy_credit_init','credit_limit'].includes(action)&&(lockedWallet||resolvedWallet)){
-      const crossLimitActive=await findActiveCreditLimitOperation(client,lockedWallet||resolvedWallet,{excludeResource:plan.resource});
-      if(crossLimitActive){
-        throw error('Existe otra operación de límite de compromiso RED activa sobre esta billetera; concíliala o espera su confirmación antes de preparar una nueva.',409);
-      }
-    }
+    if(initial && !accepted)return {preview:true,chainId:config.chainId,owner,to:plan.target,data:plan.data,...details};
     const row=await store.prepare({key:'external-owner:'+randomUUID(),chainId:config.chainId,sender:owner,resource:plan.resource,kind:'owner:'+action,
       payload:{to:plan.target,data:plan.data,value:'0',fingerprint:config.fingerprint},projection:plan.projection,client});
-    return {operationId:row.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:false};
+    return {operationId:row.id,chainId:config.chainId,owner,to:plan.target,data:plan.data,pending:false,...details};
   };
 
   const preLockWallet=await resolvePreLockProfileWallet(pool,action,input);
+  if(profileGate && !preLockWallet)throw error('Falta una billetera válida para verificar el perfil.',409);
   if(preLockWallet){
     for(let attempt=0;;attempt++){
       let entered=false;
@@ -177,7 +222,7 @@ async function prepare({pool,provider,action,input,targetId,creditScoringService
           return executeLocked(client,preLockWallet);
         });
       }catch(e){
-        if(!kyc || entered || e.code!=='SIGNER_LOCK_BUSY')throw e;
+        if(!profileGate || entered || e.code!=='SIGNER_LOCK_BUSY')throw e;
         if(attempt>=10)throw error('La cuenta está en revisión temporal. No se solicitó otra firma. Consulta la actividad de tu billetera antes de reintentar.',409);
         await new Promise(resolve=>setTimeout(resolve,500));
       }

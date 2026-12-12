@@ -377,7 +377,8 @@ async function tick(pool, scoreService, { writeGate = economicWriteGate } = {}) 
                     if (isWriteGateBlockedError(err)) {
                         return { paused: true, reason: err.code || 'WRITE_GATE_BLOCKED' };
                     }
-                    await recordIssue(client, job.version_id, issue.user_id, issue.operation_id, 'RETRY_UNAVAILABLE', err.message);
+                    const reason=err.code==='CREDIT_OWNER_SIGNATURE_REQUIRED'?err.code:'RETRY_UNAVAILABLE';
+                    await recordIssue(client, job.version_id, issue.user_id, issue.operation_id, reason, err.message);
                 }
             } else {
                 await client.query('UPDATE credit_policy_issues SET updated_at = NOW() WHERE version_id = $1 AND user_id = $2', [job.version_id, issue.user_id]);

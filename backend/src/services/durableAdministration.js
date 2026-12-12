@@ -42,9 +42,25 @@ function matchesPreparedIntent(existing, { chainId, sender, method, target, data
     if (canonicalProjection(existing.projection) !== canonicalProjection(projection)) return false;
     return true;
 }
-async function execute(bridge,contract,method,args,projection={},resource,{client=null,creditWallet=null}={}) {
+function ownerSignatureRequired(){
+    return Object.assign(error('El límite RED requiere la firma de la billetera propietaria desde el panel administrativo.',503),
+        {code:'CREDIT_OWNER_SIGNATURE_REQUIRED'});
+}
+async function validatedCreditDeployment(provider){
+    const selected=require('./v6ChainBridge').activeV6Config();
+    if(!selected)return deployment.validate(provider);
+    if(selected.epoch!=='V6_DEMO'||String(selected.chainId)!=='11155420')throw error('La política RED requiere el despliegue V6 de Demo.',503);
+    if(!process.env.ADMIN_CHAIN_PRIVATE_KEY)throw ownerSignatureRequired();
+    // Validation returns evidence, not the selected deployment or its fingerprint.
+    await deployment.validate(provider,selected);
+    return selected;
+}
+async function execute(bridge,contract,method,args,projection={},resource,options={}) {
+    const config=method==='setCreditLimit'?await validatedCreditDeployment(bridge.provider):await deployment.validate(bridge.provider);
+    return executeValidated(config,bridge,contract,method,args,projection,resource,options);
+}
+async function executeValidated(config,bridge,contract,method,args,projection,resource,{client=null,creditWallet=null}={}) {
     const db=client||pool;
-    const config=await deployment.validate(bridge.provider);
     await require('./economicWriteGate').assertOperational({pool,config,operation:method});
     if(!process.env.ADMIN_CHAIN_PRIVATE_KEY)throw Object.assign(new Error('Falta configurar el firmante administrativo de blockchain.'),{status:503});
     if(['RELAYER_PRIVATE_KEY','GAS_SPONSOR_PRIVATE_KEY'].some(key=>process.env[key] && new Wallet(process.env[key]).address===new Wallet(process.env.ADMIN_CHAIN_PRIVATE_KEY).address))
@@ -52,7 +68,16 @@ async function execute(bridge,contract,method,args,projection={},resource,{clien
     const signer=new Wallet(process.env.ADMIN_CHAIN_PRIVATE_KEY);
     const store=new ChainOperationStore(pool,bridge.provider);
     const target=await contract.getAddress();
+    if(method==='setCreditLimit' && config.epoch==='V6_DEMO'){
+        if(target.toLowerCase()!==config.contracts.RiskRegistry.toLowerCase())throw error('Destino V6 incorrecto para el límite RED.',409);
+        const kyc=await db.query("SELECT id FROM chain_operations WHERE chain_id=$1 AND resource_key=$2 AND state IN ('prepared','pending','conflict') LIMIT 1",
+            [config.chainId,'external-owner:kyc:'+args[0].toLowerCase()]);
+        if(kyc.rows.length)throw error('Existe una operación KYC activa. Confirma o concilia el cambio antes de actualizar el límite RED.',409);
+        const profile=await new Contract(target,RISK_REGISTRY_V6_ABI,bridge.provider).profile(args[0]);
+        if(profile.kycVerified!==true && BigInt(args[1])>profile.creditLimit)throw error('El aumento del límite RED requiere KYC verificado.',409);
+    }
     const owner=await new Contract(target,['function owner() view returns(address)'],bridge.provider).owner();
+    if(method==='setCreditLimit' && config.epoch==='V6_DEMO' && owner.toLowerCase()!==signer.address.toLowerCase())throw ownerSignatureRequired();
     if(owner.toLowerCase()!==signer.address.toLowerCase())throw Object.assign(new Error('El firmante configurado no tiene permiso de administración sobre este contrato.'),{status:503});
     const resourceKey=resource||'admin:'+target.toLowerCase()+':'+method;
     const effectiveCreditWallet=creditWallet
@@ -113,14 +138,15 @@ async function execute(bridge,contract,method,args,projection={},resource,{clien
 async function credit(bridge,wallet,amount,{manual=true,alreadyLocked=false,client:externalClient=null}={}) {
     const lockKey=creditLimitLockKey(wallet);
     const act=async(lockClient=null)=>{
-        const config=await deployment.validate(bridge.provider);
+        const config=await validatedCreditDeployment(bridge.provider);
         const projection={type:manual?'credit_manual':'credit_auto',value:String(amount),wallet};
         const resource=lockKey;
         const execOpts={client:lockClient||externalClient||null,creditWallet:wallet};
         if(deployment.isV6Epoch(config.epoch)) {
             const risk=new Contract(config.contracts.RiskRegistry,RISK_REGISTRY_V6_ABI,bridge.provider);
             if (await risk.profileUpdateVersion() !== 1n) throw new Error('RiskRegistry requiere la versión con cambios independientes de perfil.');
-            return execute(
+            return executeValidated(
+                config,
                 bridge,
                 risk,
                 'setCreditLimit',
@@ -130,7 +156,7 @@ async function credit(bridge,wallet,amount,{manual=true,alreadyLocked=false,clie
                 execOpts
             );
         }
-        return execute(bridge,bridge._getProtocol(),'setCreditLimit',[wallet,parseUnits(String(amount),6)],projection,resource,execOpts);
+        return executeValidated(config,bridge,bridge._getProtocol(),'setCreditLimit',[wallet,parseUnits(String(amount),6)],projection,resource,execOpts);
     };
     return alreadyLocked?act(externalClient):locked(pool,lockKey,act);
 }

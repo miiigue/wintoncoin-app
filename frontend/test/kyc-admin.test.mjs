@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BrowserProvider } from 'ethers';
+import { BrowserProvider, Interface } from 'ethers';
 import { administerContract, clearResolvedKyc } from '../src/modules/ownerWalletAdministration.js';
 import { lookupAdminIdentity } from '../src/modules/adminRequest.js';
 import { confirmOwnerTransaction } from '../src/modules/ownerConfirmation.js';
@@ -84,4 +84,97 @@ test('sin coordinación de pestañas se detiene antes de preparar KYC', async t 
   const fetchMock = t.mock.method(globalThis, 'fetch', () => assert.fail());
   await assert.rejects(administerContract('kyc', {}), /coordinar las pestañas/);
   assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test('alta combinada verifica importe, nivel, cuenta y una única firma con confirmación explícita', async t => {
+  environment(t);
+  const owner = '0x' + '11'.repeat(20);
+  const walletAddress = '0x' + '22'.repeat(20);
+  const hash = '0x' + '33'.repeat(32);
+  const data = new Interface(['function setProfile(address,bool,uint128,uint8)'])
+    .encodeFunctionData('setProfile', [walletAddress, true, 100123456n, 2]);
+  const prepared = { success:true, operationId:'initial', owner, chainId:'11155420', to:owner, data,
+    initialCreditLimit:'100.123456', initialCreditLevel:2 };
+  const input = { username:'demo', walletAddress, status:true };
+  let changes = {};
+  let approve = false;
+  window.confirm = t.mock.fn(message => {
+    assert.match(message, /100,123456 RED en una sola transacción/);
+    assert.match(message, /@demo · Nivel 2/);
+    assert.ok(message.includes(walletAddress));
+    return approve;
+  });
+  const send = t.mock.fn(async tx => {
+    assert.deepEqual(tx, { to:owner, data, value:0n });
+    return {hash};
+  });
+  const signer = t.mock.method(BrowserProvider.prototype, 'getSigner', async () => ({getAddress:async () => owner, sendTransaction:send}));
+  t.mock.method(BrowserProvider.prototype, 'getNetwork', async () => ({chainId:11155420n}));
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/prepare')) {
+      assert.equal(JSON.parse(options.body).supportsInitialCredit, true);
+      return Response.json({...prepared, ...changes});
+    }
+    assert.deepEqual(JSON.parse(options.body), { operationId:'initial', txHash:hash });
+    return Response.json({success:true, state:'confirmed'});
+  });
+  for (changes of [{initialCreditLimit:'100'}, {initialCreditLimit:undefined}, {initialCreditLimit:'100.1234567'},
+    {initialCreditLevel:1}, {data:'0x'}, {chainId:10}]) {
+    await assert.rejects(administerContract('kyc', input), /no coincide/);
+  }
+  changes = {};
+  await assert.rejects(administerContract('kyc', {...input,status:false}), /no coincide/);
+  await assert.rejects(administerContract('kyc', {...input,walletAddress:owner}), /no coincide/);
+  assert.equal(window.confirm.mock.callCount(), 0);
+  await assert.rejects(administerContract('kyc', input), /cancelado/);
+  assert.equal(signer.mock.callCount(), 0);
+  assert.equal(window.localStorage.getItem('admin:kyc:initial'), null);
+  approve = true;
+  const result = await administerContract('kyc', input);
+  assert.equal(result.confirmedInitialLimit, '100,123456');
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(window.localStorage.getItem('admin:kyc:initial'), null);
+});
+
+test('la vista previa no crea una reserva al cancelar y la segunda preparación queda vinculada a la revisión', async t => {
+  environment(t);
+  const owner = '0x' + '11'.repeat(20);
+  const walletAddress = '0x' + '22'.repeat(20);
+  const to = '0x' + '33'.repeat(20);
+  const hash = '0x' + '44'.repeat(32);
+  const data = new Interface(['function setProfile(address,bool,uint128,uint8)'])
+    .encodeFunctionData('setProfile', [walletAddress, true, 100000000n, 0]);
+  const preview = { success:true, preview:true, owner, chainId:'11155420', to, data,
+    policyVersionId:1, initialCreditLimit:'100.000000', initialCreditLevel:0 };
+  const input = { username:'demo', walletAddress, status:true, acceptedInitialCredit:{data:'untrusted'} };
+  let accept = false;
+  let changes = {};
+  let commits = 0;
+  window.confirm = t.mock.fn(() => accept);
+  const send = t.mock.fn(async () => ({hash}));
+  const signer = t.mock.method(BrowserProvider.prototype, 'getSigner', async () => ({getAddress:async () => owner, sendTransaction:send}));
+  t.mock.method(BrowserProvider.prototype, 'getNetwork', async () => ({chainId:11155420n}));
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (!url.endsWith('/prepare')) return Response.json({success:true, state:'confirmed'});
+    assert.equal(body.supportsInitialCredit, true);
+    if (!body.acceptedInitialCredit) return Response.json(preview);
+    commits++;
+    assert.deepEqual(body.acceptedInitialCredit, { data, to, owner, policyVersionId:1 });
+    return Response.json({...preview, preview:false, operationId:'reviewed', ...changes});
+  });
+  await assert.rejects(administerContract('kyc', input), /cancelado/);
+  assert.equal(commits, 0);
+  accept = true;
+  for (changes of [{data:'0x'}, {owner:to}, {to:owner}, {chainId:10}, {preview:true},
+    {initialCreditLimit:'1000'}, {initialCreditLevel:1}, {policyVersionId:2}]) {
+    await assert.rejects(administerContract('kyc', input), /Cambió la operación/);
+  }
+  assert.equal(signer.mock.callCount(), 0);
+  changes = {};
+  const count = window.confirm.mock.callCount();
+  const result = await administerContract('kyc', input);
+  assert.equal(window.confirm.mock.callCount(), count + 1);
+  assert.equal(result.confirmedInitialLimit, '100');
+  assert.equal(send.mock.callCount(), 1);
 });

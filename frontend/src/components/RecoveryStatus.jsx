@@ -1,7 +1,13 @@
 import React,{useEffect,useState} from 'react';
 import {getApiUrl} from '../modules/config.js';
 const states={pending:'Aplicación en curso',complete:'Aplicación completada',complete_with_issues:'Recorrido completado con excepciones',superseded:'Sustituida',open:'Reintento automático pendiente',retrying:'Comprobando operación',dead_letter:'Requiere revisión',confirmed:'Confirmada',failed:'Rechazada',conflict:'Requiere revisión'};
-const reasons={CHAIN_REVERT:'Rechazo de blockchain',CHAIN_REJECTED:'Operación no confirmada',CHAIN_CONFLICT:'Conflicto de operación',NO_CONFIRMED_RESULT:'Resultado sin confirmar',RETRY_UNAVAILABLE:'No se pudo completar el reintento',UPDATE_UNAVAILABLE:'No se pudo actualizar la cuenta'};
+const reasons={
+ CHAIN_REVERT:'Rechazo de blockchain',CHAIN_REJECTED:'Operación no confirmada',
+ CHAIN_CONFLICT:'Conflicto de operación. Conserva la referencia para revisión y no repitas la firma.',
+ NO_CONFIRMED_RESULT:'Resultado sin confirmar',RETRY_UNAVAILABLE:'No se pudo completar el reintento',
+ UPDATE_UNAVAILABLE:'No se pudo actualizar la cuenta',
+ CREDIT_OWNER_SIGNATURE_REQUIRED:'Requiere firma del propietario en «Inicializar Límite de Compromiso RED por Política»'
+};
 export default function RecoveryStatus(){
  const [data,setData]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const [version,setVersion]=useState(''),[after,setAfter]=useState('0'),[pages,setPages]=useState([]),[refresh,setRefresh]=useState(0);
@@ -46,7 +52,7 @@ export default function RecoveryStatus(){
     {data.issues.map(issue=><div key={issue.version_id+':'+issue.user_id} style={{padding:'10px 0',borderBottom:'1px solid #334155'}}>
      <p>@{issue.username||'Cuenta no disponible'} · {states[issue.status]||issue.status} · {reasons[issue.reason]||issue.reason}</p>
      {issue.next_retry_at&&issue.status==='open'&&<p>Reintento previsto a partir de {new Date(issue.next_retry_at).toLocaleString()}. Depende de la disponibilidad del servicio.</p>}
-     {!data.historical&&issue.status==='dead_letter'&&<button disabled={busy||issue.retry_requested||!issue.username} onClick={()=>retry(issue)}>{issue.retry_requested?'Revisión solicitada':'Solicitar revisión de esta cuenta'}</button>}
+     {!data.historical&&issue.status==='dead_letter'&&issue.reason!=='CREDIT_OWNER_SIGNATURE_REQUIRED'&&<button disabled={busy||issue.retry_requested||!issue.username} onClick={()=>retry(issue)}>{issue.retry_requested?'Revisión solicitada':'Solicitar revisión de esta cuenta'}</button>}
     </div>)}
     <button disabled={busy||!pages.length} onClick={()=>{setAfter(pages[pages.length-1]);setPages(p=>p.slice(0,-1));}}>Anterior</button>
     <button disabled={busy||!data.nextAfter} onClick={()=>{if(!version)setVersion(String(data.selectedVersion));setPages(p=>[...p,after]);setAfter(data.nextAfter);}}>Siguiente</button>

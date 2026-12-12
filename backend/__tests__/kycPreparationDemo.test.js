@@ -8,11 +8,11 @@ const config={epoch:'V6_DEMO',chainId:'11155420',contracts:{ProtocolModeControll
 const abi=new Interface(['function mode() view returns(uint8)','function owner() view returns(address)',
  'function profile(address) view returns(tuple(uint128 creditLimit,uint8 level,bool kycVerified))']);
 afterEach(()=>jest.restoreAllMocks());
-function setup(matches=true,verified=false){
+function setup(matches=true,verified=false,old={state:'prepared',value:true}){
  const order=[];
  jest.spyOn(bridge,'activeV6Config').mockReturnValue(config);
  jest.spyOn(bridge,'buildV6OwnerActionPlan').mockResolvedValue({target,data:'0x1234',projection:{wallet},resource:'kyc'});
- jest.spyOn(gate,'assertOperational').mockImplementation(async()=>{order.push('gate');return {preLaunchActive:false};});
+ jest.spyOn(gate,'assertOperational').mockImplementation(async()=>{order.push('gate');return {enabled:true,preLaunchActive:false};});
  const provider={call:async ({data})=>{
    const name=abi.parseTransaction({data}).name;
    return abi.encodeFunctionResult(name,[{mode:0,owner,profile:[0,0,verified]}[name]]);
@@ -25,12 +25,13 @@ function setup(matches=true,verified=false){
      expect(sql).toContain('AND LOWER(web3_wallet_address)=$2 AND id=$4');
      return {rowCount:1,rows:[{matches,launch:'false'}]};
    }
-   if(sql.includes('SELECT * FROM chain_operations'))return {rows:[{id:'existing',kind:'owner:kyc',state:'prepared',sender:owner,
-     payload:{fingerprint:'pin',to:target,data:'0x1234'},projection:{wallet,value:true},steps:[]}]};
+   if(sql.includes('SELECT * FROM chain_operations'))return {rows:old?[{id:'existing',kind:'owner:kyc',state:old.state,sender:owner,
+     payload:{fingerprint:'pin',to:target,data:'0x1234'},projection:{wallet,value:old.value,initialCredit:old.initialCredit},steps:[]}]:[]};
+   if(sql.includes('SELECT id FROM chain_operations')||sql.includes('SELECT id, resource_key'))return {rows:[]};
    throw Error('Unexpected SQL');
  }};
- const run=()=>svc.prepare({pool:{connect:async()=>client},provider,action:'kyc',targetId:9,
-    input:{username:'@Test5',walletAddress:wallet,userId:777,status:true}});
+ const run=(extra={})=>svc.prepare({pool:{connect:async()=>client},provider,action:'kyc',targetId:9,
+    input:{username:'@Test5',walletAddress:wallet,userId:777,status:true,...extra}});
  return {run,order};
 }
 test.each([false,true])('reuses KYC reference without requesting another signature when verified=%s',async verified=>{
@@ -46,4 +47,20 @@ test('failed suite verification never reaches wallet lock',async()=>{
  gate.assertOperational.mockRejectedValue(new Error('blocked'));
  await expect(run()).rejects.toThrow('blocked');
  expect(order).toEqual([]);
+});
+test.each(['prepared','pending','conflict'])('opposite KYC intents never reuse a %s reference',async state=>{
+ for(const value of [true,false]){
+   const {run}=setup(true,!value,{state,value,initialCredit:value?{userId:9}:undefined});
+   await expect(run({status:!value})).rejects.toThrow(/conciliación/);
+   jest.restoreAllMocks();
+ }
+});
+test('preview does not reserve profile and stale acceptance never persists',async()=>{
+ const {run}=setup(true,false,null);
+ bridge.buildV6OwnerActionPlan.mockResolvedValue({target,data:'0x1234',resource:'kyc',projection:{wallet,
+   initialCredit:{level:0,expectedLimit:'100.000000',policyVersionId:1}}});
+ const preview=await run({supportsInitialCredit:true});
+ expect(preview).toMatchObject({preview:true,initialCreditLimit:'100.000000',policyVersionId:1});
+ expect(preview.operationId).toBeUndefined();
+ await expect(run({supportsInitialCredit:true,acceptedInitialCredit:{...preview,policyVersionId:2}})).rejects.toThrow(/cambió/);
 });

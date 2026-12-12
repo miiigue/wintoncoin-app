@@ -65,6 +65,7 @@ async function findActiveCreditLimitOperation(client,wallet,{excludeResource=nul
              resource_key=$1
              OR resource_key=$2
              OR resource_key LIKE $3
+             OR (resource_key=$5 AND projection->'initialCredit' IS NOT NULL)
            )
            AND ($4::text IS NULL OR resource_key<>$4)
          ORDER BY created_at ASC
@@ -73,7 +74,8 @@ async function findActiveCreditLimitOperation(client,wallet,{excludeResource=nul
             `credit:${w}`,
             `external-owner:credit_limit:${w}`,
             `external-owner:policy_credit_init:%:${w}`,
-            excludeResource||null
+            excludeResource||null,
+            `external-owner:kyc:${w}`
         ]
     );
     return res.rows?.[0]||null;
@@ -162,9 +164,13 @@ async function project(client,row,ctx={}) {
         const walletChecksum=getAddress(p.wallet);
         const riskIface=new Interface([
             'function setCreditLimit(address account, uint128 newCreditLimit)',
+            'function setProfile(address,bool,uint128,uint8)',
             'function profile(address) view returns (tuple(uint128 creditLimit, uint8 level, bool kycVerified))'
         ]);
-        const expectedCalldata=lower(riskIface.encodeFunctionData('setCreditLimit',[walletChecksum,expectedUnits]));
+        const combined=row.kind==='owner:kyc';
+        const expectedCalldata=combined
+            ?lower(riskIface.encodeFunctionData('setProfile',[walletChecksum,true,expectedUnits,p.level]))
+            :lower(riskIface.encodeFunctionData('setCreditLimit',[walletChecksum,expectedUnits]));
         if(lower(row.payload?.data)!==expectedCalldata) {
             throw error('El calldata de la operación no coincide con el límite de política RED esperado.',409);
         }
@@ -181,6 +187,10 @@ async function project(client,row,ctx={}) {
             cfg=null;
         }
         const riskAddress=addressOf(cfg?.contracts?.RiskRegistry)||row.payload?.to;
+        if(combined && (cfg?.epoch!=='V6_DEMO' || String(cfg.chainId)!=='11155420' ||
+           String(row.chain_id)!==String(cfg.chainId) || !cfg.fingerprint || cfg.fingerprint!==row.payload.fingerprint ||
+           lower(addressOf(cfg.contracts.RiskRegistry))!==lower(row.payload.to)))
+            throw error('La aprobación no corresponde al registro de riesgo de Demo.',409);
         if(!riskAddress)throw error('Dirección de RiskRegistry no disponible.',503);
         const ledgerAddress=addressOf(cfg?.contracts?.CommitmentLedger);
         if(!ledgerAddress)throw error('Dirección de CommitmentLedger no disponible para verificar mora on-chain.',503);
@@ -203,6 +213,8 @@ async function project(client,row,ctx={}) {
         if(BigInt(maturedUnits)!==0n) {
             throw conflictError('No se puede inicializar límite por política mientras exista mora o penalización activa de compromiso RED.','MORA_CHANGED_POST_CONFIRMATION',409);
         }
+        if(combined && Number(onChainProfile.level)!==p.level)
+            throw conflictError('El nivel cambió después de la aprobación.','POLICY_CHANGED_POST_CONFIRMATION',409);
         if(BigInt(onChainProfile.creditLimit)!==expectedUnits) {
             throw error('El límite confirmado on-chain en RiskRegistry no coincide con la política RED esperada.',409);
         }
@@ -248,12 +260,29 @@ async function project(client,row,ctx={}) {
     } else if(p.type==='credit_auto') {
         await require('./creditNotificationOutbox').enqueueConfirmed(client,row);
     } else if(p.type==='kyc') {
+        if(p.initialCredit){
+            const initial=p.initialCredit;
+            if(row.kind!=='owner:kyc'||p.value!==true||initial.type!=='credit_policy_sync'||
+               !p.wallet||lower(initial.wallet)!==lower(p.wallet)||initial.previousOnChainLimitUnits!=='0'||
+               !Number.isInteger(initial.level)||initial.level<0||initial.level>6)
+                throw error('Perfil KYC y límite inicial inconsistentes.',409);
+            // Same SQL transaction as the KYC projection. A failed check rolls both back.
+            const active=await client.query(`SELECT u.id FROM users u JOIN account_identities ai ON ai.user_id=u.id
+                JOIN smart_accounts sa ON sa.identity_id=ai.id
+                WHERE u.id=$1 AND u.account_status='active' AND LOWER(u.web3_wallet_address)=$2
+                AND sa.chain_id='11155420' AND sa.address=$2 AND sa.state='active' FOR UPDATE OF u,sa`,
+                [initial.userId,lower(p.wallet)]);
+            if(active.rowCount!==1)throw Object.assign(error('La cuenta ya no es elegible para esta aprobación.',409),
+                {reconcilableConflictCode:'IDENTITY_CHANGED_POST_CONFIRMATION'});
+            await project(client,{...row,projection:initial},ctx);
+            await require('./creditPolicyJobs').recordEvaluation(client,initial.policyVersionId,initial.userId,'confirmed');
+        }
         const result=await client.query('UPDATE users SET kyc_verified=$1 WHERE LOWER(web3_wallet_address)=LOWER($2) RETURNING id, referrer_id',[p.value,p.wallet]);
         if(result.rowCount!==1)throw error('La identidad requiere conciliación.');
         const { enqueueUserSync }=require('./creditPolicyJobs');
         const verifiedUser=result.rows?.[0];
         if(p.value===true && verifiedUser?.id)await require('./creditReferralBonuses').recordVerifiedReferral(client,verifiedUser.id,verifiedUser.referrer_id);
-        if(verifiedUser?.id)await enqueueUserSync(client,verifiedUser.id,p.value===true?'KYC_VERIFIED':'KYC_REVOKED');
+        if(verifiedUser?.id && !p.initialCredit)await enqueueUserSync(client,verifiedUser.id,p.value===true?'KYC_VERIFIED':'KYC_REVOKED');
         if(verifiedUser?.referrer_id)await enqueueUserSync(client,verifiedUser.referrer_id,p.value===true?'REFERRAL_KYC_VERIFIED':'REFERRAL_KYC_REVOKED');
     }
 }
@@ -531,7 +560,7 @@ class ChainOperationStore {
             const conflictCode=e?.reconcilableConflictCode;
             const confirmedStep=(steps||[]).find(s=>s?.confirmed===true&&/^0x[0-9a-f]{64}$/i.test(String(s?.hash||'')));
             if(conflictCode&&POST_CONFIRMATION_POLICY_CONFLICT_CODES.includes(conflictCode)&&confirmedStep) {
-                const p=row.projection||{};
+                const p=row.projection?.initialCredit||row.projection||{};
                 await client.query('BEGIN');
                 try {
                     await client.query(

@@ -176,7 +176,7 @@ export default function AdminWeb3Panel() {
         }
         const confirmHeader = endpoint === '/api/admin/web3/policy-credit-init'
           ? `Inicializar límite de compromiso RED por política oficial para @${identity.username} (ID #${identity.userId})\n(Sin crear excepción manual)`
-          : isKyc ? `${body.status ? 'Aprobar' : 'Revocar'} KYC de @${identity.username}`
+          : isKyc ? `Preparar ${body.status ? 'aprobación' : 'revocación'} de KYC de @${identity.username}`
           : `Confirmar cambio para @${identity.username}`;
         if (!window.confirm(`${confirmHeader}\nBilletera asociada: ${identity.walletAddress}`)) {
           if (isKyc) setKycFeedback('Cambio cancelado antes de solicitar firma.');
@@ -204,9 +204,12 @@ export default function AdminWeb3Panel() {
           }
         };
         const result=await administerContract(action, input, isKyc ? report : undefined);
-        if (isKyc) report(result.success ? successMsg : result.message, result);
+        const confirmedMsg = isKyc && result.confirmedInitialLimit != null
+          ? `KYC y límite inicial de ${result.confirmedInitialLimit} RED confirmados para ${input.username}.`
+          : successMsg;
+        if (isKyc) report(result.success ? confirmedMsg : result.message, result);
         setLastOwnerOperation(result);
-        if(result.success){showToast(`✅ ${successMsg} · ${result.txHash||''}`);fetchStatus();}
+        if(result.success){showToast(`✅ ${confirmedMsg} · ${result.txHash||''}`);setAuditResult(null);fetchStatus();}
         else if(result.pending){showToast(`⏳ ${result.message} Referencia: ${result.operationId||''} · ${result.txHash||''}`);}
         else throw new Error(result.message||'El contrato no confirmó el cambio.');
         return result;
@@ -233,6 +236,7 @@ export default function AdminWeb3Panel() {
     } catch (err) {
       if (isKyc) {
         setKycFeedback(err.message);
+        if (err.code === 'REVIEW_CANCELLED') return;
         if (err.code === 'ACTION_REJECTED') {
           setLastOwnerOperation(null);
           setRecoveryId('');
@@ -278,7 +282,7 @@ export default function AdminWeb3Panel() {
     executeAdminPost(
       '/api/admin/web3/kyc',
       { username: kycWallet, status: kycStatus },
-      `KYC actualizado a ${kycStatus ? 'Activo' : 'Inactivo'} para ${kycWallet.slice(0, 8)}...`
+      `KYC ${kycStatus ? 'aprobado' : 'revocado'} para ${kycWallet}.`
     );
   };
 
@@ -321,6 +325,7 @@ export default function AdminWeb3Panel() {
 
     try {
       setAuditing(true);
+      setAuditResult(null);
       const API_URL = getApiUrl();
 
 
@@ -337,7 +342,7 @@ export default function AdminWeb3Panel() {
       if (!res.ok || data.success === false) {
         throw new Error(data.message || 'Error al auditar billetera');
       }
-      setAuditResult(data);
+      setAuditResult({...data, auditedUsername:identity.username});
       showToast('🔍 Auditoría on-chain actualizada');
     } catch (err) {
       showToast(`❌ ${err.message}`);
@@ -631,7 +636,7 @@ export default function AdminWeb3Panel() {
           <div className={styles.actionPanel}>
             <h3 className={styles.actionPanelTitle}>⚖️ Inicializar Límite de Compromiso RED por Política</h3>
             <p className={styles.actionPanelDesc}>
-              Aplica on-chain el límite calculado por la política vigente sin crear una excepción manual. Recomendado para activar usuarios tras KYC o migraciones a V6.
+              Para cuentas con KYC verificado y límite pendiente. Aplica la política vigente sin crear una excepción individual. Comprueba primero si hay una firma en curso.
             </p>
             <form onSubmit={handleInitPolicyCreditLimit}>
               <div className={styles.formGroup}>
@@ -693,7 +698,7 @@ export default function AdminWeb3Panel() {
           <div className={styles.actionPanel}>
             <h3 className={styles.actionPanelTitle}>🛡️ Estado KYC On-Chain</h3>
             <p className={styles.actionPanelDesc}>
-              Autoriza o revoca el pasaporte financiero on-chain para permitir la contratación y emisión de compromisos. Si recargaste durante la firma, consulta el mismo usuario y estado para recuperar una operación pendiente. No vuelvas a firmar.
+              En un alta elegible, una sola transacción aprueba el KYC y asigna el límite inicial de compromiso RED. Revisa el importe antes de firmar. Si recargaste, consulta el mismo usuario y estado para recuperar la operación sin repetir la firma.
             </p>
             <form onSubmit={handleSetKYC}>
               <div className={styles.formGroup}>
@@ -703,7 +708,7 @@ export default function AdminWeb3Panel() {
                   placeholder="Nombre de usuario"
                   disabled={actionLoading}
                   value={kycWallet}
-                  onChange={(e) => setKycWallet(e.target.value)}
+                  onChange={(e) => { setKycWallet(e.target.value); setKycFeedback(''); }}
                   className={styles.formInput}
                   required
                 />
@@ -713,7 +718,7 @@ export default function AdminWeb3Panel() {
                 <select
                   disabled={actionLoading}
                   value={kycStatus ? 'true' : 'false'}
-                  onChange={(e) => setKycStatus(e.target.value === 'true')}
+                  onChange={(e) => { setKycStatus(e.target.value === 'true'); setKycFeedback(''); }}
                   className={styles.formInput}
                 >
                   <option value="true">Aprobado / Verificado (Permitido)</option>
@@ -888,7 +893,7 @@ export default function AdminWeb3Panel() {
             <form onSubmit={handleAuditWallet} style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
               <input
                 type="text"
-                placeholder="Ingresa la billetera del usuario (0x...)"
+                placeholder="Nombre de usuario"
                 value={auditWallet}
                 onChange={(e) => setAuditWallet(e.target.value)}
                 className={styles.formInput}
@@ -937,7 +942,14 @@ export default function AdminWeb3Panel() {
                 </div>
 
                 <div className={styles.metricTile}>
-                  <span className={styles.metricTitle}>Capacidad de Crédito</span>
+                  <span className={styles.metricTitle}>Límite base de compromiso RED</span>
+                  <span className={styles.metricValue}>
+                    {auditResult.credit?.baseLimit == null ? 'Sin datos' : `${auditResult.credit.baseLimit} RED`}
+                  </span>
+                </div>
+
+                <div className={styles.metricTile}>
+                  <span className={styles.metricTitle}>Capacidad RED disponible</span>
                   <span className={`${styles.metricValue} ${styles.metricPositive}`}>
                     {auditResult.credit?.availableCapacity} RED
                   </span>
@@ -972,6 +984,22 @@ export default function AdminWeb3Panel() {
                   </span>
                 </div>
               </div>
+
+              {auditResult.credit?.isKYCVerified === true && /^0(?:\.0+)?$/.test(String(auditResult.credit.baseLimit)) && (
+                <div role="status" style={{ marginTop: '1rem' }}>
+                  <p className={styles.actionPanelDesc}>
+                    KYC verificado con límite base de 0 RED. Revisa la política, las excepciones y las operaciones pendientes. Si falta aplicar el límite inicial, utiliza «Inicializar Límite de Compromiso RED por Política» sin repetir el KYC.
+                  </p>
+                  <button type="button" className={styles.submitBtn} disabled={actionLoading || auditing}
+                    onClick={() => {
+                      setPolicyInitUser(auditResult.auditedUsername);
+                      setActiveTab('governance');
+                      requestAnimationFrame(() => document.getElementById('policy-init-user')?.focus());
+                    }}>
+                    Revisar límite por política
+                  </button>
+                </div>
+              )}
 
               {/* Lotes de Deuda */}
               <h4 style={{ margin: '1.5rem 0 0.5rem 0', color: '#f8fafc' }}>

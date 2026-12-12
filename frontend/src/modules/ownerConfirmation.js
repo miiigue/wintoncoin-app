@@ -11,7 +11,7 @@ export async function confirmOwnerTransaction(operationId, txHash) {
   if (response.status === 409 || (response.ok && result?.state === 'conflict')) {
     return {
       ...result, success: false, pending: false, state: 'conflict', operationId, txHash,
-      message: result.message || 'La operación requiere conciliación. Conserva la referencia y no repitas la firma.',
+      message: `${result.message || 'La operación requiere conciliación.'} Conserva la referencia para revisión y no repitas la firma.`,
     };
   }
   if (!response.ok) throw new Error(result?.message || `Error de confirmación (${response.status}).`);

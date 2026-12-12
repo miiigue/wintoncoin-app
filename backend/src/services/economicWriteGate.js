@@ -137,7 +137,7 @@ function assertStatic({ env = process.env, config, operation } = {}) {
 
 async function assertOperational({ pool, env = process.env, config, operation, inspectV6 = null } = {}) {
     if (isContainmentAction(operation)) return operationalStatus({ pool, env, config });
-    const batchKyc = operation==='kyc' || operation==='owner:kyc';
+    const batchKyc = ['kyc','owner:kyc','policy_credit_init','owner:policy_credit_init'].includes(operation);
     const state = await operationalStatus({ pool, env, config, batchKyc });
     if (!state.enabled) {
         if (isFrozenRiskProfileInitAction(operation, state)
