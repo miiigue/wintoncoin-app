@@ -56,7 +56,7 @@ function staticStatus({ env = process.env, config } = {}) {
     };
 }
 
-async function operationalStatus({ pool, env = process.env, config, maxAgeSeconds = MAX_INDEXER_AGE_SECONDS } = {}) {
+async function operationalStatus({ pool, env = process.env, config, maxAgeSeconds = MAX_INDEXER_AGE_SECONDS, batchKyc=false } = {}) {
     const state = staticStatus({ env, config });
     const managedDemoEpoch = ['V4_ACTIVE', V5_EPOCH].includes(state.epoch) || isV6Epoch(state.epoch);
     if (!managedDemoEpoch) return state;
@@ -84,7 +84,7 @@ async function operationalStatus({ pool, env = process.env, config, maxAgeSecond
             const current = require('./marketplaceDeployment').configuration(env);
             if (current.epoch !== state.epoch || current.fingerprint !== state.fingerprint)
                 return {...verified, reason:'V6_RELEASE_MISMATCH'};
-            const status = await require('./v6CandidateStatus').inspect(env);
+            const status = await require('./v6CandidateStatus').inspect(env, batchKyc);
             if (!status.configured || status.mode !== 'NORMAL')
                 return {...verified, reason:'V6_CONTRACTS_BLOCKED'};
             const router = current.contracts.ExchangeRouter.toLowerCase();
@@ -137,14 +137,15 @@ function assertStatic({ env = process.env, config, operation } = {}) {
 
 async function assertOperational({ pool, env = process.env, config, operation, inspectV6 = null } = {}) {
     if (isContainmentAction(operation)) return operationalStatus({ pool, env, config });
-    const state = await operationalStatus({ pool, env, config });
+    const batchKyc = operation==='kyc' || operation==='owner:kyc';
+    const state = await operationalStatus({ pool, env, config, batchKyc });
     if (!state.enabled) {
         if (isFrozenRiskProfileInitAction(operation, state)
             && state.preLaunchActive === true
             && /^0x[0-9a-f]{64}$/i.test(String(state.fingerprint || ''))) {
             let v6Status;
             try {
-                v6Status = await (inspectV6 ? inspectV6(env) : require('./v6CandidateStatus').inspect(env));
+                v6Status = await (inspectV6 ? inspectV6(env) : require('./v6CandidateStatus').inspect(env, batchKyc));
             } catch {
                 throw containedError(state.reason);
             }

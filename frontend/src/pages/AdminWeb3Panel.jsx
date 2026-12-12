@@ -19,7 +19,8 @@ import Web3Readiness from '../components/Web3Readiness.jsx';
 import DemoInventoryPanel from '../components/admin/DemoInventoryPanel.jsx';
 import V6ModeActivation from '../components/V6ModeActivation.jsx';
 import V6EmergencyControl from '../components/V6EmergencyControl.jsx';
-import { administerContract } from '../modules/ownerWalletAdministration.js';
+import { lookupAdminIdentity } from '../modules/adminRequest.js';
+import { administerContract, clearResolvedKyc } from '../modules/ownerWalletAdministration.js';
 import { confirmOwnerTransaction } from '../modules/ownerConfirmation.js';
 import styles from './AdminWeb3Panel.module.css';
 
@@ -31,7 +32,9 @@ export default function AdminWeb3Panel() {
   const [v6Candidate, setV6Candidate] = useState(null);
   const [v6CandidateError, setV6CandidateError] = useState('');
   const [toastMessage, setToastMessage] = useState(null);
-  const [actionLoading, setActionLoading] = useState(false);
+  const [activeAction, setActiveAction] = useState('');
+  const actionLoading = Boolean(activeAction);
+  const [kycFeedback, setKycFeedback] = useState('');
   const [recoveryId,setRecoveryId]=useState('');
   const [recoveryHash,setRecoveryHash]=useState('');
   const [lastOwnerOperation,setLastOwnerOperation]=useState(null);
@@ -142,36 +145,43 @@ export default function AdminWeb3Panel() {
   }, []);
 
   const verifyOwnerTransaction=async(event)=>{
-    event.preventDefault();setActionLoading(true);
+    event.preventDefault();setActiveAction('verify');
     try{
       const result = await confirmOwnerTransaction(recoveryId.trim(), recoveryHash.trim());
+      clearResolvedKyc(result);
+      if (result.operationId === lastOwnerOperation?.operationId) setKycFeedback('');
       setLastOwnerOperation(result);
       if (result.state === 'conflict' || result.state === 'failed') showToast(`❌ ${result.message || 'La operación requiere revisión.'}`);
       else showToast(result.success?'✅ Cambio confirmado en blockchain.':`⏳ ${result.message||'La operación sigue pendiente.'}`);
       if(result.success)fetchStatus();
     }catch(error){showToast(`❌ ${error.message}`);}
-    finally{setActionLoading(false);}
+    finally{setActiveAction('');}
   };
 
   // Helper genérico para peticiones administrativas
   const executeAdminPost = async (endpoint, body, successMsg) => {
     if (!statusData || loadingStatus) { showToast('Espera una lectura confirmada del contrato.'); return; }
+    if (actionLoading) return;
+    const isKyc = endpoint === '/api/admin/web3/kyc';
     const API_URL = getApiUrl();
 
 
     try {
-      setActionLoading(true);
+      setActiveAction(endpoint);
+      if (isKyc) setKycFeedback('Consultando la identidad y la billetera del usuario…');
       if (body.username) {
-        const identityResponse = await fetch(`${API_URL}/api/admin/web3/identity?username=${encodeURIComponent(body.username)}`, {credentials:'include',cache:'no-store'});
-        const identity = await identityResponse.json().catch(() => ({}));
-        if (!identityResponse.ok || !identity.success) throw new Error(identity.message || 'No se pudo verificar al usuario.');
+        const identity = await lookupAdminIdentity(body.username);
         if (endpoint === '/api/admin/web3/policy-credit-init' && !/^[1-9]\d*$/.test(String(identity.userId ?? ''))) {
           throw new Error('No se pudo verificar el identificador interno del usuario en el servidor.');
         }
         const confirmHeader = endpoint === '/api/admin/web3/policy-credit-init'
           ? `Inicializar límite de compromiso RED por política oficial para @${identity.username} (ID #${identity.userId})\n(Sin crear excepción manual)`
+          : isKyc ? `${body.status ? 'Aprobar' : 'Revocar'} KYC de @${identity.username}`
           : `Confirmar cambio para @${identity.username}`;
-        if (!window.confirm(`${confirmHeader}\nBilletera asociada: ${identity.walletAddress}`)) return;
+        if (!window.confirm(`${confirmHeader}\nBilletera asociada: ${identity.walletAddress}`)) {
+          if (isKyc) setKycFeedback('Cambio cancelado antes de solicitar firma.');
+          return;
+        }
         body = {...body, userId:identity.userId, walletAddress:identity.walletAddress};
       }
       const ownerActions={
@@ -185,7 +195,16 @@ export default function AdminWeb3Panel() {
       };
       if (ownerActions[endpoint]) {
         const [action,input]=ownerActions[endpoint];
-        const result=await administerContract(action,input);
+        const report = (message, operation) => {
+          setKycFeedback(message);
+          if (operation) {
+            setLastOwnerOperation(operation);
+            setRecoveryId(operation.operationId);
+            setRecoveryHash(operation.txHash || '');
+          }
+        };
+        const result=await administerContract(action, input, isKyc ? report : undefined);
+        if (isKyc) report(result.success ? successMsg : result.message, result);
         setLastOwnerOperation(result);
         if(result.success){showToast(`✅ ${successMsg} · ${result.txHash||''}`);fetchStatus();}
         else if(result.pending){showToast(`⏳ ${result.message} Referencia: ${result.operationId||''} · ${result.txHash||''}`);}
@@ -212,9 +231,17 @@ export default function AdminWeb3Panel() {
       fetchStatus(); // Refrescar parámetros
       return data;
     } catch (err) {
+      if (isKyc) {
+        setKycFeedback(err.message);
+        if (err.code === 'ACTION_REJECTED') {
+          setLastOwnerOperation(null);
+          setRecoveryId('');
+          setRecoveryHash('');
+        }
+      }
       showToast(`❌ ${err.message}`);
     } finally {
-      setActionLoading(false);
+      setActiveAction('');
     }
   };
 
@@ -297,9 +324,7 @@ export default function AdminWeb3Panel() {
       const API_URL = getApiUrl();
 
 
-      const identityResponse = await fetch(`${API_URL}/api/admin/web3/identity?username=${encodeURIComponent(auditWallet)}`, {credentials:'include',cache:'no-store'});
-      const identity = await identityResponse.json();
-      if (!identityResponse.ok || !identity.success) throw new Error(identity.message || 'Usuario no encontrado.');
+      const identity = await lookupAdminIdentity(auditWallet);
       const res = await fetch(`${API_URL}/api/admin/web3/user-audit/${identity.walletAddress}`, {
         credentials: 'include',
         headers: {
@@ -388,7 +413,7 @@ export default function AdminWeb3Panel() {
     );
     if (!accepted) return;
 
-    setActionLoading(true);
+    setActiveAction('pause');
     try {
       for (let index = 0; index < pendingTargets.length; index += 1) {
         const [target, label] = pendingTargets[index];
@@ -411,7 +436,7 @@ export default function AdminWeb3Panel() {
       await fetchStatus();
     } finally {
       setPauseProgress('');
-      setActionLoading(false);
+      setActiveAction('');
     }
   };
 
@@ -623,7 +648,7 @@ export default function AdminWeb3Panel() {
                 />
               </div>
               <button type="submit" disabled={actionLoading || loadingStatus || !statusData} className={styles.submitBtn}>
-                {actionLoading ? 'Procesando...' : 'Preparar y Firmar por Política'}
+                {activeAction === '/api/admin/web3/policy-credit-init' ? 'Procesando...' : 'Preparar y Firmar por Política'}
               </button>
             </form>
           </div>
@@ -659,7 +684,7 @@ export default function AdminWeb3Panel() {
                 />
               </div>
               <button type="submit" disabled={actionLoading || loadingStatus || !statusData} className={styles.submitBtn}>
-                {actionLoading ? 'Procesando...' : 'Asignar Límite On-Chain'}
+                {activeAction === '/api/admin/web3/credit-limit' ? 'Procesando...' : 'Asignar Límite On-Chain'}
               </button>
             </form>
           </div>
@@ -668,7 +693,7 @@ export default function AdminWeb3Panel() {
           <div className={styles.actionPanel}>
             <h3 className={styles.actionPanelTitle}>🛡️ Estado KYC On-Chain</h3>
             <p className={styles.actionPanelDesc}>
-              Autoriza o revoca el pasaporte financiero on-chain para permitir la contratación y emisión de compromisos.
+              Autoriza o revoca el pasaporte financiero on-chain para permitir la contratación y emisión de compromisos. Si recargaste durante la firma, consulta el mismo usuario y estado para recuperar una operación pendiente. No vuelvas a firmar.
             </p>
             <form onSubmit={handleSetKYC}>
               <div className={styles.formGroup}>
@@ -676,6 +701,7 @@ export default function AdminWeb3Panel() {
                 <input
                   type="text"
                   placeholder="Nombre de usuario"
+                  disabled={actionLoading}
                   value={kycWallet}
                   onChange={(e) => setKycWallet(e.target.value)}
                   className={styles.formInput}
@@ -685,6 +711,7 @@ export default function AdminWeb3Panel() {
               <div className={styles.formGroup}>
                 <label className={styles.formLabel}>Estatus de Verificación</label>
                 <select
+                  disabled={actionLoading}
                   value={kycStatus ? 'true' : 'false'}
                   onChange={(e) => setKycStatus(e.target.value === 'true')}
                   className={styles.formInput}
@@ -694,8 +721,9 @@ export default function AdminWeb3Panel() {
                 </select>
               </div>
               <button type="submit" disabled={actionLoading || loadingStatus || !statusData} className={styles.submitBtn}>
-                {actionLoading ? 'Procesando...' : 'Actualizar Estado KYC'}
+                {activeAction === '/api/admin/web3/kyc' ? 'KYC en curso…' : 'Actualizar Estado KYC'}
               </button>
+              {kycFeedback && <p role="status" className={styles.actionPanelDesc}>{kycFeedback}</p>}
             </form>
           </div>
 
@@ -784,7 +812,7 @@ export default function AdminWeb3Panel() {
               currentMode={statusData?.mode || v6Candidate?.mode || null}
               loadingStatus={loadingStatus}
               actionLoading={actionLoading}
-              setActionLoading={setActionLoading}
+              setActionLoading={busy => setActiveAction(busy ? 'emergency' : '')}
               setLastOwnerOperation={setLastOwnerOperation}
               showToast={showToast}
               onModeChanged={refreshProtocolState}
@@ -836,7 +864,7 @@ export default function AdminWeb3Panel() {
                   disabled={actionLoading || loadingStatus || !hasVerifiedPauseSuite || pauseConfirmation !== 'PAUSAR SUITE ECONOMICA'}
                   onClick={handlePauseEconomicSuite}
                 >
-                  {actionLoading ? 'Procesando pausa…' : 'Pausar contratos económicos pendientes'}
+                  {activeAction === 'pause' ? 'Procesando pausa…' : 'Pausar contratos económicos pendientes'}
                 </button>
                 {pauseProgress && <p role="status" aria-live="assertive">{pauseProgress}</p>}
               </div>
@@ -1027,7 +1055,7 @@ export default function AdminWeb3Panel() {
                 />
               </div>
               <button type="submit" disabled={actionLoading || loadingStatus || !statusData} className={styles.submitBtn}>
-                {actionLoading ? 'Enviando...' : 'Transferir USDT de Prueba'}
+                {activeAction === '/api/admin/web3/test/mint-test-tokens' ? 'Enviando...' : 'Transferir USDT de Prueba'}
               </button>
             </form>
           </div>
@@ -1074,7 +1102,7 @@ export default function AdminWeb3Panel() {
                 />
               </div>
               <button type="submit" disabled={actionLoading || loadingStatus || !statusData} className={styles.submitBtn}>
-                {actionLoading ? 'Procesando...' : 'Enviar pago autorizado a blockchain'}
+                {activeAction === '/api/admin/web3/test/process-payment' ? 'Procesando...' : 'Enviar pago autorizado a blockchain'}
               </button>
               <label className={styles.formLabel}>Autorización del pagador (JSON con importes en unidades base)</label>
               <textarea required value={simAuthorization} onChange={e=>setSimAuthorization(e.target.value)} className={styles.formInput} />
@@ -1095,7 +1123,7 @@ export default function AdminWeb3Panel() {
                 disabled={actionLoading || loadingStatus || !statusData}
                 className={styles.submitBtn}
               >
-                {actionLoading ? 'Cruzando...' : '⚡ Forzar Cruce de Órdenes FIFO'}
+                {activeAction === '/api/admin/web3/test/match-orders' ? 'Cruzando...' : '⚡ Forzar Cruce de Órdenes FIFO'}
               </button>
             </div>
           </div>

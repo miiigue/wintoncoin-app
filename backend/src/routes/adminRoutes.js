@@ -214,7 +214,7 @@ router.post('/web3/owner/prepare', web3RpcLimiter, (req,res,next)=>{
     const deployment=require('../services/chainDeployment');
     const rpc=deployment.provider();
     try{
-        const result=await require('../services/externalOwnerAdministration').prepare({pool:require('../config/db'),provider:rpc,action:req.body?.action,input:req.body||{}});
+        const result=await require('../services/externalOwnerAdministration').prepare({pool:require('../config/db'),provider:rpc,action:req.body?.action,input:req.body||{},targetId:req.targetUser?.id});
         await require('../services/auditService').logAuditEvent(require('../config/db'),req,{
             eventType:'web3.owner_operation.prepared',actorId:req.user?.userId??null,
             actorUsername:req.user?.username||'admin',category:'web3_governance',

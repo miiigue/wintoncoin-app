@@ -36,12 +36,12 @@ function configuration(env=process.env) {
     if(hasDemoEnvironmentMarker(env))assertDemoDeployment(env,selected);
     return selected;
 }
-function provider() {
+function provider({verificationOnly=false}={}) {
     const {ChainRpcProvider,endpoints}=require('./chainRpcProvider');
     const config=configuration();
     const urls=endpoints(process.env,config.chainId);
     if(hasDemoEnvironmentMarker(process.env))assertDemoRpcEndpoints(process.env,urls);
-    return new ChainRpcProvider(urls,config.chainId);
+    return new ChainRpcProvider(urls,config.chainId,5000,verificationOnly);
 }
 async function validate(rpc,config=configuration()) {
     if(String((await rpc.getNetwork()).chainId)!==config.chainId)throw new Error('La red no corresponde al despliegue configurado.');

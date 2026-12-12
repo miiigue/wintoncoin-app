@@ -14,8 +14,10 @@ function endpoints(env,chainId){
 }
 // Only transports signed bytes. Never signs, changes nonce, or creates a new payment.
 class ChainRpcProvider extends JsonRpcProvider{
- constructor(urls,chainId,timeout=5000){
-  super(urls[0],Number(chainId),{batchMaxCount:1,cacheTimeout:-1});
+ constructor(urls,chainId,timeout=5000,verificationOnly=false){
+  const batch=verificationOnly && String(chainId)==='11155420';
+  super(urls[0],Number(chainId),{batchMaxCount:batch?10:1,batchStallTime:5,cacheTimeout:-1});
+  this.verificationOnly=batch;
   this.urls=urls;this.expectedChain=BigInt(chainId);this.requestTimeout=timeout;
   this.preferred=0;this.checked=new Map();this.retryPrimaryAt=0;
  }
@@ -28,6 +30,8 @@ class ChainRpcProvider extends JsonRpcProvider{
  async _send(payload){
   // Restrict automatic failover to reads and identical raw signed transactions.
   const entries=Array.isArray(payload)?payload:[payload];
+  if(this.verificationOnly && entries.some(p=>!['eth_chainId','eth_blockNumber','eth_getCode','eth_call'].includes(p.method)))
+    throw new Error('El verificador V6 solo admite lecturas.');
   const permitted=entries.every(p=>/^(eth_(chainId|blockNumber|getBalance|getCode|getStorageAt|getTransactionCount|getBlockByNumber|getBlockByHash|getTransactionByHash|getTransactionReceipt|getLogs|call|estimateGas|gasPrice|maxPriorityFeePerGas|feeHistory|sendRawTransaction)|net_version)$/.test(p.method));
   let last;
   const first=Date.now()>=this.retryPrimaryAt?0:this.preferred;
@@ -43,6 +47,9 @@ class ChainRpcProvider extends JsonRpcProvider{
     }
     const data=await this.transport(url,payload);
     const results=Array.isArray(data)?data:[data];
+    if(this.verificationOnly && entries.length>1 &&
+       (results.length!==entries.length || entries.some(p=>!results.some(r=>r?.id===p.id))))
+      throw makeError('Respuesta RPC incompleta.','SERVER_ERROR',{});
     // A single historical receipt may be absent from an otherwise healthy RPC.
     // Consult the remaining verified endpoints before accepting absence. This
     // branch never retries mutations, contract errors or non-null receipts.
@@ -66,6 +73,18 @@ class ChainRpcProvider extends JsonRpcProvider{
     if(e.code==='TIMEOUT' && this.expectedChain===11155420n && offset+1===this.urls.length &&
        entries.length===1 && ['eth_getCode','eth_call'].includes(entries[0].method)) attempts++;
    }
+  }
+  if(this.verificationOnly && entries.length>1 && last?.code==='SERVER_ERROR'){
+    // Some nodes reject JSON-RPC batches. Retry only these verified read methods.
+    const singles=await this._send(entries[0]);
+    for(let i=1;i<entries.length;i+=3){
+      const group=await Promise.allSettled(entries.slice(i,i+3).map(entry=>this._send(entry)));
+      for(const item of group){
+        if(item.status==='rejected')throw item.reason;
+        singles.push(...item.value);
+      }
+    }
+    return singles;
   }
   throw makeError('No se pudo conectar con la blockchain. Intenta consultar el estado nuevamente.','SERVER_ERROR',{info:{causeCode:last?.code||'UNAVAILABLE'}});
  }

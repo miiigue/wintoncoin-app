@@ -20,10 +20,10 @@ const LINKS = {
 };
 
 // Bound concurrent read calls and drain in-flight requests before destroying the provider.
-async function verifyGroup(items, verify) {
+async function verifyGroup(size, items, verify) {
   const list = Array.from(items);
-  for (let i = 0; i < list.length; i += 3) {
-    const results = await Promise.allSettled(list.slice(i, i + 3).map(verify));
+  for (let i = 0; i < list.length; i += size) {
+    const results = await Promise.allSettled(list.slice(i, i + size).map(verify));
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
   }
@@ -39,7 +39,8 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
   if (!localRehearsal && !manifest) throw new Error('Manifiesto V6 Demo incompleto.');
   if (manifest && (manifest.epoch !== 'V6_DEMO' || String(manifest.chainId) !== chainId || !manifest.codeHashes || !manifest.owners || !manifest.roles || !keccak256)) throw new Error('Manifiesto V6 Demo incompleto.');
   const addresses = {};
-  await verifyGroup(names, async name => {
+  const verifyReads = verifyGroup.bind(null, provider.verificationOnly === true ? 9 : 3);
+  await verifyReads(names, async name => {
     addresses[name] = getAddress(contracts[name]);
     const code = await provider.getCode(addresses[name], blockTag);
     if (/^0x0{40}$/i.test(addresses[name]) || code === '0x') throw new Error('Contrato ausente: ' + name);
@@ -47,7 +48,7 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
   });
   if (new Set(Object.values(addresses).map(a => a.toLowerCase())).size !== names.size) throw new Error('Direcciones de contratos repetidas.');
   if (manifest) {
-    await verifyGroup(names, async name => {
+    await verifyReads(names, async name => {
       if (name === 'USDT' || name === 'ExchangeRouter') return;
       if (!manifest.owners[name]) throw new Error('Propietario no definido: ' + name);
       const instance = new Contract(addresses[name], ['function owner() view returns(address)'], provider);
@@ -70,7 +71,7 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
       });
     }
   }
-  await verifyGroup(checks, run => run());
+  await verifyReads(checks, run => run());
   const mode = new Contract(addresses.ProtocolModeController, ['function mode() view returns(uint8)'], provider);
   const currentMode = await mode.mode({blockTag});
   const modes = ['NORMAL', 'PRELAUNCH_FROZEN', 'EMERGENCY_EXIT_ONLY'];
@@ -80,10 +81,19 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
   const blue = new Contract(addresses.BlueTokenV6, tokenAbi, provider);
   const red = new Contract(addresses.RedTokenV6, tokenAbi, provider);
   const usdt = new Contract(addresses.USDT, tokenAbi, provider);
-  for (const token of [blue, red, usdt]) if (await token.decimals({blockTag}) !== 6n) throw new Error('Decimales incorrectos.');
-  if (await blue.totalSupply({blockTag}) !== await red.totalSupply({blockTag})) throw new Error('BLUE y RED no coinciden.');
   const pairs = new Contract(addresses.PairedSupplyController, ['function operators(address) view returns(bool)'], provider);
-  if (!await pairs.operators(addresses.PaymentEngine, {blockTag})) throw new Error('Motor no autorizado para suministro pareado.');
+  const supplies = {};
+  await verifyReads([
+    ...[blue, red, usdt].map(token => async () => {
+      if (await token.decimals({blockTag}) !== 6n) throw new Error('Decimales incorrectos.');
+    }),
+    async () => { supplies.blue = await blue.totalSupply({blockTag}); },
+    async () => { supplies.red = await red.totalSupply({blockTag}); },
+    async () => {
+      if (!await pairs.operators(addresses.PaymentEngine, {blockTag})) throw new Error('Motor no autorizado para suministro pareado.');
+    }
+  ], run => run());
+  if (supplies.blue !== supplies.red) throw new Error('BLUE y RED no coinciden.');
   return {chainId, blockNumber:blockTag, mode:modes[Number(currentMode)], contracts:addresses};
 }
 module.exports = {validateV6Demo, LINKS};

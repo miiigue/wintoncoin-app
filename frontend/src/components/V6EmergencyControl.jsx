@@ -223,7 +223,7 @@ export default function V6EmergencyControl({
                     disabled={actionLoading || loadingStatus || confirmationText.trim() !== action.phrase}
                     onClick={handleExecute}
                   >
-                    {actionLoading ? 'Procesando firma…' : action.buttonLabel}
+                    {progress ? 'Procesando firma…' : action.buttonLabel}
                   </button>
                 </div>
               )}

@@ -5,6 +5,16 @@ function fixture(){const p=new ChainRpcProvider(['http://primary','http://backup
 afterEach(()=>{for(const p of providers.splice(0))p.destroy();});
 const chain={jsonrpc:'2.0',id:999999,result:'0xaa37dc'};
 const query={jsonrpc:'2.0',id:1,method:'eth_blockNumber',params:[]};
+test('KYC batch verifier rejects writes and falls back to verified individual reads for unsupported batches',async()=>{
+ const p=new ChainRpcProvider(['http://primary'],11155420,5000,true);
+ providers.push(p);
+ p.transport=jest.fn(async(_,payload)=>Array.isArray(payload)?{error:{code:-32600}}:
+   payload.method==='eth_chainId'?chain:{id:payload.id,result:'0x1'});
+ await expect(p._send([query,{...query,id:2,method:'eth_sendRawTransaction'}])).rejects.toThrow(/lecturas/);
+ expect(p.transport).not.toHaveBeenCalled();
+ expect(await p._send([query,{...query,id:2}])).toEqual([{id:1,result:'0x1'},{id:2,result:'0x1'}]);
+ expect(p.transport.mock.calls.filter(([,p])=>p.method==='eth_chainId')).toHaveLength(2);
+});
 test('Demo backup only; production requires configuration and explicit [] opts out',()=>{
  expect(endpoints({},11155420)).toEqual(['https://optimism-sepolia-rpc.publicnode.com']);
  expect(()=>endpoints({},10)).toThrow();

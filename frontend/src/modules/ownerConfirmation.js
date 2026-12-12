@@ -1,16 +1,13 @@
-import { getApiUrl } from './config.js';
+import { adminRequest } from './adminRequest.js';
 
 // A transaction already sent by the owner needs only its reference and hash.
 // Both automatic and manual confirmation use this read-back path.
 export async function confirmOwnerTransaction(operationId, txHash) {
-  const response = await fetch(`${getApiUrl()}/api/admin/web3/owner/confirm`, {
+  const { response, data: result } = await adminRequest('owner/confirm', {
     method: 'POST',
-    credentials: 'include',
-    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ operationId, txHash }),
-  });
-  const result = await response.json();
+  }, 'La comprobación de la transacción', 15);
   if (response.status === 409 || (response.ok && result?.state === 'conflict')) {
     return {
       ...result, success: false, pending: false, state: 'conflict', operationId, txHash,
