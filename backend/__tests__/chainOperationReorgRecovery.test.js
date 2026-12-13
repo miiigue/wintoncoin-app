@@ -6,6 +6,7 @@ function fixture({steps=[step(1)],planLength=2,receipt,chainId=11155420n,cas=1}=
     const row={id:'11111111-1111-1111-1111-111111111111',chain_id:'11155420',sender:'0xsender',
         kind:'marketplace',state:'conflict',error_code:'REORG_AFTER_CONFIRMATION',steps,payload:{planLength},projection:{}};
     const client={query:jest.fn(async sql=>{
+        if(sql.startsWith('SELECT * FROM chain_operations WHERE id='))return {rows:[row],rowCount:1};
         if(sql.includes('pg_try_advisory_lock'))return {rows:[{acquired:true}]};
         return {rows:[],rowCount:sql.includes('RETURNING id')?cas:1};
     }),release:jest.fn()};
@@ -26,6 +27,8 @@ describe('read-only recovery of REORG_AFTER_CONFIRMATION',()=>{
     ])('%s remains conflict with no writes or broadcast',async(_,receipt)=>{
         const f=fixture({receipt});
         expect(await f.store.reconcile(f.row.id)).toMatchObject({state:'conflict'});
+        expect(f.pool.query).toHaveBeenCalledTimes(1);
+        expect(f.client.query).toHaveBeenCalledWith(expect.stringContaining('SELECT * FROM chain_operations WHERE id='),[f.row.id,null]);
         expect(f.client.query.mock.calls.some(([sql])=>sql.startsWith('UPDATE'))).toBe(false);
         expect(f.provider.broadcastTransaction).not.toHaveBeenCalled();
         expect(f.advance).not.toHaveBeenCalled();

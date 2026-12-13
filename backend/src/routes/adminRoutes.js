@@ -306,6 +306,7 @@ router.get('/web3/user-audit/:wallet', adminWeb3Controller.getUserAudit);
 router.post('/web3/test/process-payment', contractAdmin.resolvePaymentUsers, adminWeb3Controller.simulatePayment);
 router.post('/web3/test/match-orders', adminWeb3Controller.executeMatching);
 router.post('/web3/test/mint-test-tokens', contractAdmin.resolveUser, adminWeb3Controller.mintTestTokens);
+router.get('/web3/test/mint-test-tokens/:requestId', adminWeb3Controller.mintTestStatus);
 
 module.exports = router;
 

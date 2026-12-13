@@ -298,8 +298,8 @@ class ChainOperationStore {
         this.creditScoringService=creditScoringService;
         this.recoveryConfiguration=recoveryConfiguration;this.recoveryValidator=recoveryValidator;
     }
-    async get(id,userId) {
-        const result=await this.pool.query('SELECT * FROM chain_operations WHERE id=$1 AND ($2::integer IS NULL OR user_id=$2)',[id,userId??null]);
+    async get(id,userId,db=this.pool) {
+        const result=await db.query('SELECT * FROM chain_operations WHERE id=$1 AND ($2::integer IS NULL OR user_id=$2)',[id,userId??null]);
         if(!result.rows[0])throw error('Operación no encontrada.',404);return result.rows[0];
     }
     async prepare({id=randomUUID(),userId=null,key,chainId,sender,resource,kind,payload,projection={},client=null}) {
@@ -316,7 +316,7 @@ class ChainOperationStore {
     async authorize(id,userId,build) {
         const initial=await this.get(id,userId);
         return locked(this.pool,'signer:'+initial.chain_id+':'+initial.sender,async client=>{
-            let row=await this.get(id,userId);
+            let row=await this.get(id,userId,client);
             if(row.state==='conflict' && RECOVERABLE_QUARANTINE_CODES.includes(row.error_code)) {
                 row=await this.releaseRecoverableQuarantine(row,client);
             }
@@ -472,7 +472,7 @@ class ChainOperationStore {
 
         let status;
         try { status=await this.writeGate.operationalStatus({pool:client,env:this.env,config,
-            batchKyc:config.epoch==='V6_DEMO' && ['marketplace','mint'].includes(row.kind)}); }
+            batchKyc:config.epoch==='V6_DEMO' && String(config.chainId)==='11155420'}); }
         catch { return {allowed:false,result:await this.quarantine(row,client,WRITE_GATE_QUARANTINE)}; }
         const operation=gateOperation(row.kind);
         if(this.writeGate.isContainmentAction(operation)) {
@@ -620,7 +620,7 @@ class ChainOperationStore {
         }
         const initial=await this.get(operationId);
         return locked(this.pool,'signer:'+initial.chain_id+':'+initial.sender,async client=>{
-            const row=await this.get(operationId);
+            const row=await this.get(operationId,null,client);
             if(row.kind!=='owner:policy_credit_init') {
                 throw error('La operación no corresponde a una inicialización de política RED.',409);
             }
@@ -750,7 +750,7 @@ class ChainOperationStore {
         const initial=await this.get(id,userId);
         if(initial.kind==='marketplace'||initial.kind==='gas'||!userId)throw error('Esta operación no se puede abandonar.');
         return locked(this.pool,'signer:'+initial.chain_id+':'+initial.sender,async client=>{
-            const row=await this.get(id,userId);
+            const row=await this.get(id,userId,client);
             if(row.state==='abandoned')return publicResult(row);
             if(row.state!=='prepared'||row.steps.some(s=>!s.confirmed)||row.steps.length>=(row.payload.planLength||1))throw error('No se puede abandonar una transacción firmada pendiente. Consulta su estado.');
             for(const step of row.steps) {
@@ -766,7 +766,7 @@ class ChainOperationStore {
     async reconcile(id) {
         const row=await this.get(id);
         return locked(this.pool,'signer:'+row.chain_id+':'+row.sender,async client=>{
-            let current=await this.get(id);
+            let current=await this.get(id,null,client);
             if(current.state==='conflict' && current.error_code===REORG_AFTER_CONFIRMATION) {
                 // Recovery reads receipts only; delivery and projection require
                 // a subsequent reconcile with the usual broadcast policy checks.

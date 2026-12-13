@@ -29,16 +29,49 @@ async function verifyGroup(size, items, verify) {
   }
 }
 
+// Join only simultaneous reads of the same pinned Demo manifest at the same
+// block and endpoints. No result survives its in-flight verification.
+const inFlight=new Map();
 async function validateV6Demo({provider, contracts, Contract, getAddress, keccak256, manifest, localRehearsal = false, requireFrozen = true}) {
+  // Batch only the read-only verifier. Never enable batching on the signing transport.
+  if (!localRehearsal && provider?.verificationOnly === false && provider.expectedChain === 11155420n) {
+    const {ChainRpcProvider}=require('./chainRpcProvider');
+    if(provider instanceof ChainRpcProvider){
+      const reader=new ChainRpcProvider(provider.urls,11155420,provider.requestTimeout,true);
+      try {
+        return await validateV6Demo({provider:reader,contracts,Contract,getAddress,keccak256,manifest,requireFrozen});
+      } finally { reader.destroy(); }
+    }
+  }
   const chainId = String((await provider.getNetwork()).chainId);
   if (chainId !== (localRehearsal ? '1337' : '11155420')) throw new Error('Red distinta de Demo.');
   // Pin all reads to one block: a mixed-block view can falsely report parity
   // or links during a concurrent configuration change.
-  const blockTag = await provider.getBlockNumber();
+  const share=!localRehearsal && manifest && provider.verificationOnly && provider instanceof require('./chainRpcProvider').ChainRpcProvider;
+  const anchor=share ? await provider.getBlock('latest') : null;
+  if(share && (!anchor?.hash || !Number.isSafeInteger(anchor.number)))throw new Error('Bloque de verificación incompleto.');
+  const blockTag = share ? anchor.number : await provider.getBlockNumber();
+  const verify=()=>verifyAtBlock({provider, contracts, Contract, getAddress, keccak256, manifest, localRehearsal, requireFrozen, blockTag, chainId});
+  if(!share)return verify();
+  const key=require('crypto').createHash('sha256').update(JSON.stringify([chainId,blockTag,anchor.hash,requireFrozen,provider.urls,contracts,manifest])).digest('hex');
+  let pending=inFlight.get(key);
+  if(!pending){
+    pending=verify().then(async result=>{
+      if((await provider.getBlock(blockTag))?.hash!==anchor.hash)throw new Error('El bloque de verificación cambió.');
+      return result;
+    }).finally(()=>inFlight.delete(key));
+    inFlight.set(key,pending);
+  }
+  const result=await pending;
+  return {...result,contracts:{...result.contracts}};
+}
+
+async function verifyAtBlock({provider, contracts, Contract, getAddress, keccak256, manifest, localRehearsal, requireFrozen,blockTag,chainId}){
   const names = new Set(['ProtocolModeController', 'RiskRegistry', 'ProtocolConfig', ...Object.keys(LINKS), ...Object.values(LINKS).flatMap(Object.values)]);
   if (!localRehearsal && !manifest) throw new Error('Manifiesto V6 Demo incompleto.');
   if (manifest && (manifest.epoch !== 'V6_DEMO' || String(manifest.chainId) !== chainId || !manifest.codeHashes || !manifest.owners || !manifest.roles || !keccak256)) throw new Error('Manifiesto V6 Demo incompleto.');
   const addresses = {};
+  // Keep one bounded batch per group, leaving room for the RPC chain check.
   const verifyReads = verifyGroup.bind(null, provider.verificationOnly === true ? 9 : 3);
   await verifyReads(names, async name => {
     addresses[name] = getAddress(contracts[name]);
@@ -54,12 +87,12 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
       const instance = new Contract(addresses[name], ['function owner() view returns(address)'], provider);
       if (getAddress(await instance.owner({blockTag})) !== getAddress(manifest.owners[name])) throw new Error('Propietario incorrecto: ' + name);
     });
-    for (const [name, method, role] of [['ProtocolModeController','guardian','guardian'], ['RiskRegistry','riskOperator','riskOperator']]) {
+    await verifyReads([['ProtocolModeController','guardian','guardian'], ['RiskRegistry','riskOperator','riskOperator']],async ([name,method,role])=>{
       const expected = getAddress(manifest.roles[role]);
       if (/^0x0{40}$/i.test(expected)) throw new Error('Rol no configurado: ' + role);
       const instance = new Contract(addresses[name], [`function ${method}() view returns(address)`], provider);
       if (getAddress(await instance[method]({blockTag})) !== expected) throw new Error('Rol incorrecto: ' + role);
-    }
+    });
   }
   const checks = [];
   for (const [source, links] of Object.entries(LINKS)) {

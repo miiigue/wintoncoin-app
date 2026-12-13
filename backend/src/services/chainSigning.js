@@ -17,7 +17,8 @@ async function signStep(provider,signer,call,chainId,maxFeeWei) {
     if(['10','11155420'].includes(String(chainId))) {
         const oracle=new Contract('0x420000000000000000000000000000000000000F',['function getL1Fee(bytes) view returns(uint256)','function getOperatorFee(uint256) view returns(uint256)'],provider);
         // Fail closed if the network fee API changed; don't assume L2 gas is the whole fee.
-        extra=(await oracle.getL1Fee(Transaction.from(raw).unsignedSerialized))+(await oracle.getOperatorFee(gasLimit));
+        const [l1,operator]=await Promise.all([oracle.getL1Fee(Transaction.from(raw).unsignedSerialized),oracle.getOperatorFee(gasLimit)]);
+        extra=l1+operator;
     }
     const budget=gasLimit*gasPrice+extra*2n;
     if(budget>BigInt(maxFeeWei))throw error('El coste de red supera el máximo autorizado. Vuelve a consultar el importe.');

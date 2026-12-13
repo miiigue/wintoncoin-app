@@ -5,6 +5,60 @@ function fixture(){const p=new ChainRpcProvider(['http://primary','http://backup
 afterEach(()=>{for(const p of providers.splice(0))p.destroy();});
 const chain={jsonrpc:'2.0',id:999999,result:'0xaa37dc'};
 const query={jsonrpc:'2.0',id:1,method:'eth_blockNumber',params:[]};
+test('throttled initial chain check cannot send the batch before chain identity is verified',async()=>{
+ const p=new ChainRpcProvider(['http://primary'],11155420,5000,true);providers.push(p);
+ p.transport=jest.fn().mockResolvedValueOnce({error:{code:-32016,message:'Your IP has exceeded its requests per second capacity.'}})
+   .mockResolvedValueOnce({...chain,result:'0x1'});
+ jest.useFakeTimers();
+ try{
+  const assertion=expect(p._send([query,{...query,id:2}])).rejects.toMatchObject({code:'NETWORK_MISMATCH'});
+  await jest.advanceTimersByTimeAsync(2000);await assertion;
+  expect(p.transport.mock.calls.map(([,payload])=>payload.method)).toEqual(['eth_chainId','eth_chainId']);
+ }finally{jest.useRealTimers();}
+});
+test('same block verifications share only in-flight work and reject a changed block hash',async()=>{
+ const p=new ChainRpcProvider(['http://primary'],11155420,5000,true);providers.push(p);
+ p.getNetwork=async()=>({chainId:11155420n});
+ p.getBlock=jest.fn(async tag=>({number:21,hash:tag==='latest'?'0xabc':'0xdef'}));
+ let codes=0;
+ p.getCode=async()=>{codes++;return '0x12';};
+ const {validateV6Demo,LINKS}=require('../src/services/validateV6Demo');
+ const names=[...new Set(['ProtocolModeController','RiskRegistry','ProtocolConfig',...Object.keys(LINKS),...Object.values(LINKS).flatMap(Object.values)])];
+ const contracts=Object.fromEntries(names.map(name=>[name,name]));
+ const manifest={chainId:'11155420',epoch:'V6_DEMO',contracts,codeHashes:Object.fromEntries(names.map(n=>[n,'hash'])),owners:contracts,roles:{guardian:'guardian',riskOperator:'riskOperator'}};
+ const verify=()=>validateV6Demo({provider:p,contracts,manifest,requireFrozen:false,getAddress:x=>x,keccak256:()=> 'hash',
+   Contract:class {constructor(name){return new Proxy({}, {get:(_,k)=>async()=>({owner:name,guardian:'guardian',riskOperator:'riskOperator',mode:0n,decimals:6n,totalSupply:1n,operators:true,...LINKS[name]})[k]});}}});
+ const results=await Promise.allSettled([verify(),verify()]);
+ for(const r of results)expect(r.reason?.message).toMatch(/bloque de verificación cambió/);
+ expect(codes).toBe(names.length);
+ p.getBlock=async()=>({number:21,hash:'0xabc'});
+ await expect(verify()).resolves.toMatchObject({mode:'NORMAL'});expect(codes).toBe(names.length*2);
+});
+test('Demo rate limit switches read provider but does not mask contract errors or replay writes',async()=>{
+ const p=fixture(),throttle={id:1,error:{code:-32016,message:'Your IP has exceeded its requests per second capacity.'}};
+ p.transport=jest.fn(async(url,payload)=>payload.method==='eth_chainId'?chain:
+   url==='http://primary'?throttle:{id:1,result:'0x123'});
+ expect(await p._send(query)).toEqual([{id:1,result:'0x123'}]);
+ for(const [method,result] of [['eth_call',{id:1,error:{code:-32016,message:'execution reverted'}}],['eth_sendRawTransaction',throttle]]){
+   const q=fixture();
+   q.transport=jest.fn(async(_,payload)=>payload.method==='eth_chainId'?chain:result);
+   expect(await q._send({...query,method})).toEqual([result]);
+   expect(q.transport).toHaveBeenCalledTimes(2);
+ }
+});
+test('Demo throttled batch has bounded backoff, never amplified into single calls',async()=>{
+ const p=new ChainRpcProvider(['http://primary'],11155420,5000,true);providers.push(p);
+ p.transport=jest.fn(async(_,payload)=>payload.method==='eth_chainId'?chain:
+   [{id:1,error:{code:-32016,message:'Your IP has exceeded its requests per second capacity.'}}]);
+ jest.useFakeTimers();
+ try {
+   const assertion=expect(p._send([query,{...query,id:2}])).rejects.toMatchObject({code:'RPC_RATE_LIMIT'});
+   await jest.advanceTimersByTimeAsync(10000);
+   await assertion;
+   expect(p.transport.mock.calls.filter(([,payload])=>Array.isArray(payload))).toHaveLength(4);
+   expect(p.transport).toHaveBeenCalledTimes(5);
+ }finally{jest.useRealTimers();}
+});
 test('KYC batch verifier rejects writes and falls back to verified individual reads for unsupported batches',async()=>{
  const p=new ChainRpcProvider(['http://primary'],11155420,5000,true);
  providers.push(p);

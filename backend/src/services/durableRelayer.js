@@ -16,11 +16,14 @@ async function execute(bridge,contract,method,args,{deduplicate=false,requestId,
      throw Object.assign(new Error('Referencia de solicitud inválida.'),{status:400});
    // V6 validation returns a snapshot. Journal the selected manifest fingerprint.
    config=marketplace.configuration();
-   await marketplace.validate(bridge.provider,config);
    if((await contract.getAddress()).toLowerCase()!==config.contracts.USDT.toLowerCase())
      throw new Error('El token de prueba no corresponde al despliegue activo.');
  }else config=await deployment.validate(bridge.provider);
- await require('./economicWriteGate').assertOperational({pool,config,operation:method});
+ const gate=await require('./economicWriteGate').assertOperational({pool,config,operation:method});
+ // In V6 Demo the gate already validated the full pinned manifest at one block.
+ if(faucet && !(config.epoch==='V6_DEMO' && String(config.chainId)==='11155420' &&
+    gate?.enabled===true && gate.indexerReady===true && gate.epoch===config.epoch &&
+    config.fingerprint && gate.fingerprint===config.fingerprint)) await marketplace.validate(bridge.provider,config);
  const signer=new Wallet(process.env.RELAYER_PRIVATE_KEY),store=new ChainOperationStore(pool,bridge.provider);
  const target=await contract.getAddress(),data=contract.interface.encodeFunctionData(method,args);
  const key=faucet ? "faucet:"+requestId.toLowerCase() : ['relayer',config.chainId,target.toLowerCase(),method,deduplicate?keccak256(data):randomUUID()].join(':');

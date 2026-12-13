@@ -64,11 +64,11 @@ test('Faucet V6 usa la huella activa, respeta el bloqueo y reutiliza la operaciÃ
     blocked = false;
     await assert.rejects(mint('500','invalid'),{status:400});
     kyc = false;
-    assert.match((await mint()).error,/KYC/);
+    await assert.rejects(mint(),{status:400,code:'KYC_REQUIRED'});
     kyc = true;
-    assert.equal((await mint('5000.000001')).success,false);
+    await assert.rejects(mint('5000.000001'),{status:503});
     const wrong = {...config, contracts:{...config.contracts,USDT:walletAddress}};
-    assert.equal((await mint('500',requestId,wrong)).success,false);
+    await assert.rejects(mint('500',requestId,wrong),{status:503});
     assert.equal(rows.size,0);
     const first = await mint();
     assert.ok(first.pending);
@@ -110,4 +110,32 @@ test('El controlador distingue monto invÃ¡lido, mantenimiento, pendiente y confi
     assert.equal((await run()).status,409);
     result = {success:true,operationId:result.operationId};
     assert.equal((await run()).status,200);
+});
+
+test('status uses only the authenticated actor and pinned Demo, never signed bytes',async t=>{
+    const id=randomUUID();
+    let state='pending';
+    const db={async query(sql,args){
+        assert.match(sql,/^SELECT id,state/);
+        assert.ok(!sql.includes('raw'));
+        assert.deepEqual(args,['faucet:'+id,'11155420',config.fingerprint,'7']);
+        return {rows:state?[{id:'op',state,hash:'0xhash',units:'500000000',wallet:walletAddress}]:[]};
+    }};
+    stubModule(t,'../src/config/db',db);
+    stubModule(t,'../src/services/web3BridgeService',{});
+    stubModule(t,'../src/services/v6ChainBridge',{activeV6Config:()=>config});
+    const path=require.resolve('../src/controllers/admin/adminWeb3Controller');
+    delete require.cache[path];
+    const {mintTestStatus}=require(path);
+    const run=(role='admin')=>mintTestStatus({params:{requestId:id},user:{role,userId:7}},
+        {set(){},status(status){return {json:body=>({status,body})};}});
+    assert.equal((await run('user')).status,403);
+    assert.equal((await run()).status,202);
+    state='confirmed';
+    const result=await run();
+    assert.equal(result.status,200);
+    assert.equal(result.body.amount,'500.0');
+    assert.equal(result.body.walletAddress,walletAddress);
+    state='conflict';assert.equal((await run()).status,409);
+    state=null;assert.equal((await run()).status,404);
 });

@@ -366,7 +366,7 @@ async function mintMockUsdtV6(bridge, config, walletAddress, amountUnits, reques
       throw new Error('Emisión de prueba prohibida en esta red');
     }
     if (!await checkUserKYCV6(bridge.provider, config, walletAddress)) {
-      throw new Error('Se requiere KYC aprobado en RiskRegistry V6');
+      throw Object.assign(new Error('Se requiere KYC aprobado en RiskRegistry V6'),{status:400,code:'KYC_REQUIRED'});
     }
     if (!/^\d+(\.\d{1,6})?$/.test(String(amountUnits)) || parseUnits(String(amountUnits), 6) <= 0n || parseUnits(String(amountUnits), 6) > 5_000_000_000n) {
       throw new Error('Importe de prueba inválido');
@@ -375,7 +375,7 @@ async function mintMockUsdtV6(bridge, config, walletAddress, amountUnits, reques
     return await require('./durableRelayer').execute(bridge, usdt, 'mint', [walletAddress, parseUnits(String(amountUnits), 6)], {requestId,actor});
   } catch (error) {
     if ([400,409,503].includes(error.status) || error.code === '23505') throw error;
-    return { success: false, error: error.message };
+    throw Object.assign(new Error('No se pudo verificar la entrega en la red de prueba. Consulta la misma referencia.'),{status:503,code:'FAUCET_UNAVAILABLE'});
   }
 }
 

@@ -30,23 +30,42 @@ class ChainRpcProvider extends JsonRpcProvider{
  async _send(payload){
   // Restrict automatic failover to reads and identical raw signed transactions.
   const entries=Array.isArray(payload)?payload:[payload];
-  if(this.verificationOnly && entries.some(p=>!['eth_chainId','eth_blockNumber','eth_getCode','eth_call'].includes(p.method)))
+  if(this.verificationOnly && entries.some(p=>!['eth_chainId','eth_blockNumber','eth_getBlockByNumber','eth_getCode','eth_call'].includes(p.method)))
     throw new Error('El verificador V6 solo admite lecturas.');
   const permitted=entries.every(p=>/^(eth_(chainId|blockNumber|getBalance|getCode|getStorageAt|getTransactionCount|getBlockByNumber|getBlockByHash|getTransactionByHash|getTransactionReceipt|getLogs|call|estimateGas|gasPrice|maxPriorityFeePerGas|feeHistory|sendRawTransaction)|net_version)$/.test(p.method));
   let last;
+  const demoRead=this.expectedChain===11155420n && entries.every(p=>['eth_call','eth_getCode','eth_blockNumber','eth_chainId','eth_getTransactionReceipt','eth_getBlockByNumber'].includes(p.method));
+  const throttled=e=>e?.code===-32016 && !e.data && /exceeded its requests per second capacity/i.test(String(e.message));
   const first=Date.now()>=this.retryPrimaryAt?0:this.preferred;
   let attempts=permitted?this.urls.length:1;
   for(let offset=0;offset<attempts;offset++){
    const index=(first+offset)%this.urls.length,url=this.urls[index];
    try{
+    let limitedCheck;
     if(!this.checked.has(index)||Date.now()-this.checked.get(index)>30000){
      const check=await this.transport(url,{jsonrpc:'2.0',id:999999,method:'eth_chainId',params:[]});
-     if(check.error)throw makeError('No se pudo verificar la red.','SERVER_ERROR',{});
-     if(BigInt(check.result)!==this.expectedChain)throw makeError('La conexión apunta a otra red blockchain.','NETWORK_MISMATCH',{});
-     this.checked.set(index,Date.now());
+     if(demoRead && throttled(check.error))limitedCheck=check;
+     else {
+       if(check.error)throw makeError('No se pudo verificar la red.','SERVER_ERROR',{});
+       if(BigInt(check.result)!==this.expectedChain)throw makeError('La conexión apunta a otra red blockchain.','NETWORK_MISMATCH',{});
+       this.checked.set(index,Date.now());
+     }
     }
-    const data=await this.transport(url,payload);
+    const data=limitedCheck||await this.transport(url,payload);
     const results=Array.isArray(data)?data:[data];
+    // The Demo RPC also reports rate limits as -32016, a code some nodes use
+    // for execution errors. Never retry reverts, mixed errors or signed writes here.
+    const errors=results.filter(r=>r?.error).map(r=>r.error);
+    if(demoRead && errors.length && errors.every(throttled)){
+      if(offset+1<this.urls.length)throw makeError('Proveedor de lectura saturado.','SERVER_ERROR',{});
+      const backoff=offset+1-this.urls.length;
+      if(backoff<3){
+        await new Promise(resolve=>setTimeout(resolve,1100*(2**backoff)+Math.floor(Math.random()*250)));
+        attempts++;
+        continue;
+      }
+      throw makeError('Límite temporal de lecturas en la red de prueba.','RPC_RATE_LIMIT',{});
+    }
     if(this.verificationOnly && entries.length>1 &&
        (results.length!==entries.length || entries.some(p=>!results.some(r=>r?.id===p.id))))
       throw makeError('Respuesta RPC incompleta.','SERVER_ERROR',{});

@@ -452,9 +452,40 @@ async function executeMatching(req, res) {
  * POST /api/admin/web3/test/mint-test-tokens
  * Laboratorio: Mintea USDT de prueba para una billetera en entornos locales/testnet.
  */
+async function mintTestStatus(req,res) {
+    res.set('Cache-Control','no-store');
+    const id=req.params.requestId;
+    const missing=()=>res.status(404).json({success:false,message:'No se encontró la solicitud. Si acabas de enviarla, espera antes de consultar otra vez.'});
+    if(!['admin','superadmin'].includes(req.user?.role)||!req.user.userId) return res.status(403).json({success:false});
+    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id))return missing();
+    try {
+        const config=require('../../services/v6ChainBridge').activeV6Config();
+        if(config?.epoch!=='V6_DEMO'||String(config.chainId)!=='11155420') return missing();
+        // A status request never runs authorize/reconcile or returns signed bytes.
+        const {rows}=await pool.query(`SELECT id,state,steps->0->>'hash' AS hash,
+            payload->'faucet'->>'units' AS units,payload->'faucet'->>'wallet' AS wallet
+            FROM chain_operations WHERE request_key=$1 AND kind='mint' AND chain_id=$2
+              AND payload->>'fingerprint'=$3 AND payload->'faucet'->'actor'->>'id'=$4`,
+            ['faucet:'+id.toLowerCase(),config.chainId,config.fingerprint,String(req.user.userId)]);
+        const row=rows[0];
+        if(!row)return missing();
+        const confirmed=row.state==='confirmed' && Boolean(row.hash);
+        const pending=['pending','prepared'].includes(row.state);
+        const message=confirmed?'Entrega confirmada en la red de prueba.'
+            :row.state==='prepared'?'Preparando la entrega. Aún no se registró una firma.'
+            :pending?'Transacción firmada. Esperando confirmación de la red. No repitas el envío.'
+            :row.state==='failed'?'La red rechazó la entrega.':'La operación requiere revisión. Conserva la referencia.';
+        return res.status(confirmed?200:pending?202:409).json({success:confirmed,pending,accepted:pending,
+            state:row.state,operationId:row.id,txHash:row.hash||null,amount:require('ethers').formatUnits(row.units,6),
+            walletAddress:row.wallet,message});
+    } catch { return res.status(503).json({success:false,message:'No se pudo consultar la entrega. Conserva la referencia.'}); }
+}
+
 async function mintTestTokens(req, res) {
     const { walletAddress, amount, requestId } = req.body;
     const adminUser = req.user?.username || 'admin';
+    if(typeof requestId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId))
+        return res.status(400).json({success:false,message:'Actualiza el panel para generar una referencia válida.'});
 
     if (!isValidEthereumAddress(walletAddress)) {
         return res.status(400).json({ success: false, message: 'Dirección Ethereum inválida.' });
@@ -468,7 +499,19 @@ async function mintTestTokens(req, res) {
 
     try {
         if (!req.user?.username || !req.user.userId) return res.status(403).json({success:false,message:'Sesión administrativa requerida.'});
-        const result = await web3BridgeService.mintMockUsdt(walletAddress, parsedAmount, requestId, {id:req.user.userId,username:adminUser});
+        const work = web3BridgeService.mintMockUsdt(walletAddress, parsedAmount, requestId, {id:req.user.userId,username:adminUser});
+        let timer;
+        const waiting=Symbol('processing');
+        let result;
+        try {
+            result=await Promise.race([work,new Promise(resolve=>{timer=setTimeout(()=>resolve(waiting),6000);})]);
+        } finally { clearTimeout(timer); }
+        if(result===waiting) {
+            work.then(r=>{if(!r.success&&!r.pending)console.warn('[FAUCET] Revisión requerida',r.operationId||requestId);},
+                ()=>console.warn('[FAUCET] No se pudo completar la solicitud',requestId));
+            return res.status(202).json({success:false,pending:true,accepted:false,state:'processing',requestId,
+                message:'Se está comprobando la solicitud. Conserva la referencia y consulta el estado.'});
+        }
         if (result.pending) return res.status(202).json({...result,success:false,accepted:true});
         if (result.operationId && !result.success) return res.status(409).json(result);
         if (!result.success) {
@@ -480,6 +523,7 @@ async function mintTestTokens(req, res) {
         return res.status(200).json({
             success: true,
             message: `${parsedAmount} USDT de prueba transferidos a la billetera.`,
+            state:'confirmed',requestId,
             operationId: result.operationId,
             txHash: result.txHash
         });
@@ -534,5 +578,5 @@ module.exports = {
     getUserAudit,
     simulatePayment,
     executeMatching,
-    mintTestTokens
+    mintTestTokens, mintTestStatus
 };
