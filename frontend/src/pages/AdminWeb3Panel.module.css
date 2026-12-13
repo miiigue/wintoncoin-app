@@ -485,3 +485,48 @@
   from { transform: translateY(100%); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
+
+.faucetDialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(30rem, 92vw);
+  max-height: 88vh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: clamp(1rem, 5vw, 2rem);
+  background: #101c31;
+  color: #f1f5f9;
+  border: 1px solid #486485;
+  border-radius: 1.25rem;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1rem 5rem #0008;
+}
+.faucetDialog::backdrop { background: #020617cc; }
+.faucetDialog small { color: #7dd3fc; letter-spacing: .09em; font-weight: 700; }
+.faucetDialog h2 { margin: .5rem 0; line-height: 1.2; font-size: 1.6rem; }
+.faucetDialog progress { width: 100%; accent-color: #38bdf8; }
+.faucetDialog code {
+  display: block;
+  margin-top: .25rem;
+  color: #bae6fd;
+  font-size: .94rem;
+  user-select: all;
+}
+.faucetButtons { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
+.faucetButtons button {
+  flex: 1 0 auto;
+  background: #1d4ed8;
+  color: white;
+  border: 1px solid #60a5fa;
+  border-radius: .6rem;
+  font: inherit;
+  font-weight: 600;
+  padding: .7rem;
+  cursor: pointer;
+}
+.faucetButtons button:first-child:not(:only-child) { background: transparent; }
+.faucetButtons button:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
+.faucetLookup { display: grid; gap: .75rem; margin-top: 1.25rem; }

@@ -1,4 +1,4 @@
-import {submitFaucet} from '../modules/demoFaucet.js';
+import {LAST_FAUCET, prepareFaucet, submitFaucet} from '../modules/demoFaucet.js';
 /**
  * ============================================================================
  * [WINTONCOIN] - PANEL ADMINISTRATIVO WEB3 Y SMART CONTRACTS (AdminWeb3Panel.jsx)
@@ -11,7 +11,7 @@ import {submitFaucet} from '../modules/demoFaucet.js';
  * ============================================================================
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { getApiUrl } from '../modules/config.js';
 import ContractConfiguration from '../components/ContractConfiguration.jsx';
@@ -20,10 +20,60 @@ import Web3Readiness from '../components/Web3Readiness.jsx';
 import DemoInventoryPanel from '../components/admin/DemoInventoryPanel.jsx';
 import V6ModeActivation from '../components/V6ModeActivation.jsx';
 import V6EmergencyControl from '../components/V6EmergencyControl.jsx';
-import { lookupAdminIdentity } from '../modules/adminRequest.js';
+import { adminRequest, lookupAdminIdentity } from '../modules/adminRequest.js';
 import { administerContract, clearResolvedKyc } from '../modules/ownerWalletAdministration.js';
 import { confirmOwnerTransaction } from '../modules/ownerConfirmation.js';
 import styles from './AdminWeb3Panel.module.css';
+
+const faucetPath = 'test/mint-test-tokens';
+const faucetTitles = {
+  retry:'Confirmar reintento', identity:'Verificando destinatario…', confirm:'Confirmar entrega', sending:'Enviando solicitud…',
+  checking:'Consultando la entrega…', pending:'Entrega pendiente de confirmar',
+  confirmed:'Entrega confirmada', failed:'Solicitud rechazada', conflict:'Solicitud en revisión',
+  error:'No se pudo completar la consulta'
+};
+
+function FaucetDialog({view, onClose, onContinue, onReview}) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  const {phase, body, requestId, operationId, txHash, message} = view;
+  const closable = !['identity','sending'].includes(phase);
+  const busy = ['identity','sending','checking'].includes(phase);
+  return (
+    <dialog className={styles.faucetDialog} ref={dialog} aria-labelledby="faucet-title"
+      aria-describedby="faucet-details" onCancel={event => {event.preventDefault(); if (closable) onClose();}}>
+      <small>USDT DE PRUEBA · DEMO</small>
+      <div aria-live="polite" aria-atomic="true">
+        <h2 id="faucet-title">{faucetTitles[phase]}</h2>
+        {phase === 'checking' && <p>Consulta {view.attempt} de {view.total}. Se está verificando el estado sin repetir el envío.</p>}
+      </div>
+      {busy && <progress aria-label={faucetTitles[phase]} />}
+      <div id="faucet-details">
+        {body && <p><strong>{body.amount} USDT {body.username && 'para @' + body.username}</strong>
+          <code>{body.walletAddress}</code></p>}
+        {phase === 'confirm' && <p>Comprueba el destinatario y el importe. Los USDT de prueba carecen de valor real.</p>}
+        {phase === 'retry' && <p>Se volverá a consultar el estado antes de enviar la misma solicitud con la referencia original. Revisa el importe y la billetera.</p>}
+        {phase === 'checking' && <p>Puedes cerrar y consultar más tarde con esta referencia.</p>}
+        {message && <p>{message}</p>}
+        {['pending','conflict'].includes(phase) && <p>Conserva la referencia. Evita crear otra entrega mientras se verifica esta solicitud.</p>}
+        {requestId && <p>Referencia de solicitud<code>{requestId}</code></p>}
+        {operationId && <p>Operación<code>{operationId}</code></p>}
+        {txHash && <p>Transacción<code>{txHash}</code></p>}
+      </div>
+      {closable && <div className={styles.faucetButtons}>
+        <button type="button" onClick={onClose}>{['confirm','retry'].includes(phase) ? 'Cancelar' : 'Cerrar'}</button>
+        {phase === 'pending' && view.canRetry && <button type="button" onClick={onReview}>Revisar reintento</button>}
+        {phase === 'retry' && <button type="button" onClick={onContinue}>Confirmar reintento</button>}
+        {phase === 'confirm' && <button type="button" onClick={onContinue}>Confirmar entrega</button>}
+        {['pending','conflict'].includes(phase) && <button type="button" onClick={onContinue}>Consultar estado</button>}
+      </div>}
+    </dialog>
+  );
+}
 
 export default function AdminWeb3Panel() {
   const [activeTab, setActiveTab] = useState('directory'); // 'directory', 'governance', 'auditor', 'sandbox'
@@ -61,6 +111,11 @@ export default function AdminWeb3Panel() {
   // Form states - Sandbox / Laboratorio
   const [faucetWallet, setFaucetWallet] = useState('');
   const [faucetAmount, setFaucetAmount] = useState('500');
+
+  const [faucetView, setFaucetView] = useState(null);
+  const [reference, setReference] = useState(() => {
+    try { return localStorage.getItem(LAST_FAUCET) || ''; } catch { return ''; }
+  });
 
   const [simPayer, setSimPayer] = useState('');
   const [simPayee, setSimPayee] = useState('');
@@ -164,7 +219,6 @@ export default function AdminWeb3Panel() {
     if (!statusData || loadingStatus) { showToast('Espera una lectura confirmada del contrato.'); return; }
     if (actionLoading) return;
     const isKyc = endpoint === '/api/admin/web3/kyc';
-    const faucet = endpoint === '/api/admin/web3/test/mint-test-tokens';
     const API_URL = getApiUrl();
 
 
@@ -179,7 +233,6 @@ export default function AdminWeb3Panel() {
         const confirmHeader = endpoint === '/api/admin/web3/policy-credit-init'
           ? `Inicializar límite de compromiso RED por política oficial para @${identity.username} (ID #${identity.userId})\n(Sin crear excepción manual)`
           : isKyc ? `Preparar ${body.status ? 'aprobación' : 'revocación'} de KYC de @${identity.username}`
-          : faucet ? `Solicitar o reanudar la entrega de ${body.amount} USDT de prueba a @${identity.username}`
           : `Confirmar cambio para @${identity.username}`;
         if (!window.confirm(`${confirmHeader}\nBilletera asociada: ${identity.walletAddress}`)) {
           if (isKyc) setKycFeedback('Cambio cancelado antes de solicitar firma.');
@@ -221,7 +274,6 @@ export default function AdminWeb3Panel() {
         const response = await fetch(`${API_URL}${endpoint}`, {
         method: 'POST',
         credentials: 'include',
-        ...(faucet ? {signal:AbortSignal.timeout(30000)} : {}),
         headers: {
           'Content-Type': 'application/json',
         },
@@ -229,11 +281,7 @@ export default function AdminWeb3Panel() {
         });
         return {res:response, data:await response.json()};
       };
-      const {res,data} = faucet ? await submitFaucet(body,send) : await send(body);
-      if (faucet && res.status===202) {
-        showToast('Entrega pendiente. Reanuda con el mismo usuario e importe en este navegador. Referencia ' + data.operationId);
-        return data;
-      }
+      const {res,data} = await send(body);
       if (res.status===202 && data.accepted) {showToast('Operación registrada. Referencia: '+data.operationId+'. Se confirmará automáticamente.');return data;}
       if (!res.ok || data.success !== true) {
         if (res.status === 401) { window.location.assign('/admin.html'); return; }
@@ -253,9 +301,7 @@ export default function AdminWeb3Panel() {
           setRecoveryHash('');
         }
       }
-      showToast(faucet && ['TimeoutError','TypeError','SyntaxError'].includes(err.name)
-        ? 'Sin confirmación. Reanuda con el mismo usuario e importe en este navegador para conservar la referencia.'
-        : `❌ ${err.message}`);
+      showToast('❌ ' + err.message);
     } finally {
       setActiveAction('');
     }
@@ -364,14 +410,56 @@ export default function AdminWeb3Panel() {
   };
 
   // 7. Sandbox: Faucet USDT
-  const handleMintFaucet = (e) => {
+  const faucetController = useRef(null);
+  useEffect(() => () => faucetController.current?.abort(), []);
+  const closeFaucet = () => {
+    faucetController.current?.abort();
+    setFaucetView(null);
+  };
+  const runFaucet = async intent => {
+    const controller = new AbortController();
+    faucetController.current = controller;
+    setActiveAction(faucetPath);
+    const update = result => {
+      if (controller.signal.aborted) return;
+      if (result.requestId) setReference(result.requestId);
+      setFaucetView({...intent, ...result});
+    };
+    try {
+      const result = await submitFaucet(intent, {
+        send: payload => adminRequest(faucetPath, {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+        }, 'El envío'),
+        lookup: id => adminRequest(faucetPath + '/' + encodeURIComponent(id), {method:'GET'}, 'La consulta', 6),
+        signal: controller.signal, progress: update
+      });
+      update(result);
+      if (result.phase === 'confirmed') {
+        setAuditResult(null);
+        fetchStatus();
+      }
+    } catch (error) {
+      update({phase:'error', message:error.message});
+    } finally {
+      setActiveAction('');
+    }
+  };
+
+  const handleMintFaucet = async e => {
     e.preventDefault();
-    if (!faucetWallet || !faucetAmount) return;
-    executeAdminPost(
-      '/api/admin/web3/test/mint-test-tokens',
-      { username: faucetWallet, amount: faucetAmount },
-      `${faucetAmount} USDT transferidos a ${faucetWallet.slice(0, 8)}...`
-    );
+    if (actionLoading || !statusData || loadingStatus) return;
+    setActiveAction(faucetPath);
+    setFaucetView({phase:'identity'});
+    try {
+      const {username, userId, walletAddress} = await lookupAdminIdentity(faucetWallet.trim());
+      const intent = prepareFaucet({username, userId, walletAddress, amount:faucetAmount});
+      if (intent.requestId) return await runFaucet(intent);
+      setFaucetView({...intent, phase:'confirm'});
+    } catch (error) {
+      setFaucetView({phase:'error', message:error.message});
+    } finally {
+      setActiveAction('');
+    }
   };
 
   // 8. Sandbox: Simular Pago Marketplace
@@ -459,6 +547,9 @@ export default function AdminWeb3Panel() {
 
   return (
     <div className={styles.panelContainer}>
+      {faucetView && <FaucetDialog view={faucetView} onClose={closeFaucet}
+        onReview={() => setFaucetView({...faucetView, phase:'retry'})}
+        onContinue={() => runFaucet(faucetView)} />}
       {/* Header Principal */}
       <div className={styles.headerSection}>
         <div className={styles.headerTitleGroup}>
@@ -1096,8 +1187,17 @@ export default function AdminWeb3Panel() {
                 />
               </div>
               <button type="submit" disabled={actionLoading || loadingStatus || !statusData} className={styles.submitBtn}>
-                {activeAction === '/api/admin/web3/test/mint-test-tokens' ? 'Enviando...' : 'Transferir USDT de Prueba'}
+                {activeAction === faucetPath ? 'Verificando…' : 'Revisar entrega de USDT'}
               </button>
+            </form>
+            <form className={styles.faucetLookup} onSubmit={e => {
+              e.preventDefault();
+              if (!actionLoading) runFaucet({requestId:reference.trim()});
+            }}>
+              <label className={styles.formLabel} htmlFor="faucet-reference">Consultar una entrega sin volver a enviar</label>
+              <input id="faucet-reference" className={styles.formInput} required value={reference}
+                placeholder="Referencia de solicitud (UUID)" onChange={e => setReference(e.target.value)} />
+              <button className={styles.submitBtn} disabled={actionLoading || !reference.trim()}>Consultar estado</button>
             </form>
           </div>
 
