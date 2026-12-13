@@ -31,7 +31,7 @@ describe('panel de pausa V5 desde la billetera propietaria', () => {
     });
 
     test('registra preparación y confirmación sin almacenar claves privadas', () => {
-        expect(routes).toContain("eventType:'web3.owner_operation.prepared'");
+        expect(routes).toMatch(/eventType:\s*result\.preview\s*\?\s*'web3\.owner_operation\.preview'\s*:\s*'web3\.owner_operation\.prepared'/);
         expect(routes).toContain("'web3.owner_operation.confirmed'");
         expect(routes).toContain("'web3.owner_operation.pending'");
         expect(routes).not.toContain('privateKey');
