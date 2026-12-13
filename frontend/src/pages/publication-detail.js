@@ -23,6 +23,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const donationKey=recoveryKey+':donation';
     let recoveringPayment=false;
     let preparingPayment=false;
+    let cancellingPurchase=false;
+    let recoveryNotice='';
     let recoveryTimer=null;
     const recipientKey=recoveryKey+':recipient';
     function scheduleRecovery(){
@@ -31,6 +33,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function clearRecovery(){
         clearTimeout(recoveryTimer);
+        const id=sessionStorage.getItem(recoveryKey);
+        if(id)sessionStorage.removeItem('winton-marketplace-submitted:'+id);
+        recoveryNotice='';
         sessionStorage.removeItem(recoveryKey);
         sessionStorage.removeItem(recipientKey);
         sessionStorage.removeItem(donationKey);
@@ -40,18 +45,23 @@ document.addEventListener('DOMContentLoaded', () => {
         const id=sessionStorage.getItem(recoveryKey);
         const recipient=sessionStorage.getItem(recipientKey);
         document.querySelectorAll('button[data-action="confirm-payment"], button[data-sale-payment]').forEach(button=>{
-            button.disabled=recoveringPayment||preparingPayment;
+            button.disabled=recoveringPayment||preparingPayment||cancellingPurchase;
             button.setAttribute('aria-busy',String(button.disabled));
             button.textContent=recoveringPayment?'Consultando pago…':preparingPayment?'Preparando pago…':id?'Consultar pago pendiente':button.hasAttribute('data-sale-payment')?'Ya recibí mi compra · Revisar pago':'Confirmar Pago';
             button.title=id?(recipient?'Hay un pago pendiente para @'+recipient+'. Consulta su estado antes de iniciar otro.':'Hay un pago anterior pendiente. Consulta su estado antes de iniciar otro.') : '';
             button.classList.toggle('confirming-state',Boolean(id));
         });
         document.querySelectorAll('[data-sale-payment-status]').forEach(note=>{
-            note.textContent=recoveringPayment?'Estamos consultando tu pago. No necesitas volver a autorizarlo.':preparingPayment?'Estamos preparando el resumen para que revises el importe antes de autorizar.':id?'Tu compra tiene un pago pendiente de resolver. Consulta su estado; todavía no lo damos por completado.':'Tu compra está aprobada. Cuando recibas el producto o servicio, revisa el pago y autorízalo con tu dispositivo.';
+            note.textContent=cancellingPurchase?'Comprobando si la compra se puede cancelar…':recoveringPayment?'Estamos consultando tu pago. No necesitas volver a autorizarlo.':preparingPayment?'Estamos preparando el resumen para que revises el importe antes de autorizar.':id?(recoveryNotice||'Tu compra tiene un pago pendiente. Consulta su estado antes de volver a autorizar.'):'Tu compra está aprobada. Cuando recibas el producto o servicio, revisa el pago y autorízalo con tu dispositivo.';
         });
-        if(window.currentPublication?.is_sell_post)document.querySelectorAll('button[data-action="desist"]').forEach(button=>{button.disabled=Boolean(id)||recoveringPayment||preparingPayment;button.title=id?'Primero debe resolverse el pago pendiente.':'';});
+        if(window.currentPublication?.is_sell_post)document.querySelectorAll('button[data-action="desist"]').forEach(button=>{
+            button.disabled=cancellingPurchase||preparingPayment;
+            button.setAttribute('aria-busy',String(cancellingPurchase));
+            button.title=id?'Se comprobará si aún puedes cancelar esta compra.':'';
+        });
     }
     async function recoverPayment(manual=false){
+        if(cancellingPurchase)return false;
         const id=sessionStorage.getItem(recoveryKey);
         if(!id){updatePendingPaymentUI();return true;}
         if(recoveringPayment){
@@ -62,11 +72,20 @@ document.addEventListener('DOMContentLoaded', () => {
         recoveringPayment=true;updatePendingPaymentUI();
         try{
             let result=await operationRequest('/marketplace/'+id);
+            if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
             if(result.authorization){
-                if(!manual){if(sessionStorage.getItem('winton-marketplace-submitted:'+id))scheduleRecovery();return false;} // No background signature prompts.
+                const submitted=sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true';
+                recoveryNotice=submitted&&!result.canRetryAuthorization?'Estamos verificando el envío anterior. Conservamos la referencia del pago. No vuelvas a firmar.':'Puedes revisar el resumen del pago o solicitar la cancelación de la compra.';
+                if(!manual){if(submitted)scheduleRecovery();return false;} // No background signature prompts.
                 const recipient=sessionStorage.getItem(recipientKey);
-                result=await authorizeMarketplace(id,{recipient});
-                if(!result){if(sessionStorage.getItem('winton-marketplace-submitted:'+id))scheduleRecovery();return false;} // Closing keeps the operation available to resume.
+                result=await authorizeMarketplace(id,{recipient,quote:result});
+                if(!result){
+                    if(sessionStorage.getItem('winton-marketplace-submitted:'+id)){
+                        recoveryNotice='Comprobando el envío anterior. No vuelvas a firmar.';
+                        scheduleRecovery();
+                    }
+                    return false;
+                }
             }
             if(result.settled){
                 clearRecovery();
@@ -76,6 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if(result.state==='expired'&&result.canRenew===true){
                 clearRecovery();
+                if(result.cancelled){await initializePage();if(manual)showCustomAlert('La compra se canceló sin enviar el pago.');return false;}
                 if(manual)showCustomAlert(result.message||'El resumen venció sin enviarse. Puedes preparar uno nuevo.');
                 return true;
             }
@@ -84,13 +104,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 showCustomAlert((result.message||'El pago no se completó.')+' Referencia: '+id);
                 return false;
             }
-            if(result.state==='conflict'){
+            if(result.state==='conflict'||result.state==='abandoned'){
+                recoveryNotice='El pago requiere revisión. Conserva la referencia '+id+'.';
                 if(manual)showCustomAlert((result.message||'El pago requiere revisión.')+' Referencia: '+id);
                 return false;
             }
-            if(manual)showCustomAlert((result.message||'El pago anterior sigue pendiente de confirmación.')+' Referencia: '+id);
+            recoveryNotice=result.message||'El pago anterior sigue pendiente de confirmación.';
+            if(manual)showCustomAlert(recoveryNotice+' Referencia: '+id);
             scheduleRecovery();return false;
         }catch(error){
+            if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
+            recoveryNotice='No pudimos consultar el estado del pago. Conservamos tu referencia y volveremos a consultar.';
             if(manual)showCustomAlert((error.message||'No se pudo consultar el pago.')+' Conservamos su referencia. Puedes volver a consultar; no necesitas enviarlo otra vez.');
             scheduleRecovery();return false;
         }finally{recoveringPayment=false;updatePendingPaymentUI();}
@@ -98,7 +122,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(()=>recoverPayment(false),800);
     function isVirtualPayment(){return window.currentPublication?.is_booster_task===true || [true,'true'].includes(window.currentPlatformSettings?.pre_launch_mode_enabled);}
     async function payWithConsent(endpoint,body,amount,payee){
-        if(preparingPayment)return;
+        if(preparingPayment||cancellingPurchase)return;
         if(isVirtualPayment())return fetchFromServer(endpoint,'POST',body);
         if(sessionStorage.getItem(recoveryKey)&&await recoverPayment(true)!==true)return;
         preparingPayment=true;updatePendingPaymentUI();
@@ -1165,14 +1189,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 return;
             case 'desist': {
-                if(window.currentPublication?.is_sell_post&&sessionStorage.getItem(recoveryKey)){showCustomAlert('Primero consulta el pago pendiente antes de cancelar la compra.');return;}
+                if(cancellingPurchase)return;
                 const isPending = button && button.textContent.toLowerCase().includes('solicitud');
-                const confirmMsg = window.currentPublication?.is_sell_post ? '¿Deseas cancelar esta compra? Se cancelará tu solicitud, no un pago ya enviado.' : isPending
+                const confirmMsg = window.currentPublication?.is_sell_post ? '¿Deseas cancelar esta compra? El servidor comprobará si aún es posible. Un pago ya enviado no se puede cancelar desde aquí.' : isPending
                     ? '¿Deseas retirar tu solicitud para esta tarea? Tu postulación será eliminada y el cupo quedará libre para otros postulantes.'
                     : '¿Deseas abandonar esta tarea? Tu participación se cancelará y el cupo se liberará de inmediato para otros ayudantes.';
                 showCustomConfirm(confirmMsg, async () => {
-                    await fetchFromServer(`/publications/${publicationId}/desist`, 'POST', { acceptorUsername: storedUsername });
-                    window.location.reload();
+                    if(cancellingPurchase)return;
+                    cancellingPurchase=true;
+                    clearTimeout(recoveryTimer);
+                    updatePendingPaymentUI();
+                    try{
+                        await fetchFromServer(`/publications/${publicationId}/desist`, 'POST', { acceptorUsername: storedUsername });
+                    }finally{
+                        cancellingPurchase=false;
+                        if(sessionStorage.getItem(recoveryKey))scheduleRecovery();
+                        updatePendingPaymentUI();
+                    }
                 });
                 return;
             }
@@ -1432,6 +1465,7 @@ Puedes ver los detalles aquí:`;
 
     // --- Generic Server Request ---
     async function fetchFromServer(endpoint, method = 'POST', body = null) {
+        const cancellingSale=endpoint===`/publications/${publicationId}/desist`&&window.currentPublication?.is_sell_post;
         try {
             const headers = { 'Content-Type': 'application/json' };
             if (storedToken) {
@@ -1444,9 +1478,13 @@ Puedes ver los detalles aquí:`;
             if (body) {
                 options.body = JSON.stringify(body);
             }
-            const response = await fetch(`${API_URL}${endpoint}`, options);
-
-            const responseText = await response.text();
+            const controller=new AbortController();
+            const timer=cancellingSale?setTimeout(()=>controller.abort(),20000):null;
+            let response,responseText;
+            try {
+                response=await fetch(`${API_URL}${endpoint}`, {...options,signal:controller.signal});
+                responseText=await response.text();
+            }finally{if(timer!==null)clearTimeout(timer);}
             let result;
 
             try {
@@ -1458,6 +1496,12 @@ Puedes ver los detalles aquí:`;
             }
 
             if(result.code==='PAYMENT_PENDING'){
+                if(cancellingSale){
+                    if(result.operationId&&!sessionStorage.getItem(recoveryKey))sessionStorage.setItem(recoveryKey,result.operationId);
+                    recoveryNotice=result.message||'No se pudo cancelar porque hay un pago en curso. Consulta su estado sin repetir la firma.';
+                    showCustomAlert(recoveryNotice);
+                    return null;
+                }
                 sessionStorage.setItem(recoveryKey,result.operationId);
                 const recipient=body?.workerUsername||window.currentPublication?.author_username;
                 if(recipient)sessionStorage.setItem(recipientKey,recipient);
@@ -1506,6 +1550,13 @@ Puedes ver los detalles aquí:`;
                 throw new Error(result.message);
             }
 
+            if(cancellingSale){
+                if(response.status!==200||result.success===false){
+                    showCustomAlert(result.message||'No se confirmó la cancelación. Consulta el estado de la compra.');
+                    return null;
+                }
+                clearRecovery();
+            }
             if (result.message) {
                 showCustomAlert(result.message);
             }
@@ -1514,6 +1565,7 @@ Puedes ver los detalles aquí:`;
             return result;
 
         } catch (error) {
+            if(cancellingSale&&(error.name==='AbortError'||error instanceof TypeError))showCustomAlert('No se pudo confirmar la cancelación. Actualiza la compra antes de intentarlo otra vez.');
             console.error(`Error en fetchFromServer (${endpoint}):`, error);
             return null;
         }

@@ -4,7 +4,23 @@ const deployment=require('./marketplaceDeployment');
 const v6=require('./marketplacePaymentV6');
 const {ChainOperationStore,locked,publicResult,error}=require('./chainOperationStore');
 const {confirmedReceipt}=require('./chainConfirmation');
-const {signStep}=require('./chainSigning');
+const {canRenewUnsentPayment}=require('./marketplaceExpiry');
+const signerKey=row=>'signer:'+row.chain_id+':'+row.sender;
+// El gate operativo de Demo ya ejecutó validateV6Demo contra el manifiesto fijado.
+function verifiedDemo(gate,config){
+ return config.epoch==='V6_DEMO' && gate?.epoch===config.epoch && gate.enabled===true &&
+  gate.indexerReady===true && gate.fingerprint===config.fingerprint && !!config.fingerprint;
+}
+const simulationErrors=new Map(Object.entries({
+ InvalidSignature:'La cuenta no validó la firma. Revisa tu método de acceso.',
+ InsufficientCapacity:'El límite disponible no cubre el compromiso RED de este pago.',
+ InsufficientBlue:'Tu saldo BLUE cambió. Revisa el saldo antes de volver a autorizar.',
+ KycNotVerified:'Ambas cuentas deben tener la identidad verificada.',
+ OverdueCommitments:'Tienes compromisos vencidos pendientes.',
+ AuthorizationExpired:'El resumen venció. Vuelve a solicitarlo desde la publicación.',
+ AuthorizationStateChanged:'Tu saldo o las condiciones cambiaron. Necesitas un resumen actualizado.',
+ InvalidNonce:'La autorización quedó desactualizada. Necesitas un nuevo resumen.'
+}).map(([name,message])=>[hash(name+'()').slice(0,10),message]));
 const {randomUUID}=require('crypto');
 const safeExecution=require('./safeExecution');
 const safePolicy=require('./safeAccountPolicy');
@@ -26,6 +42,9 @@ const {assertTreasuryReady}=require('./marketplacePreflight');
 const mixedTypes={MixedPayment:['payer:address','payee:address','amount:uint256','feeBps:uint256','blueAmount:uint256','redAmount:uint256','duration:uint256','nonce:uint256','deadline:uint256','agreementHash:bytes32','payerStateHash:bytes32'].map(s=>{const [name,type]=s.split(':');return {name,type};})};
 const uuid=s=>/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(s||'');
 
+function expiredPayment(row){
+ return {...publicResult(row),state:'expired',authorization:null,success:false,requiresSignature:false,settled:false,canRetryAuthorization:false,canRenew:true,message:'El resumen venció sin registrar un envío. Vuelve a confirmar el pago desde la publicación para revisar un resumen actualizado.'};
+}
 class MarketplacePayments {
  constructor(pool,rpc=deployment.provider(),config=deployment.configuration(),options={}) {
   this.pool=pool;this.rpc=rpc;this.config=config;this.options=options;
@@ -46,7 +65,7 @@ class MarketplacePayments {
   return {feeBps:String(await c.commissionBps()),durationSeconds:String(await c.COMMITMENT_DURATION())};
  }
  async begin(client,p,pin) {
-  await require('./economicWriteGate').assertOperational({pool:this.pool,config:this.config,operation:'marketplace_begin'});
+  const gate=await require('./economicWriteGate').assertOperational({pool:this.pool,config:this.config,operation:'marketplace_begin'});
   if(!/^[1-9]\d*$/.test(String(p.publicationId))||!/^\d{1,12}(\.\d{1,6})?$/.test(String(p.amount)))throw error('Publicación o importe inválido.',400);
   if(p.acceptanceId&&!/^[1-9]\d*$/.test(String(p.acceptanceId)))throw error('Participación inválida.',400);
   const publicationSnapshot=(await client.query('SELECT * FROM publications WHERE id=$1 FOR UPDATE',[p.publicationId])).rows[0];
@@ -72,10 +91,18 @@ class MarketplacePayments {
   {
    const previous=(await this.journalPool.query("SELECT * FROM chain_operations WHERE request_key=$1 OR (kind='marketplace' AND payload->>'paymentKey'=$1) ORDER BY created_at DESC LIMIT 1",[key])).rows[0];
    let row=previous;
-   // A failed preflight/PIN never reserves a sale. No signed step exists in
-   // this state, so the next validated attempt may replace that preparation.
-   if(row?.state==='prepared'&&row.steps.length===0&&(!row.payload.authorization||Number(row.payload.authorization.deadline)<Math.floor(Date.now()/1000))){
-    row=(await this.journalPool.query('UPDATE chain_operations SET payload=$2,sender=$3,resource_key=$4,updated_at=NOW() WHERE id=$1 RETURNING *',[row.id,JSON.stringify(payload),signer.address.toLowerCase(),'payment:'+payload.payerWallet])).rows[0];
+   if(row?.state==='abandoned')throw error('La compra fue cancelada. Vuelve a la publicación.',409);
+   if(row?.state==='prepared'&&row.steps.length===0&&(!row.payload.authorization||
+      canRenewUnsentPayment(row,(await this.rpc.getBlock('latest'))?.timestamp,false))){
+    // La publicación ya está bloqueada. pg_try_advisory_lock nunca espera al firmante.
+    row=await locked(this.journalPool,signerKey(row),async db=>{
+     const updated=await db.query(`UPDATE chain_operations SET payload=$2,sender=$3,resource_key=$4,updated_at=NOW()
+      WHERE id=$1 AND state='prepared' AND steps='[]'::jsonb AND payload=$5::jsonb
+      AND NOT EXISTS (SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1)
+      RETURNING *`,[row.id,JSON.stringify(payload),signer.address.toLowerCase(),'payment:'+payload.payerWallet,JSON.stringify(row.payload)]);
+     if(!updated.rowCount)throw error('El pago cambió. Consulta su estado.',409);
+     return updated.rows[0];
+    });
    }
    if(row) {
     for(const field of ['payerId','payeeId','amount','publicationId','acceptanceId','category'])if(row.payload[field]!==payload[field])throw error('Esta publicación ya tiene otro pago registrado; consulta su estado.',409);
@@ -91,11 +118,11 @@ class MarketplacePayments {
     row=await this.store.prepare({key:previous?key+':retry:'+randomUUID():key,chainId:this.config.chainId,sender:signer.address,resource:'payment:'+payload.payerWallet,kind:'marketplace',payload});
    }
    if(row.state==='prepared'&&!row.payload.authorization && deployment.isV6Epoch(payload.epoch)) {
-    await deployment.validate(this.rpc,this.config);
+    if(!verifiedDemo(gate,this.config))await deployment.validate(this.rpc,this.config);
     const q=await v6.quotePayment(this.rpc,this.config.contracts,payload.payerWallet,amount);
     if(String(q.feeBps)!==String(p.expectedFeeBps))throw error('La comisión cambió. Revisa el pago.',409);
     const authorization={payer:payload.payerWallet,payee:payload.payeeWallet,amount:String(amount),feeBps:String(q.feeBps),blueAmount:String(q.blueAmount),redAmount:String(q.redAmount),duration:String(q.duration),nonce:String(q.nonce),deadline:q.block.timestamp+900,agreementHash:hash(key),payerStateHash:q.payerStateHash};
-    await this.journalPool.query('UPDATE chain_operations SET payload=payload||$2::jsonb WHERE id=$1',[row.id,JSON.stringify({authorization})]);
+    await this.saveAuthorization(row,authorization);
    } else if(row.state==='prepared'&&!row.payload.authorization) {
     await deployment.validate(this.rpc,this.config);
     const core=new Contract(payload.core,abi,this.rpc);
@@ -105,7 +132,7 @@ class MarketplacePayments {
     const quote=await core.quoteMixedPayment(payload.payerWallet,amount);
     if(quote.fee!==amount*feeBps/10000n)throw error('Las condiciones cambiaron. Solicita un nuevo resumen.',409);
     const authorization={payer:payload.payerWallet,payee:payload.payeeWallet,amount:amount.toString(),feeBps:feeBps.toString(),blueAmount:quote.blueAmount.toString(),redAmount:quote.redAmount.toString(),duration:quote.duration.toString(),nonce:nonce.toString(),deadline:block.timestamp+900,agreementHash:hash(key),payerStateHash};
-    await this.journalPool.query('UPDATE chain_operations SET payload=payload||$2::jsonb WHERE id=$1',[row.id,JSON.stringify({authorization})]);
+    await this.saveAuthorization(row,authorization);
    }
    const result=await this.status(payer.id,row.id);
    // Always unwind the caller's transaction. Only the receipt projector below
@@ -113,14 +140,27 @@ class MarketplacePayments {
    throw Object.assign(error(result.message,409),{code:result.settled?'PAYMENT_SETTLED':'PAYMENT_PENDING',operationId:row.id,state:result.state});
   }
  }
+ async saveAuthorization(row,authorization){
+  const result=await this.journalPool.query(`UPDATE chain_operations SET payload=payload||$2::jsonb
+   WHERE id=$1 AND state='prepared' AND steps='[]'::jsonb AND payload=$3::jsonb`,
+   [row.id,JSON.stringify({authorization}),JSON.stringify(row.payload)]);
+  if(result.rowCount!==1)throw error('El pago cambió. Consulta su estado.',409);
+ }
  async authorize(userId,operationId,signature) {
-  await require('./economicWriteGate').assertOperational({pool:this.pool,config:this.config,operation:'marketplace_authorize'});
+  // En Demo, store.authorize verifica el despliegue y el gate bajo el lock del firmante.
+  const demo=this.config.epoch==='V6_DEMO'&&String(this.config.chainId)==='11155420';
+  if(!demo)await require('./economicWriteGate').assertOperational({pool:this.pool,config:this.config,operation:'marketplace_authorize'});
   const row=await this.store.get(operationId);
   if(row.kind!=='marketplace'||row.payload.payerId!==userId)throw error('Pago no encontrado.',404);
   if(typeof signature!=='string'||!/^0x(?:[0-9a-f]{2}){65,16384}$/i.test(signature))throw error('Autorización inválida.',400);
   await this.store.authorize(operationId,null,async fresh=>{
    const p=fresh.payload;
-   await deployment.validate(this.rpc,this.config);
+   if(fresh.kind!=='marketplace'||p.payerId!==userId||!p.authorization||fresh.steps.length!==0||
+      fresh.sender!==row.sender||!require('util').isDeepStrictEqual(p.authorization,row.payload.authorization))
+    throw error('La autorización cambió. Revisa nuevamente el resumen.',409);
+   if(!demo)await deployment.validate(this.rpc,this.config);
+   else if(p.epoch!==this.config.epoch||p.fingerprint!==this.config.fingerprint||!p.fingerprint||
+           String(fresh.chain_id)!==String(this.config.chainId))throw error('El despliegue del pago cambió.',409);
    const a=await safeExecution.account(this.pool,userId,this.config.chainId);
    if(a.address!==p.payerWallet||p.fingerprint!==this.config.fingerprint)throw error('La cuenta o el despliegue cambió.');
    if(!deployment.isV6Epoch(p.epoch))await assertTreasuryReady(new Contract(p.core,abi,this.rpc),p.authorization.amount,p.authorization.feeBps);
@@ -133,7 +173,15 @@ class MarketplacePayments {
      const participants=(await client.query('SELECT account_status FROM users WHERE id IN ($1,$2)',[p.payerId,p.payeeId])).rows;
      if(participants.length!==2||participants.some(u=>u.account_status!=='active'))throw error('Participante no habilitado.',403);
      const call=deployment.isV6Epoch(p.epoch)?v6.paymentCall(this.config.contracts,p.authorization,signature):{to:p.core,value:'0',data:new Interface(abi).encodeFunctionData('processAuthorizedMixedPayment',[p.authorization,signature]),label:'Pago autorizado por el usuario'};
-     await this.rpc.call({...call,from:safeExecution.relayer().address});
+     const from=safeExecution.relayer().address;
+     try {await this.rpc.call({...call,from});}
+     catch(err){
+      if(!deployment.isV6Epoch(p.epoch)||err.code!=='CALL_EXCEPTION')throw err;
+      const selector=typeof err.data==='string'?err.data.slice(0,10):'';
+      const reason=simulationErrors.get(selector);
+      console.warn('[MARKETPLACE] Simulación rechazada',{operationId,selector:reason?selector:'unknown'});
+      throw error((reason||'El contrato rechazó la simulación de este pago.')+' No se envió este intento.',409);
+     }
      const step=await safeExecution.sponsoredStep(this.journalPool,this.rpc,this.config.chainId,userId,fresh,call);
      await client.query('COMMIT');return [step];
     }catch(e){await client.query('ROLLBACK');throw e;}
@@ -145,13 +193,29 @@ class MarketplacePayments {
   const row=await this.store.get(operationId);
   if(row.kind!=='marketplace'||row.payload.payerId!==userId)throw error('Pago no encontrado.',404);
   const settled=(await this.journalPool.query('SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1',[row.id])).rowCount>0;
+  if(row.state==='abandoned'&&row.error_code==='CANCELLED_UNSENT'&&row.steps.length===0&&!settled)
+   return {...publicResult(row),state:'expired',authorization:null,success:false,settled:false,canRenew:true,cancelled:true,message:'La compra fue cancelada sin envío. Vuelve a la publicación.'};
+  if(row.state==='prepared'&&deployment.isV6Epoch(row.payload.epoch)){
+   if(row.payload.fingerprint!==this.config.fingerprint)throw error('El despliegue del pago cambió.');
+   const waiting={...publicResult(row),authorization:null,requiresSignature:false,canRetryAuthorization:false,success:false,settled:false,message:'Estamos comprobando la autorización. Consulta este mismo pago.'};
+   if(row.steps.length!==0||!row.payload.authorization||settled)return waiting;
+   const block=await this.rpc.getBlock('latest');
+   if(!Number.isSafeInteger(block?.timestamp)||block.timestamp<=0||!Number.isSafeInteger(Number(row.payload.authorization.deadline))||Number(row.payload.authorization.deadline)<=0)return waiting;
+   // Verificar el estado tras la lectura RPC y bajo el mismo lock de authorize().
+   try {
+    return await locked(this.journalPool,signerKey(row),async db=>{
+     const check=await db.query(`SELECT 1 FROM chain_operations WHERE id=$1 AND state='prepared'
+      AND steps='[]'::jsonb AND payload=$2::jsonb AND sender=$3
+      AND NOT EXISTS (SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1)`,[row.id,JSON.stringify(row.payload),row.sender]);
+     if(!check.rowCount)return waiting;
+     if(canRenewUnsentPayment(row,block.timestamp,settled))return expiredPayment(row);
+     return {...publicResult(row),authorization:v6.paymentRequest(this.config.contracts,row.payload.authorization),canRetryAuthorization:true,success:false,settled:false,message:'Revisa y autoriza el pago V6 en tu dispositivo.'};
+    });
+   }catch(err){if(err.code==='SIGNER_LOCK_BUSY')return waiting;throw err;}
+  }
   if(row.state==='prepared'&&row.steps.length===0&&row.payload.authorization&&!settled){
    const block=await this.rpc.getBlock('latest');
-   if(require('./marketplaceExpiry').canRenewUnsentPayment(row,block?.timestamp,settled))return {...publicResult(row),state:'expired',authorization:null,success:false,settled:false,canRenew:true,message:'El resumen de este pago venció sin registrar un envío. Vuelve a pulsar Confirmar pago en la publicación para revisar un resumen actualizado y autorizarlo.'};
-  }
-  if(row.state==='prepared'&&row.payload.authorization&&deployment.isV6Epoch(row.payload.epoch)){
-   if(row.payload.fingerprint!==this.config.fingerprint)throw error('El despliegue del pago cambió.');
-   return {...publicResult(row),authorization:v6.paymentRequest(this.config.contracts,row.payload.authorization),success:false,settled:false,message:'Revisa y autoriza el pago V6 en tu dispositivo.'};
+   if(canRenewUnsentPayment(row,block?.timestamp,settled))return expiredPayment(row);
   }
   if(row.state==='prepared'&&row.payload.authorization)await assertTreasuryReady(new Contract(row.payload.core,abi,this.rpc),row.payload.authorization.amount,row.payload.authorization.feeBps);
   return {...publicResult(row),authorization:row.state==='prepared'?{domain:{name:'WintonCore',version:'5',chainId:this.config.chainId,verifyingContract:row.payload.core},types:mixedTypes,primaryType:'MixedPayment',message:row.payload.authorization}:null,success:settled,settled,message:settled?'Pago confirmado y registrado.':row.state==='failed'?'El contrato rechazó este intento. Puedes abrir el resumen y autorizar otro intento en tu dispositivo.':row.state==='conflict'?'El pago necesita revisión. Conserva esta referencia; no se enviará un pago nuevo automáticamente.':'Pago registrado. Espera la confirmación y actualización de la publicación; no repitas el pago.'};

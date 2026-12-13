@@ -1311,6 +1311,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
     // Ruta para que un trabajador/ayudante desista de una tarea o solicitud
     router.post('/publications/:id/desist', requireAcceptedLegalByUsernameField(['acceptorUsername']), async (req, res) => {
         const { id } = req.params;
+        if (!/^[1-9]\d*$/.test(id)) return res.status(400).json({message:'Identificador de publicación inválido.'});
         const { acceptorUsername } = req.body;
         const actorUsername = resolveActorUsername(req, acceptorUsername);
 
@@ -1322,7 +1323,6 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
-            await require('../services/marketplacePayments').assertPublicationMutable(client,id);
 
             // 1. Verificar existencia y estado de la publicación
             const pubResult = await client.query(
@@ -1351,6 +1351,15 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             if (!acceptance) {
                 throw { status: 404, message: "No tienes una solicitud activa o aprobada de la cual puedas desistir." };
             }
+            // Lock order: publication, acceptance, then a nonblocking signer lock.
+            // The cancellation and slot release must commit or roll back together.
+            if (pub.is_sell_post) {
+                await require('../services/cancelUnsentSale').cancelUnsentSale(client, {
+                    publicationId:pub.id, acceptanceId:acceptance.id, payerId:req.user?.userId,
+                    username:req.user?.username, acceptorUsername
+                });
+            }
+            await require('../services/marketplacePayments').assertPublicationMutable(client,pub.id);
 
             // 3. Cambiar el estado de la aceptación a 'cancelled'
             await client.query(
@@ -1371,19 +1380,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 [pub.author_username, notificationMsg]
             );
 
-            // 6. NOTIFICACIÓN PUSH al autor
-            try {
-                await notificationService.sendNotificationToUser(pub.author_id, {
-                    title: 'Participante Desistió ↩️',
-                    body: `@${acceptorUsername} ha desistido de tu tarea: ${pub.title}`,
-                    icon: '/assets/icons/icon-192x192.png',
-                    data: { url: `/publication-detail.html?id=${id}` }
-                }, 'TRANSACTIONAL');
-            } catch (pushErr) {
-                console.error("[DESIST PUSH] Falló el envío de push notification:", pushErr.message);
-            }
-
-            // 7. Auditoría
+            // 6. Auditoría
             await logAuditEvent(client, req, {
                 eventType: 'publication.desisted',
                 actorUsername: acceptorUsername,
@@ -1397,7 +1394,14 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             });
 
             await client.query('COMMIT');
-            res.status(200).json({ message: "Has desistido de la tarea exitosamente. El cupo ha sido liberado." });
+            res.status(200).json({ message: pub.is_sell_post ? 'Compra cancelada. Se liberó el cupo.' : "Has desistido de la tarea exitosamente. El cupo ha sido liberado." });
+            // El aviso externo no puede retrasar ni revertir la cancelación confirmada.
+            void Promise.resolve().then(() => notificationService.sendNotificationToUser(pub.author_id, {
+                title: pub.is_sell_post ? 'Compra cancelada' : 'Participante Desistió ↩️',
+                body: `@${acceptorUsername} ha desistido de tu publicación: ${pub.title}`,
+                icon: '/assets/icons/icon-192x192.png',
+                data: { url: `/publication-detail.html?id=${pub.id}` }
+            }, 'TRANSACTIONAL')).catch(() => console.error('[DESIST PUSH] No se pudo enviar el aviso.'));
         } catch (error) {
             await client.query('ROLLBACK');
             console.error("Error en /desist:", error);

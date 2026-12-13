@@ -1,3 +1,4 @@
+import {submitFaucet} from '../modules/demoFaucet.js';
 /**
  * ============================================================================
  * [WINTONCOIN] - PANEL ADMINISTRATIVO WEB3 Y SMART CONTRACTS (AdminWeb3Panel.jsx)
@@ -163,6 +164,7 @@ export default function AdminWeb3Panel() {
     if (!statusData || loadingStatus) { showToast('Espera una lectura confirmada del contrato.'); return; }
     if (actionLoading) return;
     const isKyc = endpoint === '/api/admin/web3/kyc';
+    const faucet = endpoint === '/api/admin/web3/test/mint-test-tokens';
     const API_URL = getApiUrl();
 
 
@@ -177,6 +179,7 @@ export default function AdminWeb3Panel() {
         const confirmHeader = endpoint === '/api/admin/web3/policy-credit-init'
           ? `Inicializar límite de compromiso RED por política oficial para @${identity.username} (ID #${identity.userId})\n(Sin crear excepción manual)`
           : isKyc ? `Preparar ${body.status ? 'aprobación' : 'revocación'} de KYC de @${identity.username}`
+          : faucet ? `Solicitar o reanudar la entrega de ${body.amount} USDT de prueba a @${identity.username}`
           : `Confirmar cambio para @${identity.username}`;
         if (!window.confirm(`${confirmHeader}\nBilletera asociada: ${identity.walletAddress}`)) {
           if (isKyc) setKycFeedback('Cambio cancelado antes de solicitar firma.');
@@ -214,16 +217,23 @@ export default function AdminWeb3Panel() {
         else throw new Error(result.message||'El contrato no confirmó el cambio.');
         return result;
       }
-      const res = await fetch(`${API_URL}${endpoint}`, {
+      const send = async payload => {
+        const response = await fetch(`${API_URL}${endpoint}`, {
         method: 'POST',
         credentials: 'include',
+        ...(faucet ? {signal:AbortSignal.timeout(30000)} : {}),
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(body)
-      });
-
-      const data = await res.json();
+        body: JSON.stringify(payload)
+        });
+        return {res:response, data:await response.json()};
+      };
+      const {res,data} = faucet ? await submitFaucet(body,send) : await send(body);
+      if (faucet && res.status===202) {
+        showToast('Entrega pendiente. Reanuda con el mismo usuario e importe en este navegador. Referencia ' + data.operationId);
+        return data;
+      }
       if (res.status===202 && data.accepted) {showToast('Operación registrada. Referencia: '+data.operationId+'. Se confirmará automáticamente.');return data;}
       if (!res.ok || data.success !== true) {
         if (res.status === 401) { window.location.assign('/admin.html'); return; }
@@ -243,7 +253,9 @@ export default function AdminWeb3Panel() {
           setRecoveryHash('');
         }
       }
-      showToast(`❌ ${err.message}`);
+      showToast(faucet && ['TimeoutError','TypeError','SyntaxError'].includes(err.name)
+        ? 'Sin confirmación. Reanuda con el mismo usuario e importe en este navegador para conservar la referencia.'
+        : `❌ ${err.message}`);
     } finally {
       setActiveAction('');
     }
@@ -1076,6 +1088,7 @@ export default function AdminWeb3Panel() {
                 <input
                   type="number"
                   placeholder="Ej: 500"
+                  min="0.000001" max="5000" step="0.000001"
                   value={faucetAmount}
                   onChange={(e) => setFaucetAmount(e.target.value)}
                   className={styles.formInput}

@@ -510,9 +510,9 @@ class Web3BridgeService {
         }
     }
 
-    async mintMockUsdt(walletAddress, amountUnits) {
+    async mintMockUsdt(walletAddress, amountUnits, requestId, actor) {
         const v6Config = require('./v6ChainBridge').activeV6Config();
-        if (v6Config) return require('./v6ChainBridge').mintMockUsdtV6(this, v6Config, walletAddress, amountUnits);
+        if (v6Config) return require('./v6ChainBridge').mintMockUsdtV6(this, v6Config, walletAddress, amountUnits, requestId, actor);
         if (process.env.ENABLE_TEST_TOKEN_MINT !== 'true') return { success: false, error: 'Emisión de prueba deshabilitada' };
         if (!this._isReady() || !USDT_ADDRESS) return { success: false, error: 'Token USDT no configurado' };
         try {
@@ -522,9 +522,9 @@ class Web3BridgeService {
             if (!/^\d+(\.\d{1,6})?$/.test(String(amountUnits)) || ethers.parseUnits(String(amountUnits),6) <= 0n
                 || ethers.parseUnits(String(amountUnits),6) > 5_000_000_000n) throw new Error('Importe de prueba inválido');
             const usdt = this._getERC20(USDT_ADDRESS);
-            return require('./durableRelayer').execute(this,usdt,'mint',[walletAddress,ethers.parseUnits(amountUnits.toString(),6)]);
+            return await require('./durableRelayer').execute(this,usdt,'mint',[walletAddress,ethers.parseUnits(amountUnits.toString(),6)],{requestId,actor});
         } catch (error) {
-            console.error('[WEB3 BRIDGE] Error en mintMockUsdt:', error.message);
+            if ([400,409,503].includes(error.status) || error.code === '23505') throw error;
             return { success: false, error: error.message };
         }
     }

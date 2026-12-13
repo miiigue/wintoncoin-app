@@ -8,7 +8,8 @@ export async function requestOperation(action,details={}) {
 export async function operationRequest(path,body) {
     const token=localStorage.getItem('token');
     const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),45000);
+    const deadline=path.startsWith('/marketplace/')&&path!=='/marketplace/terms'?(body?25000:15000):45000;
+    const timer=setTimeout(()=>controller.abort(),deadline);
     try {
     const response=await fetch(`${getApiUrl()}/api/me/operations${path}`,{
         signal:controller.signal,method:body?'POST':'GET',credentials:'include',cache:'no-store',

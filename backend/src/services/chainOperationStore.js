@@ -471,7 +471,8 @@ class ChainOperationStore {
             return {allowed:false,result:await this.quarantine(row,client,DEPLOYMENT_QUARANTINE)};
 
         let status;
-        try { status=await this.writeGate.operationalStatus({pool:client,env:this.env,config}); }
+        try { status=await this.writeGate.operationalStatus({pool:client,env:this.env,config,
+            batchKyc:config.epoch==='V6_DEMO' && ['marketplace','mint'].includes(row.kind)}); }
         catch { return {allowed:false,result:await this.quarantine(row,client,WRITE_GATE_QUARANTINE)}; }
         const operation=gateOperation(row.kind);
         if(this.writeGate.isContainmentAction(operation)) {
@@ -553,6 +554,12 @@ class ChainOperationStore {
                 env:this.env,
                 creditScoringService:this.creditScoringService
             });
+            if(row.kind==='mint' && row.payload?.faucet){
+                const info=row.payload.faucet;
+                await client.query(`INSERT INTO audit_log(event_type,actor_username,category,metadata)
+                    VALUES ('WEB3_MINT_TEST_TOKENS',$1,'admin',$2::jsonb)`,
+                    [info.actor.username,JSON.stringify({...info,operationId:row.id,txHash:steps.at(-1).hash})]);
+            }
             await client.query("UPDATE chain_operations SET state='confirmed',error_code=NULL,updated_at=NOW() WHERE id=$1",[row.id]);
             await client.query('COMMIT');
         } catch(e) {

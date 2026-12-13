@@ -353,7 +353,7 @@ async function executeMatchingV6(bridge, config, _maxMatches = 10, maxOrdersScan
   }
 }
 
-async function mintMockUsdtV6(bridge, config, walletAddress, amountUnits) {
+async function mintMockUsdtV6(bridge, config, walletAddress, amountUnits, requestId, actor) {
   if (process.env.ENABLE_TEST_TOKEN_MINT !== 'true') {
     return { success: false, error: 'Emisión de prueba deshabilitada' };
   }
@@ -372,8 +372,9 @@ async function mintMockUsdtV6(bridge, config, walletAddress, amountUnits) {
       throw new Error('Importe de prueba inválido');
     }
     const usdt = new Contract(config.contracts.USDT, ERC20_ABI, bridge.wallet || bridge.provider);
-    return await require('./durableRelayer').execute(bridge, usdt, 'mint', [walletAddress, parseUnits(String(amountUnits), 6)]);
+    return await require('./durableRelayer').execute(bridge, usdt, 'mint', [walletAddress, parseUnits(String(amountUnits), 6)], {requestId,actor});
   } catch (error) {
+    if ([400,409,503].includes(error.status) || error.code === '23505') throw error;
     return { success: false, error: error.message };
   }
 }

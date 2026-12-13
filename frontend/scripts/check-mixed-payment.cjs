@@ -11,7 +11,7 @@ const esbuild=require('esbuild');const {chromium}=require('playwright');
  const {operationRequest}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
  const originalFetch=global.fetch,originalTimer=global.setTimeout,originalStorage=global.localStorage;
  try {
-  global.localStorage={getItem:()=>null};global.setTimeout=(fn,ms,...args)=>originalTimer(fn,ms===45000?5:ms,...args);
+  global.localStorage={getItem:()=>null};global.setTimeout=(fn,ms,...args)=>originalTimer(fn,[15000,25000].includes(ms)?5:ms,...args);
   global.fetch=(_url,options)=>new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'}))));
   await assert.rejects(operationRequest('/marketplace/fixture/authorize',{signature:'synthetic'}),e=>e.uncertain===true);
   await assert.rejects(operationRequest('/marketplace/fixture'),e=>e.uncertain===false);

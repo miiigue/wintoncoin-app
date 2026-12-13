@@ -453,38 +453,42 @@ async function executeMatching(req, res) {
  * Laboratorio: Mintea USDT de prueba para una billetera en entornos locales/testnet.
  */
 async function mintTestTokens(req, res) {
-    const { walletAddress, amount } = req.body;
+    const { walletAddress, amount, requestId } = req.body;
     const adminUser = req.user?.username || 'admin';
 
     if (!isValidEthereumAddress(walletAddress)) {
         return res.status(400).json({ success: false, message: 'Dirección Ethereum inválida.' });
     }
 
-    const parsedAmount = parseFloat(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-        return res.status(400).json({ success: false, message: 'Monto debe ser mayor a 0.' });
+    const parsedAmount = String(amount);
+    if (!['string','number'].includes(typeof amount) || !/^\d{1,4}(?:\.\d{1,6})?$/.test(parsedAmount)
+        || Number(parsedAmount) <= 0 || Number(parsedAmount) > 5000) {
+        return res.status(400).json({ success: false, message: 'Indica un monto mayor que 0 y hasta 5000 USDT, con un máximo de seis decimales.' });
     }
 
     try {
-        const result = await web3BridgeService.mintMockUsdt(walletAddress, parsedAmount);
+        if (!req.user?.username || !req.user.userId) return res.status(403).json({success:false,message:'Sesión administrativa requerida.'});
+        const result = await web3BridgeService.mintMockUsdt(walletAddress, parsedAmount, requestId, {id:req.user.userId,username:adminUser});
         if (result.pending) return res.status(202).json({...result,success:false,accepted:true});
+        if (result.operationId && !result.success) return res.status(409).json(result);
         if (!result.success) {
             return res.status(500).json({ success: false, message: result.error || 'Error al mintear tokens de prueba.' });
         }
 
-        await auditAction(req, {
-            adminUser,
-            action: 'WEB3_MINT_TEST_TOKENS',
-            details: `Minteados ${parsedAmount} USDT de prueba para ${walletAddress}. Tx: ${result.txHash}`
-        }).catch(() => {});
+        // Confirmation is audited atomically by the journal, including asynchronous receipts.
 
         return res.status(200).json({
             success: true,
             message: `${parsedAmount} USDT de prueba transferidos a la billetera.`,
+            operationId: result.operationId,
             txHash: result.txHash
         });
     } catch (error) {
-        console.error('[AdminWeb3Controller] Error en mintTestTokens:', error);
+        if (error.code === '23505') return res.status(409).json({ success:false, message:'Solicitud en curso. Consulta de nuevo con la misma referencia.' });
+        if ([400,409,503].includes(error.status)) {
+            return res.status(error.status).json({ success:false, code:error.code, message:error.message });
+        }
+        console.error('[AdminWeb3Controller] Error en mintTestTokens:', error.code);
         return res.status(500).json({ success: false, message: 'Error interno del servidor.' });
     }
 }

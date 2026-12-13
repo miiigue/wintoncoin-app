@@ -8,23 +8,33 @@ function Dialog({id,quote,onClose,recipient}) {
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(()=>sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true'?'Estamos consultando la operación que ya autorizaste. No necesitas volver a firmar.':'Revisa el pago antes de confirmarlo en tu dispositivo.');
   const a=quote.authorization?.message;
   const inFlight=useRef(false);
+  const closed=useRef(false);
+  const close=result=>{if(!closed.current){closed.current=true;onClose(result);}};
   const submittedKey='winton-marketplace-submitted:'+id;
   const [checkOnly,setCheckOnly]=useState(()=>sessionStorage.getItem(submittedKey)==='true');
+  const mayRetry=result=>result.state==='prepared'&&result.canRetryAuthorization===true&&Boolean(result.authorization);
+  const [retryAvailable,setRetryAvailable]=useState(()=>checkOnly&&mayRetry(quote));
+  const [reviewingRetry,setReviewingRetry]=useState(false);
   const [phase,setPhase]=useState(()=>sessionStorage.getItem(submittedKey)==='true'?'pending':'review');
-  const terminal=result=>result.settled||result.state==='failed'||result.state==='conflict'||(result.state==='expired'&&result.canRenew===true);
+  const terminal=result=>result.settled||result.state==='failed'||result.state==='conflict'||result.state==='abandoned'||(result.state==='expired'&&result.canRenew===true);
   function present(result){
-    if(terminal(result)){sessionStorage.removeItem(submittedKey);onClose(result);return;}
-    setPhase('pending');setMessage(result.message||'El pago sigue pendiente. Consultamos su estado sin volver a enviarlo.');
+    if(closed.current)return;
+    if(terminal(result)){close(result);return;}
+    setRetryAvailable(mayRetry(result));
+    setPhase('pending');
+    setMessage(result.authorization
+      ? mayRetry(result)?'El servidor confirma que no hay un envío registrado. Puedes revisar el mismo pago o cerrar para solicitar la cancelación.':'Verificando si la autorización llegó al servidor. No vuelvas a firmar.'
+      : result.message||'El pago sigue pendiente. Consultamos su estado sin volver a enviarlo.');
   }
   useEffect(()=>{
     if(!checkOnly)return;
     let cancelled=false,timer;
     const poll=async()=>{
-      if(!inFlight.current&&!document.hidden){
-        inFlight.current=true;
+      if(!inFlight.current&&!document.hidden&&!closed.current){
+        inFlight.current=true;setBusy(true);setPhase('checking');
         try{const result=await operationRequest('/marketplace/'+id);if(!cancelled)present(result);}
-        catch{if(!cancelled)setMessage('No pudimos actualizar el estado. Conservamos el pago y volveremos a consultar.');}
-        finally{inFlight.current=false;}
+        catch{if(!cancelled){setRetryAvailable(false);setMessage('No pudimos actualizar el estado. Conservamos el pago y volveremos a consultar.');}}
+        finally{inFlight.current=false;if(!cancelled)setBusy(false);}
       }
       if(!cancelled)timer=setTimeout(poll,10000);
     };
@@ -38,8 +48,11 @@ function Dialog({id,quote,onClose,recipient}) {
     try {
       setPhase('checking');setMessage('Consultando el estado de este pago…');
       const fresh=await operationRequest('/marketplace/'+id);
+      if(closed.current)return;
       if(terminal(fresh)){present(fresh);return;}
-      if(checkOnly||!fresh.authorization){setCheckOnly(true);present(fresh);return;}
+      if(checkOnly||!fresh.authorization||(reviewingRetry&&!mayRetry(fresh))){
+        setCheckOnly(true);present(fresh);return;
+      }
       const digest=x=>TypedDataEncoder.hash(x.domain,x.types,x.message);
       if(digest(fresh.authorization)!==digest(quote.authorization))throw new Error('El pago cambió. Cierra y abre nuevamente el resumen.');
       setPhase('signing');setMessage('Confirma el pago con la seguridad de tu dispositivo…');
@@ -49,14 +62,15 @@ function Dialog({id,quote,onClose,recipient}) {
         signature=await Promise.race([signMarketplace(fresh.authorization),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('No se completó la firma a tiempo. No enviamos este intento de pago. Cierra la ventana de seguridad del dispositivo antes de reintentar.')),90000);})]);
       } finally {clearTimeout(timer);}
       sessionStorage.setItem(submittedKey,'true');
-      submitting=true;setCheckOnly(true);setPhase('sending');
+      submitting=true;setCheckOnly(true);setRetryAvailable(false);setPhase('sending');
       setMessage('Firma recibida. Enviando la autorización y comprobando el resultado…');
       const result=await operationRequest('/marketplace/'+id+'/authorize',{signature});
       present(result);
     }catch(e){
+      if(closed.current)return;
       if(submitting){setCheckOnly(true);setMessage((e.status?'El servidor respondió: '+e.message+' ':'No pudimos confirmar el resultado del envío. ')+'Consulta este mismo pago antes de repetirlo. Referencia: '+id);}
       else setMessage(e.message||'No se pudo completar la autorización.');
-    }finally{inFlight.current=false;setBusy(false);setPhase('idle');}
+    }finally{inFlight.current=false;if(!closed.current){setBusy(false);setPhase('idle');}}
   }
   return <div className="operation-backdrop"><section className="operation-dialog" role="dialog" aria-modal="true" aria-labelledby="marketplace-sign-title">
     <div style={{display:'flex',alignItems:'center',gap:'10px',marginBottom:'12px'}}>
@@ -69,7 +83,7 @@ function Dialog({id,quote,onClose,recipient}) {
       <li aria-current={phase==='signing'?'step':undefined}>Autoriza con tu dispositivo</li>
       <li aria-current={checkOnly?'step':undefined}>Espera la confirmación del pago</li>
     </ol>
-    {checkOnly&&<p role="status">El resultado aún no está confirmado. Consultamos automáticamente mientras esta ventana esté visible. Cerrar no cancela el pago; podrás consultar la misma operación.</p>}
+    {checkOnly&&<p role="status">Consultamos el estado automáticamente. Cerrar esta ventana conserva la referencia del pago. Puedes consultarla sin repetir la firma.</p>}
     {a&&<div style={{background:'rgba(255,255,255,0.05)',padding:'12px 14px',borderRadius:'10px',marginBottom:'14px',border:'1px solid rgba(255,255,255,0.08)'}}>
       <p style={{margin:'4px 0'}}><strong>Importe:</strong> {formatUnits(a.amount,6)} BLUE</p>
       <p style={{margin:'4px 0'}}><strong>Comisión:</strong> {formatUnits(BigInt(a.amount)*BigInt(a.feeBps)/10000n,6)} BLUE</p>
@@ -98,14 +112,19 @@ function Dialog({id,quote,onClose,recipient}) {
       {busy && <span className="spinner" style={{display:'inline-block',width:'18px',height:'18px',border:'2px solid #38bdf8',borderTopColor:'transparent',borderRadius:'50%',animation:'spin 1s linear infinite',flexShrink:0}}></span>}
       <p role="status" style={{margin:0,fontSize:'0.9rem',color:checkOnly?'#38bdf8':'#f1f5f9',lineHeight:'1.4'}}>{message}</p>
     </div>
+    {checkOnly&&retryAvailable&&<button disabled={busy} onClick={()=>{
+      if(inFlight.current)return;
+      setReviewingRetry(true);setCheckOnly(false);setPhase('review');
+      setMessage('Revisa el mismo importe y destinatario. Solo se pedirá otra firma si el servidor sigue sin registrar un envío.');
+    }}>Revisar pago sin enviar</button>}
     <div style={{display:'flex',gap:'10px',justifyContent:'flex-end'}}>
-      <button disabled={busy} onClick={()=>onClose(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1'}}>Cerrar</button>
+      <button disabled={busy&&!checkOnly} onClick={()=>close(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1'}}>Cerrar</button>
       <button disabled={busy||(!a&&!checkOnly)} onClick={confirm}>{busy?(phase==='signing'?'Esperando tu dispositivo…':phase==='sending'?'Enviando autorización…':'Consultando pago…'):checkOnly?'Consultar estado del pago':'Confirmar con mi dispositivo'}</button>
     </div>
   </section></div>;
 }
-export async function authorizeMarketplace(id,{recipient}={}){
-  const quote=await operationRequest('/marketplace/'+id);
+export async function authorizeMarketplace(id,{recipient,quote:existingQuote}={}){
+  const quote=existingQuote||await operationRequest('/marketplace/'+id);
   if(!quote.authorization)return quote;
   return new Promise(resolve=>{
     const container=document.createElement('div');document.body.appendChild(container);const root=createRoot(container);
