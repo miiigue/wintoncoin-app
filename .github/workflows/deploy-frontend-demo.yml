@@ -9,8 +9,14 @@ on:
       - '.github/workflows/deploy-frontend-demo.yml'
   workflow_dispatch:
 
+concurrency:
+  group: hostinger-frontend-demo
+  cancel-in-progress: false
+
 jobs:
   demo-deploy:
+    if: github.ref == 'refs/heads/demo'
+    timeout-minutes: 25
     name: Build & Deploy Demo
     runs-on: ubuntu-latest
     steps:
@@ -38,10 +44,31 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y lftp
 
       - name: 🌐 Deploy a demo.wintoncoin.com
+        timeout-minutes: 12
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER_DEMO }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME_DEMO }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD_DEMO }}
         run: |
+          set -euo pipefail
           cd frontend/dist-demo
-          lftp -c "set ssl:verify-certificate no; open -u $FTP_USERNAME,$FTP_PASSWORD $FTP_SERVER; mirror -Rnev ./ ./ --parallel=10"
+          test -s admin-web3.html && test -s publication-detail.html || exit 1
+          export LFTP_PASSWORD="${FTP_PASSWORD:?}"
+          echo "Conectando a Hostinger Demo. Máximo tres intentos por conexión."
+          timeout --kill-after=15s 11m lftp --env-password -u "${FTP_USERNAME:?}" "${FTP_SERVER:?}" <<'LFTP'
+          set cmd:fail-exit yes
+          set ftp:ssl-force yes
+          set ssl:verify-certificate yes
+          set net:timeout 25
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          set net:reconnect-interval-max 20
+          cls -d .
+          echo "Conectado. Subiendo recursos sin borrar la versión anterior."
+          mirror -R --verbose --parallel=3 --max-errors=1 --exclude-glob '*.html' --exclude-glob 'sw-source.js' ./ ./
+          echo "Publicando páginas."
+          mirror -R --verbose --parallel=3 --max-errors=1 --exclude-glob 'sw-source.js' ./ ./
+          echo "Actualizando el servicio de caché."
+          put sw-source.js -o sw-source.js
+          bye
+          LFTP
