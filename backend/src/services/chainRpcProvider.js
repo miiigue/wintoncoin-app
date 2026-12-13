@@ -30,11 +30,11 @@ class ChainRpcProvider extends JsonRpcProvider{
  async _send(payload){
   // Restrict automatic failover to reads and identical raw signed transactions.
   const entries=Array.isArray(payload)?payload:[payload];
-  if(this.verificationOnly && entries.some(p=>!['eth_chainId','eth_blockNumber','eth_getBlockByNumber','eth_getCode','eth_call'].includes(p.method)))
+  if(this.verificationOnly && entries.some(p=>!['eth_chainId','eth_blockNumber','eth_getBlockByNumber','eth_getCode','eth_getStorageAt','eth_call'].includes(p.method)))
     throw new Error('El verificador V6 solo admite lecturas.');
   const permitted=entries.every(p=>/^(eth_(chainId|blockNumber|getBalance|getCode|getStorageAt|getTransactionCount|getBlockByNumber|getBlockByHash|getTransactionByHash|getTransactionReceipt|getLogs|call|estimateGas|gasPrice|maxPriorityFeePerGas|feeHistory|sendRawTransaction)|net_version)$/.test(p.method));
   let last;
-  const demoRead=this.expectedChain===11155420n && entries.every(p=>['eth_call','eth_getCode','eth_blockNumber','eth_chainId','eth_getTransactionReceipt','eth_getBlockByNumber'].includes(p.method));
+  const demoRead=this.expectedChain===11155420n && entries.every(p=>['eth_call','eth_getCode','eth_getStorageAt','eth_blockNumber','eth_chainId','eth_getTransactionReceipt','eth_getBlockByNumber'].includes(p.method));
   const throttled=e=>e?.code===-32016 && !e.data && /exceeded its requests per second capacity/i.test(String(e.message));
   const first=Date.now()>=this.retryPrimaryAt?0:this.preferred;
   let attempts=permitted?this.urls.length:1;
@@ -77,7 +77,7 @@ class ChainRpcProvider extends JsonRpcProvider{
     if(missingReceipt&&offset+1<this.urls.length)continue;
     const rangeLimited = entries.every(entry=>entry.method==='eth_getLogs') &&
       results.some(result=>result.error && /block range|range.{0,30}(limit|wide)|limit.{0,35}blocks/i.test(String(result.error.message)));
-    const historyUnavailable = entries.every(entry=>['eth_getCode','eth_call','eth_getBlockByNumber','eth_getLogs'].includes(entry.method)) &&
+    const historyUnavailable = entries.every(entry=>['eth_getCode','eth_getStorageAt','eth_call','eth_getBlockByNumber','eth_getLogs'].includes(entry.method)) &&
       results.some(result=>result.error && (result.error.code===4444 || /insufficient changesets|missing trie node|historical state|pruned.*history|state.*pruned/i.test(String(result.error.message))));
     if((rangeLimited || historyUnavailable) && offset+1<this.urls.length)
       throw makeError('El RPC limita el rango de bloques.','SERVER_ERROR',{});

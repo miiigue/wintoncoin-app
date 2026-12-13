@@ -239,6 +239,7 @@ describe('Pre-Launch Publication Security & Truth-in-Pricing Engine', () => {
                                     rowCount: 1
                                 });
                             }
+                            if (queryText.includes('SELECT username FROM users WHERE id = $1 FOR SHARE')) return Promise.resolve({rows:[{username:'Plataforma WintonCoin'}],rowCount:1});
                             if (queryText.includes('publications p') && queryText.includes('FOR UPDATE')) {
                                 return Promise.resolve({
                                     rows: [{

@@ -43,11 +43,25 @@ function configuration(env=process.env) {
     return {...c,hash:keccak256(toUtf8Bytes(JSON.stringify(c)))};
 }
 async function validateInfrastructure(rpc,config) {
-    if(String((await rpc.getNetwork()).chainId)!==String(config.chainId))throw error('Red de recuperación incorrecta.',503);
-    for(const [name,item] of Object.entries(config.contracts)) {
-        const code=await rpc.getCode(item.address);
-        if(code==='0x'||keccak256(code).toLowerCase()!==item.codeHash.toLowerCase())throw error('No se pudo verificar '+name,503);
+    return checkInfrastructure(rpc,config);
+}
+async function group(tasks,block) {
+    if (!block) {
+        const values=[];
+        for (const task of tasks) values.push(await task());
+        return values;
     }
+    const results=await Promise.allSettled(tasks.map(task=>task()));
+    const failure=results.find(r=>r.status==='rejected');
+    if(failure) throw failure.reason;
+    return results.map(r=>r.value);
+}
+async function checkInfrastructure(rpc,config,block) {
+    if(String((await rpc.getNetwork()).chainId)!==String(config.chainId))throw error('Red de recuperación incorrecta.',503);
+    await group(Object.entries(config.contracts).map(([name,item])=>async()=>{
+        const code=await rpc.getCode(item.address,...(block?[block.number]:[]));
+        if(code==='0x'||keccak256(code).toLowerCase()!==item.codeHash.toLowerCase())throw error('No se pudo verificar '+name,503);
+    }),block);
     // The official module does not expose its immutable delay. The manifest must
     // come from a reviewed deployment artifact, with a pinned runtime code hash.
     if(!config.recoveryDeploymentEvidence)throw error('Falta la evidencia del plazo del módulo de recuperación.',503);
@@ -63,26 +77,50 @@ function execution(account,tx,signature) {
     return {to:account,value:'0',data:new Interface(abi).encodeFunctionData('execTransaction',[...args(tx),signature]),label:'Operación autorizada en el dispositivo'};
 }
 async function validateAccount(rpc,config,account,{allowUnconfiguredRecovery=false}={}) {
-    await validateInfrastructure(rpc,config);
+    if(rpc.expectedChain===11155420n && String(config.chainId)==='11155420') {
+        const {ChainRpcProvider}=require('./chainRpcProvider');
+        if (rpc instanceof ChainRpcProvider && !rpc.verificationOnly) {
+            const reader=new ChainRpcProvider(rpc.urls,11155420,rpc.requestTimeout,true);
+            try {
+                const block=await reader.getBlock('latest');
+                if(!block?.hash || !Number.isSafeInteger(block.number))throw error('Bloque de validación incompleto.',503);
+                await checkAccount(reader,config,account,allowUnconfiguredRecovery,block);
+                if((await reader.getBlock(block.number))?.hash!==block.hash)throw error('El bloque de validación cambió.',503);
+                return new Contract(account.address,abi,rpc);
+            } finally { reader.destroy(); }
+        }
+    }
+    return checkAccount(rpc,config,account,allowUnconfiguredRecovery);
+}
+async function checkAccount(rpc,config,account,allowUnconfiguredRecovery,block) {
+    await checkInfrastructure(rpc,config,block);
+    const tag=block?[block.number]:[];
+    const opts=block?[{blockTag:block.number}]:[];
     const safe=new Contract(account.address,abi,rpc);
-    const code=await rpc.getCode(account.address);
+    const code=await rpc.getCode(account.address,...tag);
     if(code==='0x'||keccak256(code)!==config.proxyCodeHash)throw error('Código de cuenta no verificado.');
-    const handler=await rpc.getStorage(account.address,keccak256(toUtf8Bytes('fallback_manager.handler.address')));
-    const guard=await rpc.getStorage(account.address,keccak256(toUtf8Bytes('guard_manager.guard.address')));
+    const [handler,guard,singleton]=await group([
+        ()=>rpc.getStorage(account.address,keccak256(toUtf8Bytes('fallback_manager.handler.address')),...tag),
+        ()=>rpc.getStorage(account.address,keccak256(toUtf8Bytes('guard_manager.guard.address')),...tag),
+        ()=>rpc.getStorage(account.address,0,...tag)
+    ],block);
     if(getAddress('0x'+handler.slice(-40))!==getAddress(config.contracts.fallbackHandler.address)||BigInt(guard)!==0n)throw error('La cuenta tiene extensiones no verificadas.');
-    const owners=await safe.getOwners();
-    if(owners.length!==1||owners[0].toLowerCase()!==account.passkey.owner.toLowerCase())throw error('El acceso cambió; concilia la recuperación antes de operar.');
     // Safe proxy slot 0 is its singleton. Reject other account implementations.
-    const singleton=await rpc.getStorage(account.address,0);
     if(getAddress('0x'+singleton.slice(-40))!==getAddress(config.contracts.singleton.address))throw error('Implementación de cuenta no admitida.');
-    if(await safe.VERSION()!==config.safeVersion||await safe.getThreshold()!==1n)throw error('Configuración de cuenta pendiente de revisión.');
-    const [modules,next]=await safe.getModulesPaginated(SENTINEL,10);
+    const [owners,version,threshold,[modules,next]]=await group([
+        ()=>safe.getOwners(...opts),()=>safe.VERSION(...opts),()=>safe.getThreshold(...opts),
+        ()=>safe.getModulesPaginated(SENTINEL,10,...opts)
+    ],block);
+    if(owners.length!==1||owners[0].toLowerCase()!==account.passkey.owner.toLowerCase())throw error('El acceso cambió; concilia la recuperación antes de operar.');
+    if(version!==config.safeVersion||threshold!==1n)throw error('Configuración de cuenta pendiente de revisión.');
     if(next.toLowerCase()!==SENTINEL||modules.some(m=>m.toLowerCase()!==config.contracts.recoveryModule.address.toLowerCase()))throw error('La cuenta tiene permisos adicionales no verificados.');
     if(!allowUnconfiguredRecovery) {
         if(modules.length!==1)throw error('Completa el respaldo de recuperación.');
         const recovery=new Contract(config.contracts.recoveryModule.address,recoveryAbi,rpc);
-        const guardians=await recovery.getGuardians(account.address);
-        if(guardians.length!==1||guardians[0].toLowerCase()!==account.recovery_address.toLowerCase()||await recovery.threshold(account.address)!==1n)throw error('Respaldo de recuperación pendiente de verificar.');
+        const [guardians,required]=await group([
+            ()=>recovery.getGuardians(account.address,...opts),()=>recovery.threshold(account.address,...opts)
+        ],block);
+        if(guardians.length!==1||guardians[0].toLowerCase()!==account.recovery_address.toLowerCase()||required!==1n)throw error('Respaldo de recuperación pendiente de verificar.');
     }
     return safe;
 }

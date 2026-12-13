@@ -472,6 +472,7 @@ describe('CODEX-231 — Carril 3: Precios exactos BigInt 6-dec, Lock-on-Acceptan
                 if (sql.includes("setting_key IN ('pre_launch_mode_enabled'") || sql.includes("setting_key = 'pre_launch_mode_enabled'")) {
                     return { rows: [{ setting_key: 'pre_launch_mode_enabled', setting_value: 'true' }], rowCount: 1 };
                 }
+                if (sql.includes('SELECT username FROM users WHERE id = $1 FOR SHARE')) return Promise.resolve({rows:[{username:'Plataforma WintonCoin'}],rowCount:1});
                 if (sql.includes('FROM publications p') && sql.includes('WHERE p.id = $1') && !sql.includes('publication_acceptances pa')) {
                     const pub = dbState.publications.find((p) => String(p.id) === String(params[0]));
                     return pub ? { rows: [{ ...pub }], rowCount: 1 } : { rows: [], rowCount: 0 };
@@ -739,6 +740,7 @@ describe('CODEX-231 — Carril 3: Precios exactos BigInt 6-dec, Lock-on-Acceptan
                 if (sql.includes("setting_key IN ('pre_launch_mode_enabled'")) {
                     return { rows: [{ setting_key: 'pre_launch_mode_enabled', setting_value: 'true' }], rowCount: 1 };
                 }
+                if (sql.includes('SELECT username FROM users WHERE id = $1 FOR SHARE')) return Promise.resolve({rows:[{username:'Plataforma WintonCoin'}],rowCount:1});
                 if (sql.includes('FROM publications p') && sql.includes('WHERE p.id = $1')) {
                     return { rows: [{ ...microDb.pub }], rowCount: 1 };
                 }
