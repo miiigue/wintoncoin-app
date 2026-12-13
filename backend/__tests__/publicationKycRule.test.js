@@ -69,6 +69,7 @@ describe('Regla Regulatoria KYC para Aceptación de Tareas On-Chain', () => {
     test('1. Bloqueo 403: Usuario sin KYC no puede aceptar tarea on-chain cuando prelanzamiento está desactivado', async () => {
         // Simular configuraciones con pre_launch_mode_enabled = 'false'
         mockClient.query.mockImplementation((sql, params) => {
+            if (sql.includes('SELECT username FROM users WHERE id = $1 FOR SHARE')) return Promise.resolve({rows:[{username:'usuario_particular'}],rowCount:1});
             if (typeof sql === 'string' && sql.includes('FOR UPDATE')) {
                 return Promise.resolve({
                     rows: [{
@@ -125,6 +126,7 @@ describe('Regla Regulatoria KYC para Aceptación de Tareas On-Chain', () => {
 
     test('2. Éxito: Usuario sin KYC SÍ puede aceptar tarea de la plataforma con pago BLUE IOU off-chain', async () => {
         mockClient.query.mockImplementation((sql, params) => {
+            if (sql.includes('SELECT username FROM users WHERE id = $1 FOR SHARE')) return Promise.resolve({rows:[{username:'Plataforma WintonCoin'}],rowCount:1});
             if (typeof sql === 'string' && sql.includes('FOR UPDATE')) {
                 return Promise.resolve({
                     rows: [{
@@ -179,6 +181,7 @@ describe('Regla Regulatoria KYC para Aceptación de Tareas On-Chain', () => {
 
     test('3. Éxito: Usuario con KYC aprobado puede aceptar tarea on-chain', async () => {
         mockClient.query.mockImplementation((sql, params) => {
+            if (sql.includes('SELECT username FROM users WHERE id = $1 FOR SHARE')) return Promise.resolve({rows:[{username:'usuario_particular'}],rowCount:1});
             if (typeof sql === 'string' && sql.includes('FOR UPDATE')) {
                 return Promise.resolve({
                     rows: [{

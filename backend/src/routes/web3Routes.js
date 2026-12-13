@@ -29,19 +29,10 @@ async function exchangeReadIdentity() {
 }
 router.get('/deployment', async(req,res)=>{
     res.set('Cache-Control','no-store');
-    const deployment=require('../services/marketplaceDeployment');const rpc=deployment.provider();
     try {
-        const selected=deployment.configuration();
-        const validated=await deployment.validate(rpc,selected);
-        const contracts=deployment.isV6Epoch(selected.epoch)
-            ? require('../services/v6ChainBridge').withCompatibilityAliases(validated.contracts)
-            : validated.contracts;
-        const config={...selected,...validated,contracts};
-        const operations=await require('../services/economicWriteGate').operationalStatus({pool:require('../config/db'),config:selected});
-        res.json({success:true,...config,operations});
+        res.json(await require('../services/publicDeployment').read(pool));
     }
     catch {res.status(503).json({success:false,message:'El despliegue no pudo verificarse.'});}
-    finally {rpc.destroy();}
 });
 
 // Public blockchain facts only. No identity documents, arbitrary RPC targets,

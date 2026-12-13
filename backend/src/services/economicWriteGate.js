@@ -56,7 +56,7 @@ function staticStatus({ env = process.env, config } = {}) {
     };
 }
 
-async function operationalStatus({ pool, env = process.env, config, maxAgeSeconds = MAX_INDEXER_AGE_SECONDS, batchKyc=false } = {}) {
+async function operationalStatus({ pool, env = process.env, config, maxAgeSeconds = MAX_INDEXER_AGE_SECONDS, batchKyc=false, onVerifiedV6 } = {}) {
     const state = staticStatus({ env, config });
     const managedDemoEpoch = ['V4_ACTIVE', V5_EPOCH].includes(state.epoch) || isV6Epoch(state.epoch);
     if (!managedDemoEpoch) return state;
@@ -85,6 +85,8 @@ async function operationalStatus({ pool, env = process.env, config, maxAgeSecond
             if (current.epoch !== state.epoch || current.fingerprint !== state.fingerprint)
                 return {...verified, reason:'V6_RELEASE_MISMATCH'};
             const status = await require('./v6CandidateStatus').inspect(env, batchKyc);
+            // Output only. Never accept a caller's snapshot to authorize a write.
+            if (status.configured && onVerifiedV6) onVerifiedV6(structuredClone(status));
             if (!status.configured || status.mode !== 'NORMAL')
                 return {...verified, reason:'V6_CONTRACTS_BLOCKED'};
             const router = current.contracts.ExchangeRouter.toLowerCase();

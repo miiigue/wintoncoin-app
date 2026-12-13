@@ -993,11 +993,8 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
 
             // 2. Verificar existencia y estado de la publicación
             const pubResult = await client.query(
-                `SELECT p.*, u.username as author_username
-                             FROM publications p
-                             JOIN users u ON p.author_id = u.id
-                             WHERE p.id = $1 AND p.deleted_at IS NULL
-                             FOR UPDATE`,
+                `SELECT p.* FROM publications p
+                 WHERE p.id = $1 AND p.deleted_at IS NULL FOR UPDATE OF p`,
                 [id]
             );
             const pub = pubResult.rows[0];
@@ -1005,6 +1002,17 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             if (!pub) {
                 throw { status: 404, message: "La publicación ya no existe o ha sido eliminada." };
             }
+            // Keep the author stable without serializing independent tasks.
+            // Opposite donations must lock both participants in the same order.
+            const author = pub.category === 'donation'
+                ? await client.query(`WITH participants AS (
+                      SELECT id, username FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE
+                  ) SELECT username FROM participants WHERE id = $1
+                    AND EXISTS (SELECT 1 FROM participants WHERE id = $2 AND username = $3)`,
+                  [pub.author_id, acceptor.id, acceptorUsername])
+                : await client.query('SELECT username FROM users WHERE id = $1 FOR SHARE', [pub.author_id]);
+            if (!author.rows[0]) throw {status:404, message:'Autor no disponible.'};
+            pub.author_username = author.rows[0].username;
             if (pub.author_username === acceptorUsername) {
                 throw { status: 400, message: "No puedes aceptar o donar a tu propia publicación." };
             }
