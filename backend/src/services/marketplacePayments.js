@@ -2,6 +2,7 @@
 const {Contract,Interface,Wallet,parseUnits,formatUnits,id:hash}=require('ethers');
 const deployment=require('./marketplaceDeployment');
 const v6=require('./marketplacePaymentV6');
+const {paymentBlocker}=require('./marketplaceKycV6');
 const {ChainOperationStore,locked,publicResult,error}=require('./chainOperationStore');
 const {confirmedReceipt}=require('./chainConfirmation');
 const {canRenewUnsentPayment}=require('./marketplaceExpiry');
@@ -15,7 +16,7 @@ const simulationErrors=new Map(Object.entries({
  InvalidSignature:'La cuenta no validó la firma. Revisa tu método de acceso.',
  InsufficientCapacity:'El límite disponible no cubre el compromiso RED de este pago.',
  InsufficientBlue:'Tu saldo BLUE cambió. Revisa el saldo antes de volver a autorizar.',
- KycNotVerified:'Ambas cuentas deben tener la identidad verificada.',
+ KycNotVerified:'El contrato no pudo validar a los participantes o a la tesorería. Consulta nuevamente el estado.',
  OverdueCommitments:'Tienes compromisos vencidos pendientes.',
  AuthorizationExpired:'El resumen venció. Vuelve a solicitarlo desde la publicación.',
  AuthorizationStateChanged:'Tu saldo o las condiciones cambiaron. Necesitas un resumen actualizado.',
@@ -163,6 +164,10 @@ class MarketplacePayments {
            String(fresh.chain_id)!==String(this.config.chainId))throw error('El despliegue del pago cambió.',409);
    const a=await safeExecution.account(this.pool,userId,this.config.chainId);
    if(a.address!==p.payerWallet||p.fingerprint!==this.config.fingerprint)throw error('La cuenta o el despliegue cambió.');
+   if(demo){
+    const blocker=await paymentBlocker(this.rpc,this.config,fresh);
+    if(blocker)throw Object.assign(error(blocker.message,blocker.status),{code:blocker.code,operationId});
+   }
    if(!deployment.isV6Epoch(p.epoch))await assertTreasuryReady(new Contract(p.core,abi,this.rpc),p.authorization.amount,p.authorization.feeBps);
    await safePolicy.validateAccount(this.rpc,safePolicy.configuration(),a);
    return locked(this.pool,'publication-authorization:'+p.publicationId,async client=>{
@@ -201,14 +206,19 @@ class MarketplacePayments {
    if(row.steps.length!==0||!row.payload.authorization||settled)return waiting;
    const block=await this.rpc.getBlock('latest');
    if(!Number.isSafeInteger(block?.timestamp)||block.timestamp<=0||!Number.isSafeInteger(Number(row.payload.authorization.deadline))||Number(row.payload.authorization.deadline)<=0)return waiting;
-   // Verificar el estado tras la lectura RPC y bajo el mismo lock de authorize().
+   // Keep network waits outside the relayer lock. Never ask for another
+   // signature until the row and the absence of a settlement are rechecked.
+   const expired=canRenewUnsentPayment(row,block.timestamp,settled);
+   const blocker=!expired && (row.payload.epoch==='V6_DEMO'||this.config.epoch==='V6_DEMO')
+    ? await paymentBlocker(this.rpc,this.config,row,block) : null;
    try {
     return await locked(this.journalPool,signerKey(row),async db=>{
      const check=await db.query(`SELECT 1 FROM chain_operations WHERE id=$1 AND state='prepared'
       AND steps='[]'::jsonb AND payload=$2::jsonb AND sender=$3
       AND NOT EXISTS (SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1)`,[row.id,JSON.stringify(row.payload),row.sender]);
      if(!check.rowCount)return waiting;
-     if(canRenewUnsentPayment(row,block.timestamp,settled))return expiredPayment(row);
+     if(expired)return expiredPayment(row);
+     if(blocker)return {...waiting,code:blocker.code,message:blocker.message};
      return {...publicResult(row),authorization:v6.paymentRequest(this.config.contracts,row.payload.authorization),canRetryAuthorization:true,success:false,settled:false,message:'Revisa y autoriza el pago V6 en tu dispositivo.'};
     });
    }catch(err){if(err.code==='SIGNER_LOCK_BUSY')return waiting;throw err;}
