@@ -1,6 +1,8 @@
 'use strict';
 const { Contract, Interface, getAddress } = require('ethers');
 const { error } = require('./chainOperationStore');
+// ExchangeRouter.MIN_ORDER_AMOUNT applies to each new order, in six-decimal units.
+const MIN_ORDER_AMOUNT = 1_000_000n;
 
 const tokenAbi = [
   'function balanceOf(address) view returns(uint256)',
@@ -88,6 +90,13 @@ async function buildV6WalletPlan({ action, amount, orderId, destination, enabled
   const positive = () => {
     if (typeof amount !== 'bigint' || amount <= 0n) throw error('Importe inválido.', 400);
   };
+  if (['buy', 'sell', 'repayCollateral'].includes(action)) {
+    positive();
+    if (amount < MIN_ORDER_AMOUNT) {
+      const token = action === 'sell' ? 'BLUE' : 'USDT';
+      throw error(`Cada orden del Exchange V6 requiere al menos 1.000000 ${token}.`, 400);
+    }
+  }
   const approve = async (token, spender, requiredAmount = amount) => {
     if (typeof requiredAmount !== 'bigint' || requiredAmount <= 0n) throw error('Importe inválido.', 400);
     const t = at(token, tokenAbi);
@@ -120,7 +129,6 @@ async function buildV6WalletPlan({ action, amount, orderId, destination, enabled
       plan.push(call(c.PaymentEngine, coreAbi, 'amortizeWithBlue', [amount], 'Amortizar con BLUE'));
       break;
     case 'repayCollateral':
-      positive();
       plan.push(call(c.CollateralVaultV6, vaultAbi, 'createAmortizationOrder', [amount], 'Crear orden con garantía depositada'));
       break;
     case 'secureOrder':
@@ -148,7 +156,6 @@ async function buildV6WalletPlan({ action, amount, orderId, destination, enabled
       plan.push(call(c.ExchangeRouter, routerAbi, 'createOrder', [0, amount], 'Vender BLUE'));
       break;
     case 'buy': {
-      positive();
       if (await at(c.USDT, tokenAbi).balanceOf(who) < amount) throw error('Saldo insuficiente.', 409);
       const redDebt = await at(c.RedTokenV6, tokenAbi).balanceOf(who);
       if (redDebt > 0n) {
@@ -158,8 +165,7 @@ async function buildV6WalletPlan({ action, amount, orderId, destination, enabled
           at(c.CollateralVaultV6, vaultAbi).exchangeReserved(who)
         ]);
         const { secured, ordinary } = splitCollateralizedBuy(amount, redDebt, BigInt(fee), reserved, 0n);
-        // Evita que cualquiera de los tramos (createCollateralOrder o createOrder) revierta on-chain por MIN_ORDER_AMOUNT (1.000000 USDT).
-        if (amount >= 1_000_000n && ((secured > 0n && secured < 1_000_000n) || (ordinary > 0n && ordinary < 1_000_000n))) {
+        if ([secured, ordinary].some(part => part > 0n && part < MIN_ORDER_AMOUNT)) {
           throw error('Cada tramo de orden en el Exchange V6 requiere al menos 1.000000 USDT. Ajusta el importe o usa una orden existente como garantía RED.', 400);
         }
         if (secured > 0n) {
