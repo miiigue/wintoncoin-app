@@ -107,6 +107,8 @@ const SPA_FALLBACK_ROUTES = new Set([
   '/admin/flows',
   '/recovery',
   '/recovery.html',
+  '/blue-iou',
+  '/blue-iou.html',
 ]);
 
 const spaFallbackPlugin = () => {
@@ -190,6 +192,7 @@ export default defineConfig(({ mode }) => ({
         // Páginas de Marketing
         faq: resolve(__dirname, 'faq.html'),
         pedirAyuda: resolve(__dirname, 'pedir-ayuda.html'),
+        blueIou: resolve(__dirname, 'blue-iou.html'),
 
         // Web3 React SPA 2026 (Oficial)
         dashboard: resolve(__dirname, 'dashboard.html'),

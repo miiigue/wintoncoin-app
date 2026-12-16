@@ -13,6 +13,7 @@ import AdminWeb3Panel from './pages/AdminWeb3Panel.jsx';
 import ArchitectureFlows from './pages/ArchitectureFlows.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Recovery from './pages/Recovery.jsx';
+import BlueIouGuide from './pages/BlueIouGuide.jsx';
 
 /**
  * ============================================================================
@@ -53,6 +54,8 @@ function App() {
       <Route path="/exchange.html" element={<Exchange />} />
       <Route path="/recovery" element={<Recovery />} />
       <Route path="/recovery.html" element={<Recovery />} />
+      <Route path="/blue-iou" element={<BlueIouGuide />} />
+      <Route path="/blue-iou.html" element={<BlueIouGuide />} />
 
       {/* Simulador Dinámico de Arquitectura y Flujos de Procesos React */}
       <Route path="/flows" element={<ArchitectureFlows />} />

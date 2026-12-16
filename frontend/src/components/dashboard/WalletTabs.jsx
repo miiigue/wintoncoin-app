@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 
 /**
  * ============================================================================
@@ -196,6 +196,23 @@ export default function WalletTabs({
               </div>
             </div>
           </a>
+
+          <div style={{ marginTop: '10px', textAlign: 'center' }}>
+            <Link
+              to="/blue-iou"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '0.84rem',
+                fontWeight: 600,
+                color: '#38bdf8',
+                textDecoration: 'none',
+              }}
+            >
+              <span aria-hidden="true">ⓘ</span> ¿Qué son los BLUE IOU y cómo funcionan?
+            </Link>
+          </div>
 
           {/* Expediente SOS Venezuela si existe */}
           {sosCase && (

@@ -167,3 +167,5 @@ Cada vez que se aborde la migración de una pantalla, se deben ejecutar los sigu
 La wallet React incorpora `AccountSecurity.jsx` y `PersonalRecovery.jsx`; la confirmación usa `OperationAuthorization.jsx` y `MarketplaceAuthorization.jsx`. La página heredada de publicación monta únicamente este diálogo React; no se considera migrada toda la página. `AdminWeb3Panel.jsx` incorpora `IdentityDocumentReview.jsx` para registrar documentos ya revisados por nombre de usuario. No cambian rutas del router ni entradas Vite. Se añade la dependencia oficial Safe cargada bajo demanda y la adaptación de Buffer para navegador.
 
 Compilación comprobada; prueba P-256 real en red local con el helper frontend. Validación en teléfono físico y configuración de despliegue pendientes: ver `docs/AUTOCUSTODIA_RECUPERABLE_IMPLEMENTACION.md`.
+
+| Nuevo | `blue-iou.html` (`/blue-iou`) | `src/pages/BlueIouGuide.jsx` (`/blue-iou`, `/blue-iou.html`) | **Migrada a React (2026-12-15)** | Página animada explicativa del Programa de Recompensas BLUE IOU (Impulsores). |
