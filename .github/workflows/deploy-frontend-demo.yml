@@ -59,6 +59,7 @@ jobs:
           set cmd:fail-exit yes
           set ftp:ssl-force yes
           set ssl:verify-certificate yes
+          set ssl:check-hostname no
           set net:timeout 25
           set net:max-retries 3
           set net:reconnect-interval-base 5
