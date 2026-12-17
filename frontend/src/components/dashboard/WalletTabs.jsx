@@ -210,7 +210,7 @@ export default function WalletTabs({
                 textDecoration: 'none',
               }}
             >
-              <span aria-hidden="true">ⓘ</span> ¿Qué son los BLUE IOU y cómo funcionan?
+              ¿Qué son los BLUE IOU?
             </Link>
           </div>
 

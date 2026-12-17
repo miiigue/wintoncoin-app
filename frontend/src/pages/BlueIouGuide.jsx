@@ -29,9 +29,8 @@ function BlueIouGuide() {
       <header className="iou-topbar">
         <div className="iou-topbar-inner">
           <Link to="/dashboard" className="iou-back-btn">
-            <span aria-hidden="true">←</span> Volver al Panel
+            <span aria-hidden="true">←</span> Volver
           </Link>
-          <span className="iou-brand-pill">Programa de Recompensas</span>
         </div>
       </header>
 
@@ -52,10 +51,10 @@ function BlueIouGuide() {
           </h1>
 
           <p className="iou-hero-lead">
-            Son el registro de recompensas que acumulas gratis durante el pre-lanzamiento
-            de WintonCoin por registrarte y colaborar con la comunidad. Funcionan como un
-            programa de recompensas: primero sumas unidades en tu Perfil de Impulsor y luego
-            se canjean por tokens <strong>BLUE</strong> utilitarios tras el lanzamiento oficial.
+            Son recompensas que acumulas hoy y durante la fase de pre-lanzamiento de WintonCoin
+            por registrarte y realizar tareas publicadas. Funcionan como un programa de recompensas:
+            acumulas los que puedas y luego se canjean por tokens <strong>BLUE</strong> utilitarios
+            tras el lanzamiento oficial.
           </p>
 
           <div className="iou-pill-row">
@@ -65,119 +64,7 @@ function BlueIouGuide() {
           </div>
         </section>
 
-        {/* 2. FLUJO VISUAL ANIMADO EN 3 PASOS */}
-        <section className="iou-section" aria-labelledby="iou-flow-title">
-          <div className="iou-section-head">
-            <h2 id="iou-flow-title">Cómo funcionan en 3 pasos</h2>
-            <p>
-              Un ciclo transparente desde que participas hasta el canje oficial por tokens BLUE.
-            </p>
-          </div>
-
-          <div className="iou-flow-grid">
-            <article className="iou-step-card">
-              <div className="iou-step-top">
-                <span className="iou-step-num">PASO 01</span>
-                <div className="iou-step-icon" aria-hidden="true">✨</div>
-              </div>
-              <h3>Participas en el pre-lanzamiento</h3>
-              <p>
-                Recibes tu recompensa de bienvenida al registrarte y sumas más completando
-                tareas de la plataforma, invitando amigos verificados o participando en actividades
-                de la comunidad.
-              </p>
-            </article>
-
-            <article className="iou-step-card">
-              <div className="iou-step-top">
-                <span className="iou-step-num">PASO 02</span>
-                <div className="iou-step-icon" aria-hidden="true">📊</div>
-              </div>
-              <h3>Se registran en tu Perfil de Impulsor</h3>
-              <p>
-                Cada recompensa queda asentada automáticamente en tu historial de Impulsor.
-                Puedes consultar tu saldo acumulado y cada movimiento en cualquier momento desde
-                tu panel.
-              </p>
-            </article>
-
-            <article className="iou-step-card">
-              <div className="iou-step-top">
-                <span className="iou-step-num">PASO 03</span>
-                <div className="iou-step-icon" aria-hidden="true">🔄</div>
-              </div>
-              <h3>Canje progresivo tras el lanzamiento</h3>
-              <p>
-                Después del lanzamiento oficial, tus BLUE IOU acumulados pasan a canjearse
-                progresivamente por tokens <strong>BLUE</strong> utilitarios según los Términos y
-                Condiciones vigentes y la disponibilidad de tesorería.
-              </p>
-              <div className="iou-transform-demo" aria-label="Transformación de BLUE IOU a token BLUE">
-                <span className="iou-tag-iou">BLUE IOU</span>
-                <span className="iou-arrow-pulse" aria-hidden="true">➔</span>
-                <span className="iou-tag-blue">Token BLUE</span>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        {/* 3. CÓMO SE OBTIENEN */}
-        <section className="iou-section" aria-labelledby="iou-ways-title">
-          <div className="iou-section-head">
-            <h2 id="iou-ways-title">¿Cómo puedes acumular BLUE IOU?</h2>
-            <p>
-              Todas las formas de obtener BLUE IOU son gratuitas y premian tu contribución real al ecosistema.
-            </p>
-          </div>
-
-          <div className="iou-ways-grid">
-            <div className="iou-way-card">
-              <div className="iou-way-emoji" aria-hidden="true">🎉</div>
-              <div>
-                <h3>Bono de bienvenida</h3>
-                <p>
-                  Al crear tu cuenta durante la etapa de pre-lanzamiento recibes una recompensa
-                  inicial según la configuración vigente del programa.
-                </p>
-              </div>
-            </div>
-
-            <div className="iou-way-card">
-              <div className="iou-way-emoji" aria-hidden="true">✅</div>
-              <div>
-                <h3>Tareas de la plataforma</h3>
-                <p>
-                  Completa publicaciones y misiones oficiales publicadas en el panel para acumular
-                  BLUE IOU adicionales en tu Perfil de Impulsor.
-                </p>
-              </div>
-            </div>
-
-            <div className="iou-way-card">
-              <div className="iou-way-emoji" aria-hidden="true">👥</div>
-              <div>
-                <h3>Invitar amigos (Referidos)</h3>
-                <p>
-                  Comparte tu código de referido. Cuando tus invitados se registran y completan su
-                  verificación, ambos suman recompensas en BLUE IOU.
-                </p>
-              </div>
-            </div>
-
-            <div className="iou-way-card">
-              <div className="iou-way-emoji" aria-hidden="true">⚡</div>
-              <div>
-                <h3>Gobernanza y Creadores</h3>
-                <p>
-                  Participa en votaciones comunitarias habilitadas o en el programa para creadores
-                  de contenido para seguir acumulando recompensas.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 4. ¿PARA QUÉ SIRVEN HOY Y DESPUÉS? */}
+        {/* 2. ¿PARA QUÉ SIRVEN HOY Y DESPUÉS? */}
         <section className="iou-section" aria-labelledby="iou-use-title">
           <div className="iou-section-head">
             <h2 id="iou-use-title">¿Para qué sirven hoy y después?</h2>
@@ -186,11 +73,11 @@ function BlueIouGuide() {
           <div className="iou-compare-grid">
             <article className="iou-compare-card">
               <span className="iou-compare-badge">Hoy · Pre-lanzamiento</span>
-              <h3>Construyes tu historial y puedes ayudar</h3>
+              <h3>Construyes tu historial</h3>
               <ul className="iou-compare-list">
                 <li>Acreditan tu participación temprana dentro del Programa de Impulsores (Boosters).</li>
+                <li>Las tareas de la plataforma aplican el multiplicador vigente de la etapa de pre-lanzamiento.</li>
                 <li>Puedes donarlos gratis para apoyar causas verificadas de Winton Solidario.</li>
-                <li>Permanecen resguardados en tu cuenta con trazabilidad completa.</li>
               </ul>
             </article>
 
@@ -198,22 +85,84 @@ function BlueIouGuide() {
               <span className="iou-compare-badge">Después del lanzamiento</span>
               <h3>Canje por tokens BLUE utilitarios</h3>
               <ul className="iou-compare-list">
-                <li>Se habilita el canje progresivo por tokens BLUE oficiales sujetos a T&amp;C.</li>
+                <li>
+                  Se canjean mensualmente y de forma progresiva con las comisiones en BLUE que
+                  genera la plataforma, siguiendo un orden de prioridad (primero causas solidarias
+                  verificadas y luego impulsores por nivel) según la disponibilidad de tesorería y
+                  los T&amp;C vigentes.
+                </li>
                 <li>Requiere verificación de identidad (KYC) y actividad mínima anti-fraude.</li>
-                <li>Los tokens BLUE se usan dentro de WintonCoin para intercambiar productos y servicios.</li>
               </ul>
             </article>
           </div>
         </section>
 
-        {/* 5. RESUMEN PROGRAMA BOOSTERS */}
+        {/* 3. EQUIVALENCIA VISUAL ANIMADA (OPCIÓN 2 CON DESCARGO VISIBLE) */}
+        <section className="iou-equiv-card" aria-labelledby="iou-equiv-title">
+          <div className="iou-equiv-header">
+            <span className="iou-equiv-pill" id="iou-equiv-title">Referencia de Equivalencia</span>
+          </div>
+
+          <div className="iou-equiv-track">
+            {/* Nodo 1: 1 BLUE IOU (misma moneda BLUE / IOU del encabezado) */}
+            <div className="iou-equiv-node">
+              <div className="iou-equiv-badge iou-equiv-badge--iou" aria-hidden="true">
+                <span className="iou-equiv-coin-label">BLUE</span>
+                <span className="iou-equiv-coin-sub">IOU</span>
+              </div>
+              <strong className="iou-equiv-value">1 BLUE IOU</strong>
+              <span className="iou-equiv-caption">Pre-lanzamiento</span>
+            </div>
+
+            <div className="iou-equiv-connector" aria-hidden="true">
+              <span className="iou-equiv-symbol">=</span>
+            </div>
+
+            {/* Nodo 2: 1 BLUE */}
+            <div className="iou-equiv-node">
+              <div className="iou-equiv-badge iou-equiv-badge--blue" aria-hidden="true">
+                <img
+                  src="/assets/icons/icon-192x192.png"
+                  alt=""
+                  className="iou-equiv-logo"
+                />
+              </div>
+              <strong className="iou-equiv-value">1 BLUE</strong>
+              <span className="iou-equiv-caption">Token utilitario</span>
+            </div>
+
+            <div className="iou-equiv-connector" aria-hidden="true">
+              <span className="iou-equiv-symbol">≈</span>
+            </div>
+
+            {/* Nodo 3: 1 USDT */}
+            <div className="iou-equiv-node">
+              <div className="iou-equiv-badge iou-equiv-badge--usdt" aria-hidden="true">
+                <svg viewBox="0 0 64 64" className="iou-equiv-usdt-svg">
+                  <circle cx="32" cy="32" r="30" fill="#26A17B" />
+                  <path
+                    fill="#FFFFFF"
+                    d="M35.7 34.4v-.02c-.21.02-1.29.08-3.68.08-1.91 0-3.26-.06-3.73-.08v.02c-7.37-.33-12.87-1.61-12.87-3.15 0-1.54 5.5-2.82 12.87-3.15v5.02c.48.03 1.85.11 3.76.11 2.29 0 3.44-.09 3.65-.11v-5.02c7.36.33 12.84 1.61 12.84 3.15 0 1.54-5.48 2.82-12.84 3.15zm0-6.82v-4.49h10.22V16.2H18.08v6.89h10.21v4.49c-8.3.38-14.54 2.02-14.54 3.98 0 1.96 6.24 3.6 14.54 3.98v14.26h7.41V35.54c8.29-.38 14.51-2.02 14.51-3.98 0-1.96-6.22-3.6-14.51-3.98z"
+                  />
+                </svg>
+              </div>
+              <strong className="iou-equiv-value">1 USDT</strong>
+              <span className="iou-equiv-caption">Referencia ilustrativa</span>
+            </div>
+          </div>
+
+          <p className="iou-equiv-disclaimer">
+            Referencia ilustrativa de unidad de cuenta; no garantiza paridad fija ni cotización fiat. Sujeto a T&amp;C.
+          </p>
+        </section>
+
+        {/* 4. RESUMEN PROGRAMA BOOSTERS */}
         <section className="iou-boosters-card" aria-labelledby="iou-boosters-title">
           <div className="iou-boosters-text">
             <h2 id="iou-boosters-title">Programa Boosters (Impulsores)</h2>
             <p>
-              Tu saldo de BLUE IOU forma parte del Programa de Impulsores de WintonCoin: la
-              comunidad de primeros colaboradores que ayudan a validar y hacer crecer la plataforma
-              antes del lanzamiento oficial.
+              La comunidad de primeros colaboradores que ayudan a validar y hacer crecer la
+              plataforma antes del lanzamiento oficial.
             </p>
           </div>
           <div className="iou-boosters-actions">
@@ -231,7 +180,7 @@ function BlueIouGuide() {
           </div>
         </section>
 
-        {/* 6. TRANSPARENCIA LEGAL */}
+        {/* 5. TRANSPARENCIA LEGAL */}
         <aside className="iou-legal-box" aria-label="Aviso de transparencia">
           <strong>Aviso de transparencia:</strong> El Programa de Impulsores (BLUE IOU) es un
           programa promocional de recompensas de pre-lanzamiento sin costo de adquisición. Los
