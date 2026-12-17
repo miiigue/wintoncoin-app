@@ -125,6 +125,7 @@ export default defineConfig(({ mode }) => ({
         // Páginas de Marketing
         faq: resolve(__dirname, 'faq.html'),
         pedirAyuda: resolve(__dirname, 'pedir-ayuda.html'),
+        blueIou: resolve(__dirname, 'blue-iou.html'),
 
         // P2P
         p2p: resolve(__dirname, 'p2p.html'),
