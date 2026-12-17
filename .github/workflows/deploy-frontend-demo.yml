@@ -54,22 +54,37 @@ jobs:
           cd frontend/dist-demo
           test -s admin-web3.html && test -s publication-detail.html || exit 1
           export LFTP_PASSWORD="${FTP_PASSWORD:?}"
-          echo "Conectando a Hostinger Demo. Máximo tres intentos por conexión."
-          timeout --kill-after=15s 11m lftp --env-password -u "${FTP_USERNAME:?}" "${FTP_SERVER:?}" <<'LFTP'
+          echo "Conectando a Hostinger Demo (hasta 2 intentos de sesión, 8 reintentos por conexión)."
+          for attempt in 1 2; do
+            echo "Intento de despliegue $attempt/2..."
+            if timeout --kill-after=15s 10m lftp --env-password -u "${FTP_USERNAME:?}" "${FTP_SERVER:?}" <<'LFTP'
           set cmd:fail-exit yes
+          set ftp:passive-mode on
           set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
           set ssl:verify-certificate yes
           set ssl:check-hostname no
-          set net:timeout 25
-          set net:max-retries 3
+          set net:timeout 45
+          set net:max-retries 8
           set net:reconnect-interval-base 5
-          set net:reconnect-interval-max 20
+          set net:reconnect-interval-max 15
           cls -d .
-          echo "Conectado. Subiendo recursos sin borrar la versión anterior."
-          mirror -R --verbose --parallel=3 --max-errors=1 --exclude-glob '*.html' --exclude-glob 'sw-source.js' ./ ./
-          echo "Publicando páginas."
-          mirror -R --verbose --parallel=3 --max-errors=1 --exclude-glob 'sw-source.js' ./ ./
+          echo "Conectado. Subiendo recursos nuevos o modificados."
+          mirror -R --only-newer --verbose --parallel=2 --max-errors=2 --exclude-glob '*.html' --exclude-glob 'sw-source.js' ./ ./
+          echo "Publicando páginas HTML."
+          mirror -R --verbose --parallel=2 --max-errors=2 --include-glob '*.html' --exclude-glob '*' ./ ./
           echo "Actualizando el servicio de caché."
           put sw-source.js -o sw-source.js
           bye
           LFTP
+            then
+              echo "Despliegue a demo.wintoncoin.com completado."
+              exit 0
+            fi
+            if [ "$attempt" -lt 2 ]; then
+              echo "Conexión interrumpida por Hostinger; reintentando en 15s..."
+              sleep 15
+            fi
+          done
+          echo "Error: no se pudo completar el despliegue tras 2 intentos."
+          exit 1
