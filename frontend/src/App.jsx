@@ -5,6 +5,7 @@ import Home from './pages/Home.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import ForgotPassword from './pages/ForgotPassword.jsx';
+import BlueIouGuide from './pages/BlueIouGuide.jsx';
 
 /**
  * ============================================================================
@@ -41,6 +42,8 @@ function App() {
       <Route path="/register.html" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/forgot-password.html" element={<ForgotPassword />} />
+      <Route path="/blue-iou" element={<BlueIouGuide />} />
+      <Route path="/blue-iou.html" element={<BlueIouGuide />} />
 
       {/* Fallback Universal: Si ninguna ruta coincide, redirige de forma segura al inicio */}
       <Route path="*" element={<Navigate to="/" replace />} />

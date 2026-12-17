@@ -1,0 +1,581 @@
+/* ============================================================================
+ * [WINTONCOIN] - ESTILOS: BlueIouGuide (/blue-iou)
+ * ============================================================================
+ * Diseño FinTech oscuro encapsulado bajo `.blue-iou-guide-page` para evitar
+ * colisiones CSS, con animaciones suaves aceleradas por GPU y soporte total
+ * para `prefers-reduced-motion` y pantallas móviles (responsive).
+ * ============================================================================ */
+
+.blue-iou-guide-page {
+  width: 100vw;
+  max-width: 100%;
+  min-height: 100vh;
+  background: radial-gradient(circle at 18% 12%, rgba(59, 130, 246, 0.16), transparent 42%),
+    radial-gradient(circle at 84% 28%, rgba(16, 185, 129, 0.12), transparent 40%),
+    linear-gradient(180deg, #050816 0%, #090f24 55%, #050816 100%);
+  color: #f8fafc;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  padding-bottom: 4rem;
+  overflow-x: clip;
+}
+
+/* --- Barra superior --- */
+.blue-iou-guide-page .iou-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  background: rgba(5, 8, 22, 0.78);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.blue-iou-guide-page .iou-topbar-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 0.9rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.blue-iou-guide-page .iou-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: #cbd5e1;
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.7);
+  transition: transform 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.blue-iou-guide-page .iou-back-btn:hover {
+  color: #ffffff;
+  border-color: rgba(59, 130, 246, 0.55);
+  transform: translateX(-2px);
+}
+
+/* --- Contenedor principal --- */
+.blue-iou-guide-page .iou-container {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 2.25rem 1.25rem 0;
+}
+
+/* --- Hero animado --- */
+.blue-iou-guide-page .iou-hero {
+  text-align: center;
+  padding: 1.5rem 0 2.5rem;
+}
+
+.blue-iou-guide-page .iou-coin-stage {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  margin: 0 auto 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.blue-iou-guide-page .iou-coin-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(56, 189, 248, 0.35);
+  animation: iouPulseRing 3.2s ease-out infinite;
+}
+
+.blue-iou-guide-page .iou-coin-ring--delayed {
+  animation-delay: 1.6s;
+}
+
+.blue-iou-guide-page .iou-coin-core {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #38bdf8, #2563eb 60%, #1e3a8a 100%);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  box-shadow: 0 12px 34px rgba(37, 99, 235, 0.45), inset 0 2px 8px rgba(255, 255, 255, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  animation: iouFloat 3.6s ease-in-out infinite;
+}
+
+.blue-iou-guide-page .iou-coin-label {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-weight: 800;
+  font-size: 1.1rem;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  line-height: 1.05;
+}
+
+.blue-iou-guide-page .iou-coin-sub {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #a7f3d0;
+  margin-top: 2px;
+}
+
+.blue-iou-guide-page .iou-hero h1 {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: clamp(1.85rem, 4.5vw, 2.75rem);
+  font-weight: 800;
+  line-height: 1.15;
+  margin: 0 0 0.9rem;
+  letter-spacing: -0.02em;
+}
+
+.blue-iou-guide-page .iou-accent {
+  background: linear-gradient(90deg, #38bdf8 0%, #34d399 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.blue-iou-guide-page .iou-hero-lead {
+  max-width: 660px;
+  margin: 0 auto 1.4rem;
+  color: #cbd5e1;
+  font-size: 1.04rem;
+  line-height: 1.65;
+}
+
+.blue-iou-guide-page .iou-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.blue-iou-guide-page .iou-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  padding: 0.42rem 0.9rem;
+  border-radius: 999px;
+}
+
+/* --- Secciones --- */
+.blue-iou-guide-page .iou-section {
+  margin-top: 2.5rem;
+}
+
+.blue-iou-guide-page .iou-section-head {
+  text-align: center;
+  margin-bottom: 1.5rem;
+}
+
+.blue-iou-guide-page .iou-section-head h2 {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: clamp(1.35rem, 3vw, 1.8rem);
+  font-weight: 700;
+  margin: 0 0 0.45rem;
+}
+
+.blue-iou-guide-page .iou-section-head p {
+  margin: 0 auto;
+  max-width: 600px;
+  color: #94a3b8;
+  font-size: 0.96rem;
+  line-height: 1.55;
+}
+
+/* --- Hoy vs Después --- */
+.blue-iou-guide-page .iou-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.15rem;
+}
+
+.blue-iou-guide-page .iou-compare-card {
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 20px;
+  padding: 1.5rem;
+}
+
+.blue-iou-guide-page .iou-compare-card--future {
+  border-color: rgba(59, 130, 246, 0.35);
+  background: linear-gradient(160deg, rgba(15, 23, 42, 0.9) 0%, rgba(30, 58, 138, 0.22) 100%);
+}
+
+.blue-iou-guide-page .iou-compare-badge {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  margin-bottom: 0.8rem;
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+}
+
+.blue-iou-guide-page .iou-compare-card--future .iou-compare-badge {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+}
+
+.blue-iou-guide-page .iou-compare-card h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.15rem;
+}
+
+.blue-iou-guide-page .iou-compare-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.blue-iou-guide-page .iou-compare-list li {
+  font-size: 0.92rem;
+  color: #cbd5e1;
+  line-height: 1.5;
+  padding-left: 1.25rem;
+  position: relative;
+}
+
+.blue-iou-guide-page .iou-compare-list li::before {
+  content: '•';
+  position: absolute;
+  left: 0;
+  color: #38bdf8;
+  font-weight: 800;
+}
+
+/* --- Equivalencia visual animada (1 BLUE IOU -> 1 BLUE ≈ 1 USDT) --- */
+.blue-iou-guide-page .iou-equiv-card {
+  margin-top: 2.25rem;
+  padding: 1.85rem 1.5rem 1.4rem;
+  border-radius: 22px;
+  background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.14), transparent 62%),
+    rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 18px 42px rgba(2, 6, 23, 0.55);
+  text-align: center;
+}
+
+.blue-iou-guide-page .iou-equiv-header {
+  margin-bottom: 1.35rem;
+}
+
+.blue-iou-guide-page .iou-equiv-pill {
+  display: inline-block;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  padding: 0.3rem 0.9rem;
+  border-radius: 999px;
+}
+
+.blue-iou-guide-page .iou-equiv-track {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.35rem;
+  flex-wrap: wrap;
+}
+
+.blue-iou-guide-page .iou-equiv-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 132px;
+}
+
+.blue-iou-guide-page .iou-equiv-badge {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.7rem;
+  animation: iouFloat 3.6s ease-in-out infinite;
+}
+
+.blue-iou-guide-page .iou-equiv-badge--iou {
+  flex-direction: column;
+  background: radial-gradient(circle at 30% 25%, #38bdf8, #2563eb 60%, #1e3a8a 100%);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  box-shadow: 0 10px 28px rgba(37, 99, 235, 0.45), inset 0 2px 8px rgba(255, 255, 255, 0.35);
+}
+
+.blue-iou-guide-page .iou-equiv-coin-label {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-weight: 800;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  line-height: 1.05;
+}
+
+.blue-iou-guide-page .iou-equiv-coin-sub {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #a7f3d0;
+  margin-top: 2px;
+}
+
+.blue-iou-guide-page .iou-equiv-badge--blue {
+  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.38), rgba(37, 99, 235, 0.28));
+  border: 2px solid rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 28px rgba(37, 99, 235, 0.45);
+  animation-delay: 0.4s;
+}
+
+.blue-iou-guide-page .iou-equiv-badge--usdt {
+  background: radial-gradient(circle at 30% 25%, rgba(38, 161, 123, 0.32), rgba(15, 23, 42, 0.9));
+  border: 2px solid rgba(38, 161, 123, 0.75);
+  box-shadow: 0 0 26px rgba(38, 161, 123, 0.38);
+  animation-delay: 0.8s;
+}
+
+.blue-iou-guide-page .iou-equiv-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.blue-iou-guide-page .iou-equiv-usdt-svg {
+  width: 58px;
+  height: 58px;
+  display: block;
+}
+
+.blue-iou-guide-page .iou-equiv-value {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.blue-iou-guide-page .iou-equiv-caption {
+  font-size: 0.78rem;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.blue-iou-guide-page .iou-equiv-connector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 1.6rem;
+}
+
+.blue-iou-guide-page .iou-equiv-symbol {
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: #38bdf8;
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+  animation: iouArrowSlide 1.8s ease-in-out infinite;
+}
+
+.blue-iou-guide-page .iou-equiv-disclaimer {
+  margin: 1.35rem auto 0;
+  max-width: 620px;
+  font-size: 0.78rem;
+  color: #94a3b8;
+  line-height: 1.45;
+}
+
+/* --- Resumen Programa Boosters --- */
+.blue-iou-guide-page .iou-boosters-card {
+  margin-top: 2.25rem;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(37, 99, 235, 0.14) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 22px;
+  padding: 1.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.blue-iou-guide-page .iou-boosters-text h2 {
+  margin: 0 0 0.45rem;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 1.35rem;
+}
+
+.blue-iou-guide-page .iou-boosters-text p {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 0.94rem;
+  line-height: 1.58;
+  max-width: 580px;
+}
+
+.blue-iou-guide-page .iou-boosters-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  flex-shrink: 0;
+}
+
+.blue-iou-guide-page .iou-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.78rem 1.35rem;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb 0%, #0ea5e9 100%);
+  color: #ffffff;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.92rem;
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.35);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.blue-iou-guide-page .iou-btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 26px rgba(37, 99, 235, 0.48);
+}
+
+.blue-iou-guide-page .iou-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.78rem 1.25rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.92rem;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.blue-iou-guide-page .iou-btn-secondary:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #ffffff;
+}
+
+/* --- Aviso legal --- */
+.blue-iou-guide-page .iou-legal-box {
+  margin-top: 2rem;
+  padding: 1.15rem 1.35rem;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+  font-size: 0.83rem;
+  line-height: 1.6;
+}
+
+.blue-iou-guide-page .iou-legal-box strong {
+  color: #cbd5e1;
+}
+
+.blue-iou-guide-page .iou-legal-box a {
+  color: #60a5fa;
+  text-decoration: underline;
+}
+
+/* --- Keyframes --- */
+@keyframes iouFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes iouPulseRing {
+  0% {
+    transform: scale(0.78);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+@keyframes iouArrowSlide {
+  0%, 100% {
+    transform: translateX(0);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translateX(4px);
+    opacity: 1;
+  }
+}
+
+/* --- Responsive móvil --- */
+@media (max-width: 768px) {
+  .blue-iou-guide-page .iou-compare-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .blue-iou-guide-page .iou-equiv-track {
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .blue-iou-guide-page .iou-equiv-connector {
+    margin-bottom: 0;
+  }
+
+  .blue-iou-guide-page .iou-boosters-card {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 1.35rem;
+  }
+
+  .blue-iou-guide-page .iou-boosters-actions {
+    width: 100%;
+  }
+
+  .blue-iou-guide-page .iou-btn-primary,
+  .blue-iou-guide-page .iou-btn-secondary {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
+
+/* --- Accesibilidad: reducir movimiento --- */
+@media (prefers-reduced-motion: reduce) {
+  .blue-iou-guide-page .iou-coin-core,
+  .blue-iou-guide-page .iou-coin-ring,
+  .blue-iou-guide-page .iou-equiv-badge,
+  .blue-iou-guide-page .iou-equiv-symbol {
+    animation: none !important;
+    transition: none !important;
+  }
+}
