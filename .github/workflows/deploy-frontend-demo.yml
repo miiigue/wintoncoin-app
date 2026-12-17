@@ -72,7 +72,7 @@ jobs:
           echo "Conectado. Subiendo recursos nuevos o modificados."
           mirror -R --only-newer --verbose --parallel=2 --max-errors=2 --exclude-glob '*.html' --exclude-glob 'sw-source.js' ./ ./
           echo "Publicando páginas HTML."
-          mirror -R --verbose --parallel=2 --max-errors=2 --include-glob '*.html' --exclude-glob '*' ./ ./
+          mirror -R --verbose --parallel=2 --max-errors=2 --exclude-glob 'assets/' --exclude-glob 'sw-source.js' ./ ./
           echo "Actualizando el servicio de caché."
           put sw-source.js -o sw-source.js
           bye
