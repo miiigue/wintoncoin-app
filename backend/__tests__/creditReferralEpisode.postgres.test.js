@@ -21,10 +21,11 @@ localTest('PostgreSQL: bonos deduplicados, política congelada, cierre atómico 
             kyc_verified BOOLEAN, referrer_id INTEGER REFERENCES users(id))`);
         await admin.query(`CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY,setting_value TEXT);
             INSERT INTO app_settings VALUES('red_credit_referral','4');
-            CREATE TABLE chain_operations(id TEXT,resource_key TEXT,state TEXT)`);
+            CREATE TABLE chain_operations(id TEXT,resource_key TEXT,state TEXT,kind TEXT,steps jsonb,projection jsonb)`);
         await admin.query('INSERT INTO users VALUES(1,$1,NULL,TRUE,NULL),(2,NULL,NULL,FALSE,1),(3,NULL,NULL,FALSE,1)', [wallet]);
         await require('../migrations/120_credit_recovery_post_mora').up(admin);
         await require('../migrations/128_credit_penalty_episode').up(admin);
+        await require('../migrations/138_red_coverage_clock').up(admin);
         await require('../migrations/130_credit_referral_episode_awards').up(admin);
         await require('../migrations/130_credit_referral_episode_awards').up(admin);
         dbPool = new Pool({ ...options, options: `-c search_path=${schema}` });
@@ -52,7 +53,13 @@ localTest('PostgreSQL: bonos deduplicados, política congelada, cierre atómico 
             return ledgerAbi.encodeFunctionResult(name, name === 'lot' ? [chain.due, 1000000, 0, 0, true] : [name === 'matured' ? chain.matured : 1]);
         } };
         const write = jest.fn(async (_wallet, amount) => { chain.limit = parseUnits(String(amount), 6); return { success: true }; });
-        jest.doMock('../src/services/v6ChainBridge', () => ({ activeV6Config: () => ({ contracts: { RiskRegistry: risk, CommitmentLedger: ledger } }) }));
+        jest.doMock('../src/services/v6ChainBridge', () => ({
+            activeV6Config: () => ({ contracts: { RiskRegistry: risk, CommitmentLedger: ledger } }),
+            getUserAuditDetailedV6: async () => ({success:true,blockTimestamp:Math.floor(Date.now()/1000),blockHash:'0x'+'b'.repeat(64),
+                credit:{hasMatured:true,isDelinquent:!chain.covered,settlementState:chain.covered?'covered_fifo':'uncovered',
+                    isKYCVerified:true,baseLimit:require('ethers').formatUnits(chain.limit,6)},
+                debtLots:[{isOverdue:true}]})
+        }));
         jest.doMock('../src/services/web3BridgeService', () => ({ provider, setCreditLimit: write }));
         const service = require('../src/services/creditScoringService');
         service.calculateUserScore = async () => score;
@@ -65,6 +72,10 @@ localTest('PostgreSQL: bonos deduplicados, política congelada, cierre atómico 
                 await admin.query('COMMIT');
             } catch (err) { await admin.query('ROLLBACK'); throw err; }
         };
+        chain.covered = true;
+        expect(await service.syncCreditLimitOnChain(1)).toMatchObject({skipped:true,reason:'covered_fifo'});
+        expect(write).not.toHaveBeenCalled();
+        chain.covered = false;
         await service.syncCreditLimitOnChain(1);
         expect(chain.limit).toBe(parseUnits('50', 6));
         await approve(2); score = 104;
@@ -79,6 +90,14 @@ localTest('PostgreSQL: bonos deduplicados, política congelada, cierre atómico 
         clock = jest.spyOn(Date, 'now').mockReturnValue((chain.due + 31 * 86400) * 1000);
         await service.syncCreditLimitOnChain(1);
         expect(chain.limit).toBe(parseUnits('29', 6));
+        chain.covered=true;
+        await service.syncCreditLimitOnChain(1);
+        clock.mockReturnValue((chain.due + 92 * 86400) * 1000);
+        await service.syncCreditLimitOnChain(1);
+        chain.covered=false;
+        await service.syncCreditLimitOnChain(1);
+        expect(chain.limit).toBe(parseUnits('29',6));
+        expect((await admin.query('SELECT until_epoch-since_epoch seconds FROM red_coverage_pauses')).rows[0].seconds).toBe('5270400');
         await admin.query("UPDATE app_settings SET setting_value='4'");
         await approve(3); score = 108; chain.matured = 0n; failCureLog = true;
         await expect(service.syncCreditLimitOnChain(1)).rejects.toThrow('simulated cure log failure');

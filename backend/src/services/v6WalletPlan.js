@@ -126,6 +126,8 @@ async function buildV6WalletPlan({ action, amount, orderId, destination, enabled
       break;
     case 'amortize':
       positive();
+      if (c.SaleTermsV61 && await at(c.BlueTokenV6,['function eligibleBalanceOf(address) view returns(uint256)']).eligibleBalanceOf(who)<amount)
+        throw error('Los BLUE bloqueados por plazo no permiten esta amortización.',409);
       plan.push(call(c.PaymentEngine, coreAbi, 'amortizeWithBlue', [amount], 'Amortizar con BLUE'));
       break;
     case 'repayCollateral':
@@ -152,6 +154,8 @@ async function buildV6WalletPlan({ action, amount, orderId, destination, enabled
       ));
       break;
     case 'sell':
+      if (c.SaleTermsV61 && await at(c.BlueTokenV6,['function availableBalanceOf(address) view returns(uint256)']).availableBalanceOf(who)<amount)
+        throw error('Solo puedes vender BLUE libres de parking y de plazos.',409);
       await approve(c.BlueTokenV6, c.ExchangeCustody);
       plan.push(call(c.ExchangeRouter, routerAbi, 'createOrder', [0, amount], 'Vender BLUE'));
       break;

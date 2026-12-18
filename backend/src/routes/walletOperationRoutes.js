@@ -31,6 +31,10 @@ router.get('/publication-access',async(req,res)=>{
   return res.status(error.status||503).json({success:false,message:'No pudimos comprobar tu verificación de identidad. Intenta nuevamente.'});
  }
 });
+const sales=action=>run(req=>require('../services/saleCheckout').handle(pool,action,req.user.userId,req.params.id,req.body,req.query));
+router.get('/sales',limit,sales('list'));
+router.get('/sales/:id',limit,sales('review'));
+for(const action of ['quote','sign','resume','withdraw'])router.post('/sales/:id/'+action,limit,sales(action));
 router.get('/marketplace/terms',run(async()=>({success:true,...await require('../services/marketplacePayments').service().terms()})));
 router.get('/automatic-collateral-consent',run(async req=>({success:true,...await consent.getStatus(pool,req.user.userId)})));
 router.post('/automatic-collateral-consent/accept',limit,run(async req=>{

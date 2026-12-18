@@ -301,7 +301,7 @@ class CreditScoringService {
             // Si el RPC de Optimism Sepolia se encuentra atrasado, congestionado o desconectado,
             // la operación debe abortar de inmediato arrojando CHAIN_READ_FAILED sin mutar límites.
             // NUNCA asumir que el usuario no está en mora ante un fallo de red.
-            let onChainUnits, isDelinquent, overdueDueAt = 0, usesV6 = false, verified = false;
+            let onChainUnits, isDelinquent, overdueDueAt = 0, usesV6 = false, verified = false, protectedSeconds=0;
             try {
                 const v6Bridge = require('./v6ChainBridge');
                 const v6Config = v6Bridge.activeV6Config();
@@ -315,13 +315,39 @@ class CreditScoringService {
                     ]);
                     onChainUnits = profile.creditLimit;
                     verified = profile.kycVerified === true;
-                    isDelinquent = maturedUnits > 0n;
-                    if (isDelinquent) {
-                        const firstId = await ledger.firstLotId(wallet);
-                        if (firstId > 0n) {
-                            const lot = await ledger.lot(wallet, firstId);
-                            overdueDueAt = Number(lot.dueAt || 0);
+                    isDelinquent = false;
+                    if (maturedUnits > 0n) {
+                        // Re-read at a single canonical block before any penalty. Coverage
+                        // pauses evaluation without treating an open episode as repaid.
+                        const audit = await v6Bridge.getUserAuditDetailedV6({
+                            provider:bridge.provider,config:v6Config,walletAddress:wallet,limit:1,finality:'safe'
+                        });
+                        if (!audit.success || !audit.credit?.hasMatured ||
+                            !Number.isSafeInteger(audit.blockTimestamp) || !audit.debtLots?.[0]?.isOverdue)
+                            throw Error('Revalidación de cobertura pendiente');
+                        protectedSeconds=await require('./redCoverageV6').accrue(client,userId,wallet,userRow.mora_episode_started_at,audit);
+                        if (['awaiting_burn','covered_fifo'].includes(audit.credit.settlementState)) {
+                            await client.query('COMMIT');
+                            transactionOpen=false;
+                            // An inbox outage must never roll back an observed protection interval.
+                            if (audit.credit.settlementState==='covered_fifo') {
+                                try {
+                                    await require('./redCoverageNotice').notifyCoverage(client,userId,wallet,
+                                        v6Config.contracts.CommitmentLedger,audit);
+                                } catch {
+                                    console.warn('[SCORING] Aviso de cobertura pendiente de próxima verificación.');
+                                }
+                            }
+                            return {skipped:true,reason:audit.credit.settlementState,walletAddress:wallet};
                         }
+                        if (audit.credit.settlementState!=='uncovered' || audit.credit.isDelinquent!==true)
+                            throw Error('Cobertura de compromiso no verificada');
+                        isDelinquent = true;
+                        verified = audit.credit.isKYCVerified === true;
+                        onChainUnits = ethers.parseUnits(audit.credit.baseLimit,6);
+                        // An older lot may have been fully covered for part of its life.
+                        // Never backdate a new episode before the observed shortfall.
+                        overdueDueAt = audit.blockTimestamp;
                     }
                 } else {
                     const protocol = bridge._getProtocol();
@@ -410,7 +436,8 @@ class CreditScoringService {
                 } else {
                     const started = new Date(userRow.mora_episode_started_at).getTime();
                     if (!Number.isFinite(started) || !userRow.mora_episode_started_at) throw new Error('Inicio de mora no verificable.');
-                    delinquentCycles = 1 + Math.max(0, Math.floor((Date.now() - started) / (30 * 86400000)));
+                    const observedAt = usesV6 ? overdueDueAt*1000 : Date.now();
+                    delinquentCycles = 1 + Math.max(0, Math.floor((observedAt - started - protectedSeconds*1000) / (30 * 86400000)));
                     if (userRow.mora_episode_earned_base == null || userRow.mora_episode_referral_base == null || userRow.mora_episode_target_base == null) {
                         throw Object.assign(new Error('CREDIT_EPISODE_BASELINE_REQUIRED: faltan bases verificadas de méritos y bonos del episodio.'), { status: 409 });
                     }

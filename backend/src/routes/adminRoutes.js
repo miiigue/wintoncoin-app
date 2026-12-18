@@ -128,6 +128,14 @@ const adminDemoInventoryController = require('../controllers/admin/adminDemoInve
 const contractAdmin = require('../middleware/contractAdministration');
 router.use('/web3', verifyAdminToken, contractAdmin.guard);
 router.get('/web3/demo-inventory', demoInventoryLimiter, adminDemoInventoryController.getDemoInventory);
+router.get('/web3/demo-liquidity', demoInventoryLimiter, async (req,res)=>{
+    res.set('Cache-Control','no-store');
+    if(process.env.IS_DEMO_ENV!=='true'||process.env.WINTON_ENVIRONMENT_ID!=='demo')return res.sendStatus(404);
+    try {
+        const data=await require('../services/demoLiquidity').sample(require('../config/db'));
+        res.json({success:true,...data});
+    } catch {res.status(503).json({success:false,message:'Indicadores de Demo temporalmente no disponibles.'});}
+});
 router.get('/web3/v6-mode/readiness', web3RpcLimiter, async(req,res)=>{
     res.set('Cache-Control','no-store');
     try { res.json(await require('../services/v6ModeGovernance').status({pool:require('../config/db')})); }

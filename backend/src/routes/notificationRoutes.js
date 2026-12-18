@@ -14,6 +14,9 @@ module.exports = function (pool) {
     // Preferencias de Notificaciones (Usuario)
     router.get('/settings', authenticateToken, notificationController.getNotificationSettings);
     router.put('/settings', authenticateToken, notificationController.updateNotificationSettings);
+    const redDuePreferences = require('../services/redDuePreferences').controller(pool);
+    router.get('/red-due', authenticateToken, redDuePreferences);
+    router.put('/red-due', authenticateToken, redDuePreferences);
 
     // Ruta protegida para admin
     router.post('/send', authenticateAdmin, notificationController.sendPush);

@@ -5,6 +5,7 @@ const buyer={publicationId:5,acceptanceId:5,payerId:8,username:'Test11',acceptor
 function fixture(overrides={},acquired=true){
  const calls=[];
  const client={async query(sql,params){
+  if(sql.includes('term_sale_acceptances')||sql.includes("kind='sale'"))return {rows:[],rowCount:0};
   calls.push({sql,params});
   if(sql.includes('FOR UPDATE'))return {rows:[{id:'sale',payer_id:'8',state:'prepared',chain_id:'11155420',step_count:0,settled:false,sender:'abc',...overrides}]};
   if(sql.includes('pg_try'))return {rows:[{acquired}]};

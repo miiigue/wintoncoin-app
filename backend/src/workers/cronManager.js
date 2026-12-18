@@ -23,6 +23,22 @@ function startBackgroundJobs(pool) {
     };
     setTimeout(creditNotifications, 20000);
 
+    if (process.env.IS_DEMO_ENV === 'true' && process.env.WINTON_ENVIRONMENT_ID === 'demo') {
+        const sales=async()=>{
+            try {await require('../services/saleReconciliation').sweep(pool);}
+            catch {console.warn('[SALES] Conciliación pendiente de verificación');}
+            finally {setTimeout(sales,20000);}
+        };
+        setTimeout(sales,20000);
+        const reminders = async () => {
+            let result;
+            try { result = await require('./redDueReminderJob')(pool); }
+            catch { console.warn('[RED] Error en bucle de recordatorios'); }
+            finally { setTimeout(reminders, result?.claimed === 4 ? 1000 : 30000); }
+        };
+        setTimeout(reminders, 30000);
+    }
+
     // No SQL clock is allowed to release BLUE or settle RED.
     const maintenance = async () => {
         await onchainMaintenanceJob(pool);

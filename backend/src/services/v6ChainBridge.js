@@ -16,6 +16,7 @@
 
 const { Contract, Interface, ethers, formatUnits, getAddress, parseUnits } = require('ethers');
 const marketplaceDeployment = require('./marketplaceDeployment');
+const {classifyCoverage} = require('./redCoverageV6');
 
 const ERC20_ABI = [
   'function balanceOf(address) view returns (uint256)',
@@ -31,6 +32,7 @@ const BLUE_V6_ABI = [
 const LEDGER_V6_ABI = [
   'function outstanding(address) view returns (uint256)',
   'function matured(address) view returns (uint256)',
+  'function dueThrough(address,uint256) view returns(uint256)',
   'function firstLotId(address) view returns (uint256)',
   'function lot(address,uint256) view returns (uint256 dueAt, uint256 amount, uint256 fee, uint256 margin, bool active)'
 ];
@@ -179,18 +181,35 @@ async function getUserAuditDetailedV6({
       throw new Error('Inconsistencia contable V6 entre token RED y libro de compromisos');
     }
 
+    const horizons=[7,30,60,90];
+    const [strict, feeBps, termUsed, capBps, totals, [covered,lockedBudget]] = await Promise.all([
+      c.SaleTermsV61 ? new Contract(c.BlueTokenV6, ['function strictLockedBalanceOf(address) view returns(uint256)'],runner).strictLockedBalanceOf(wallet) : 0n,
+      matured && reserved ? new Contract(c.ExchangeConfig, ['function feeBps() view returns(uint16)'],runner).feeBps() : 0n,
+      c.SaleTermsV61 ? new Contract(c.SaleTermsV61,['function termUsed(address) view returns(uint256)'],runner).termUsed(wallet) : 0n,
+      c.SaleTermsV61 ? new Contract(c.SaleTermsV61,['function capBps() view returns(uint16)'],runner).capBps() : 0n,
+      c.SaleTermsV61 && finality==='safe' && outstanding>matured ?
+        Promise.all(horizons.map(d=>ledgerContract.dueThrough(wallet,block.timestamp+d*86400))) : null,
+      matured && c.SaleTermsV61 ? new Contract(c.PaymentEngine,
+        ['function maturedCoverage(address) view returns(uint256,uint256)'],runner).maturedCoverage(wallet) : [0n,0n]
+    ]);
+    if (strict > blueLocked || blueLocked > blue || reserved > collateral || matured > outstanding || capBps>10000n)
+      throw Error('Balances incompatibles en el bloque de consulta');
+    const eligible = blue - strict;
+    const settlement = classifyCoverage({matured,eligible,reserved,feeBps});
+    if (totals?.some((v,i)=>v>outstanding || v<(i?totals[i-1]:matured))) throw Error('Calendario RED inconsistente');
     const debtLots = [];
     let totalLots = 0;
     if (BigInt(firstLotId) > 0n) {
       const firstLot = await ledgerContract.lot(wallet, firstLotId);
       if (firstLot.active) {
+        if (firstLot.amount>outstanding || !firstLot.amount) throw Error('Compromiso fuera del saldo pendiente');
         totalLots = 1;
         if (offset === 0 && limit >= 1) {
           debtLots.push({
             index: 0,
             id: firstLotId.toString(),
             originalAmount: formatUnits(firstLot.amount, 6),
-            remainingAmount: formatUnits(outstanding, 6),
+            remainingAmount: formatUnits(firstLot.amount, 6),
             dueAt: new Date(Number(firstLot.dueAt) * 1000).toISOString(),
             repaid: false,
             isOverdue: Number(firstLot.dueAt) <= block.timestamp
@@ -204,10 +223,10 @@ async function getUserAuditDetailedV6({
     }
 
     const baseLimit = BigInt(profile.creditLimit);
-    const coverage = baseLimit + BigInt(collateral);
-    const isDelinquent = BigInt(matured) > 0n;
-    // En V6, si queda compromiso vencido tras aplicar el BLUE propio disponible, no se permite originar nuevo compromiso RED
-    const blockedByOverdue = BigInt(matured) > BigInt(blue);
+    if (covered>matured || lockedBudget>reserved || lockedBudget<covered) throw Error('Respaldo inconsistente');
+    // Discount only the fee cushion. The principal is already included in collateral.
+    const coverage = baseLimit + BigInt(collateral) - (lockedBudget-covered);
+    const blockedByOverdue = matured > eligible+covered;
     const availableCapacity = blockedByOverdue
       ? 0n
       : (coverage > BigInt(outstanding) ? coverage - BigInt(outstanding) : 0n);
@@ -217,6 +236,9 @@ async function getUserAuditDetailedV6({
       epoch: config.epoch || 'V6_DEMO',
       wallet,
       blockNumber: block.number,
+      blockTimestamp: block.timestamp,
+      upcomingRed: totals || outstanding===matured ? Object.fromEntries(horizons.map((d,i)=>
+        [d,formatUnits(totals ? totals[i]-matured : 0n,6)])) : null,
       blockHash: block.hash,
       chainId: String(config.chainId),
       finality,
@@ -227,6 +249,11 @@ async function getUserAuditDetailedV6({
       usdtWalletBalance: formatUnits(usdt, 6),
       blueBalance: formatUnits(blue, 6),
       blueLocked: formatUnits(blueLocked, 6),
+      blueStrictLocked: formatUnits(strict,6),
+      blueOrdinaryParking: formatUnits(blueLocked-strict,6),
+      blueEligible: formatUnits(eligible,6),
+      term: c.SaleTermsV61 ? {capBps:Number(capBps),used:formatUnits(termUsed,6),
+        limit:formatUnits(baseLimit*capBps/10000n,6)} : null,
       blueAvailable: formatUnits(BigInt(blue) - BigInt(blueLocked), 6),
       redCommitment: formatUnits(red, 6),
       collateralVault: {
@@ -238,13 +265,14 @@ async function getUserAuditDetailedV6({
       },
       credit: {
         paymentCapacity: formatUnits(blockedByOverdue ? 0n : (
-          coverage + BigInt(blue) > BigInt(outstanding)
-            ? coverage + BigInt(blue) - BigInt(outstanding) : 0n
+          coverage + eligible > BigInt(outstanding)
+            ? coverage + eligible - BigInt(outstanding) : 0n
         ), 6),
         baseLimit: formatUnits(baseLimit, 6),
         availableCapacity: formatUnits(availableCapacity, 6),
         requiredCollateral: formatUnits(required, 6),
-        isDelinquent,
+        ...settlement,
+        blockedByOverdue,
         isKYCVerified: Boolean(profile.kycVerified),
         level: Number(profile.level),
         extensionMarginLimit: '0.0',
@@ -255,6 +283,7 @@ async function getUserAuditDetailedV6({
         offset,
         limit,
         total: String(totalLots),
+        firstLotOnly: true,
         nextOffset: null
       }
     };
@@ -283,10 +312,11 @@ async function getProtocolStatusV6({ provider, wallet, config }) {
     const protocolConfig = new Contract(c.ProtocolConfig, CONFIG_V6_ABI, provider);
     const vaultContract = new Contract(c.CollateralVaultV6, VAULT_V6_ABI, provider);
 
-    const [modeNum, activeCfg, totalLocked] = await Promise.all([
+    const [modeNum, activeCfg, totalLocked, salePolicy] = await Promise.all([
       modeContract.mode(),
       protocolConfig.activeConfig(),
-      vaultContract.totalCollateral()
+      vaultContract.totalCollateral(),
+      require('./salePolicy').readPolicy(provider,config)
     ]);
 
     const paused = Number(modeNum) !== 0;
@@ -313,6 +343,7 @@ async function getProtocolStatusV6({ provider, wallet, config }) {
         paused,
         maxTransactionAmount: formatUnits(activeCfg.maxPayment, 6),
         commissionRateBps: activeCfg.commissionBps.toString(),
+        salePolicy,
         totalCollateralLocked: formatUnits(totalLocked, 6),
         vaultPaused: paused,
         exchangePaused: paused,
@@ -401,6 +432,9 @@ async function buildV6OwnerActionPlan(provider, config, action, input, {
   pool = null, creditScoringService = null, targetId, allowInitialCredit = false, existingKyc = false
 } = {}) {
   const { error } = require('./chainOperationStore');
+
+  if (config.contracts.SaleTermsV61 && ['commission','activateCommission','proposeSalePolicy','activateSalePolicy'].includes(action))
+    return require('./salePolicy').policyPlan(provider,config,action,input);
 
   // --- Rama 1: Control de Modos y Parada de Emergencia en ProtocolModeController V6 ---
   if (Object.prototype.hasOwnProperty.call(V6_MODE_ACTIONS, action)) {

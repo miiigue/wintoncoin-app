@@ -14,7 +14,7 @@ const gate = require('../src/services/economicWriteGate');
 const contracts = Object.fromEntries([
   'USDT', 'BlueTokenV6', 'RedTokenV6', 'CommitmentLedger', 'CollateralVaultV6',
   'RiskRegistry', 'PaymentEngine', 'ProtocolModeController', 'ProtocolConfig',
-  'ExchangeRouter', 'ProtocolTreasuryV6'
+  'ExchangeRouter', 'ProtocolTreasuryV6','ExchangeConfig'
 ].map((name, idx) => [name, '0x' + String(idx + 1).padStart(40, '0')]));
 
 const user = '0x' + '9'.repeat(40);
@@ -49,7 +49,7 @@ test('getUserAuditDetailedV6 lee estado V6 anclado a bloque y valida invariante 
     required: 0n,
     firstLotId: 7n,
     lotDueAt: BigInt(now + 86400),
-    lotAmount: 60_000_000n,
+    lotAmount: 15_000_000n,
     blockHashAfter: '0x' + 'a'.repeat(64)
   };
 
@@ -69,6 +69,7 @@ test('getUserAuditDetailedV6 lee estado V6 anclado a bloque y valida invariante 
         }
         return coder.encode(['uint256'], [state.blueLocked]);
       }
+      if (to === contracts.ExchangeConfig.toLowerCase()) return coder.encode(['uint16'], [100n]);
       if (to === contracts.RedTokenV6.toLowerCase()) return coder.encode(['uint256'], [state.red]);
       if (to === contracts.CommitmentLedger.toLowerCase()) {
         const iface = new Interface([
@@ -131,7 +132,7 @@ test('getUserAuditDetailedV6 lee estado V6 anclado a bloque y valida invariante 
   assert.equal(audit.credit.isKYCVerified, true);
   assert.equal(audit.debtLots.length, 1);
   assert.equal(audit.debtLots[0].id, '7');
-  assert.equal(audit.debtLots[0].remainingAmount, '40.0');
+  assert.equal(audit.debtLots[0].remainingAmount, '15.0');
 
   // Outstanding above credit+collateral must consume BLUE coverage before
   // offering capacity; clipping the debt deficit first would overstate it.
@@ -141,6 +142,13 @@ test('getUserAuditDetailedV6 lee estado V6 anclado a bloque y valida invariante 
   state.matured = 26_000_000n;
   coverage = await getUserAuditDetailedV6({ provider, config: { chainId: '11155420', contracts }, walletAddress: user });
   assert.equal(coverage.credit.paymentCapacity, '0.0');
+  assert.equal(coverage.credit.isDelinquent,false);
+  assert.equal(coverage.credit.hasMatured,true);
+  assert.equal(coverage.credit.settlementState,'covered_fifo');
+  state.reserved=1000000n;
+  coverage = await getUserAuditDetailedV6({provider,config:{chainId:'11155420',contracts},walletAddress:user});
+  assert.equal(coverage.credit.uncoveredRed,'0.01');
+  assert.equal(coverage.credit.isDelinquent,true);
   state.outstanding = 40_000_000n;
   // Si hay desbalance entre RedTokenV6 y CommitmentLedger falla cerrado
   state.red = 41_000_000n;

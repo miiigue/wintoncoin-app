@@ -71,11 +71,21 @@ class MarketplacePayments {
   if(p.acceptanceId&&!/^[1-9]\d*$/.test(String(p.acceptanceId)))throw error('Participación inválida.',400);
   const publicationSnapshot=(await client.query('SELECT * FROM publications WHERE id=$1 FOR UPDATE',[p.publicationId])).rows[0];
   if(!publicationSnapshot)throw error('Publicación no encontrada.',404);
+  if(publicationSnapshot.sale_terms)throw error('Esta venta requiere el acuerdo firmado por ambas partes.',409);
+  if(this.config.contracts.SaleTermsV61 && p.acceptanceId){
+    const prior=await client.query("SELECT 1 FROM term_sale_acceptances WHERE acceptance_id=$1 AND state<>'withdrawn'",[p.acceptanceId]);
+    if(prior.rowCount)throw error('Ya hay un acuerdo para esta compra. Consulta su estado.',409);
+  }
   const users=(await client.query('SELECT id,username,web3_wallet_address,account_status,is_minor,has_transaction_pin FROM users WHERE username IN ($1,$2)',[p.payer,p.payee])).rows;
   const payer=users.find(u=>u.username===p.payer),payee=users.find(u=>u.username===p.payee);
   if(!payer||!payee||payer.id===payee.id)throw error('Participantes inválidos.',400);
   if(users.some(u=>u.account_status!=='active'||!u.web3_wallet_address))throw error('Ambas cuentas deben estar activas y tener su billetera asociada.',403);
   if(payer.is_minor)throw error('Este pago requiere una autorización propia del tutor. No se puede cargar un compromiso a otra persona usando el PIN del menor.',403);
+  if(this.config.contracts.SaleTermsV61){
+    await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[payer.id]);
+    const locked=await require('./termSaleAcceptance').getActiveTermReserveUnits(client,{walletAddress:payer.web3_wallet_address});
+    if(locked>0n)throw error('Hay capacidad reservada. Resuelve primero la venta pendiente.',409);
+  }
   await safeExecution.account(this.pool,payer.id,this.config.chainId);
   const amount=parseUnits(String(p.amount),6);
   if(amount<=0n)throw error('Importe inválido.',400);
@@ -318,6 +328,10 @@ let singleton;
 const service=()=>singleton ||= new MarketplacePayments(require('../config/db'));
 async function assertPublicationMutable(client,publicationId){
  await client.query('SELECT id FROM publications WHERE id=$1 FOR UPDATE',[publicationId]);
+ if(require('./saleOffer').checkout()){
+  const agreements=await client.query("SELECT 1 FROM term_sale_acceptances WHERE publication_id=$1 AND state IN ('frozen','prepared','submitted') LIMIT 1",[publicationId]);
+  if(agreements.rowCount)throw error('La venta tiene una autorización pendiente. Consulta su estado antes de cambiarla.',409);
+ }
  const pending=await client.query("SELECT 1 FROM chain_operations o LEFT JOIN marketplace_payment_settlements s ON s.operation_id=o.id WHERE kind='marketplace' AND payload->>'publicationId'=$1 AND (state IN ('pending','conflict') OR (state='prepared' AND (payload->'authorization'->>'deadline')::numeric>EXTRACT(EPOCH FROM NOW())) OR (state='confirmed' AND s.operation_id IS NULL)) LIMIT 1",[String(publicationId)]);
  if(pending.rowCount)throw error('La publicación tiene un pago en curso. Espera su conciliación antes de cambiarla.');
 }

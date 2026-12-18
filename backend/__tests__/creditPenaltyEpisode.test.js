@@ -13,6 +13,7 @@ test('V6 conserva base y ciclo después de confirmación con respuesta perdida y
         last_mora_cured_at: new Date(), mora_penalty_base_limit: '50', mora_target_limit: '100',
         mora_episode_base_limit: null, mora_episode_started_at: null };
     const query = jest.fn(async (sql, args) => {
+        if(sql.includes('SUM(until_epoch-since_epoch)'))return {rows:[{seconds:'0'}]};
         if (sql.includes('SELECT web3_wallet_address')) return { rows: [{ ...row }] };
         if (sql.includes('SELECT id FROM chain_operations')) return { rowCount: 0, rows: [] };
         if (sql.includes('FROM credit_referral_awards')) return { rows: [{ total: awardTotal, after_start: 0 }] };
@@ -55,7 +56,13 @@ test('V6 conserva base y ciclo después de confirmación con respuesta perdida y
     });
     jest.doMock('../src/config/db', () => ({ query }));
     jest.doMock('../src/services/chainOperationStore', () => ({ locked: async (_pool, _key, callback) => callback({ query }) }));
-    jest.doMock('../src/services/v6ChainBridge', () => ({ activeV6Config: () => ({ contracts: { RiskRegistry: risk, CommitmentLedger: ledger } }) }));
+    jest.doMock('../src/services/v6ChainBridge', () => ({
+        activeV6Config: () => ({ contracts: { RiskRegistry: risk, CommitmentLedger: ledger } }),
+        getUserAuditDetailedV6: async()=>({success:true,blockTimestamp:Math.floor(Date.now()/1000),
+            blockHash:'0x'+'a'.repeat(64),debtLots:[{isOverdue:true}],
+            credit:{hasMatured:true,settlementState:'uncovered',isDelinquent:true,
+              isKYCVerified:true,baseLimit:require('ethers').formatUnits(chainLimit,6)}})
+    }));
     jest.doMock('../src/services/web3BridgeService', () => ({ provider, setCreditLimit: write }));
     let service = require('../src/services/creditScoringService');
     service.calculateUserScore = async () => 100;

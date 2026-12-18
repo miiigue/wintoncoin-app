@@ -68,6 +68,9 @@ async function validateV6Demo({provider, contracts, Contract, getAddress, keccak
 
 async function verifyAtBlock({provider, contracts, Contract, getAddress, keccak256, manifest, localRehearsal, requireFrozen,blockTag,chainId}){
   const names = new Set(['ProtocolModeController', 'RiskRegistry', 'ProtocolConfig', ...Object.keys(LINKS), ...Object.values(LINKS).flatMap(Object.values)]);
+  const sales=Boolean(contracts.SaleTermsV61 || manifest?.contracts?.SaleTermsV61 || manifest?.saleCheckoutEnabled);
+  if(sales)names.add('SaleTermsV61');
+  if(contracts.LiquidityReserve || manifest?.contracts?.LiquidityReserve)names.add('LiquidityReserve');
   if (!localRehearsal && !manifest) throw new Error('Manifiesto V6 Demo incompleto.');
   if (manifest && (manifest.epoch !== 'V6_DEMO' || String(manifest.chainId) !== chainId || !manifest.codeHashes || !manifest.owners || !manifest.roles || !keccak256)) throw new Error('Manifiesto V6 Demo incompleto.');
   const addresses = {};
@@ -95,7 +98,38 @@ async function verifyAtBlock({provider, contracts, Contract, getAddress, keccak2
     });
   }
   const checks = [];
-  for (const [source, links] of Object.entries(LINKS)) {
+  if(sales){
+    const engine=new Contract(addresses.PaymentEngine,['function termSales() view returns(address)'],provider);
+    const module=new Contract(addresses.SaleTermsV61,[
+      'function engine() view returns(address)','function ledger() view returns(address)',
+      'function settler() view returns(address)','function routeToReserve() view returns(bool)',
+      'function reserve() view returns(address)'
+    ],provider);
+    checks.push(
+      async()=>{if(getAddress(await engine.termSales({blockTag}))!==addresses.SaleTermsV61)throw Error('Módulo de ventas sin enlazar');},
+      async()=>{if(getAddress(await module.engine({blockTag}))!==addresses.PaymentEngine)throw Error('Motor de ventas incorrecto');},
+      async()=>{if(getAddress(await module.ledger({blockTag}))!==addresses.CommitmentLedger)throw Error('Registro de compromisos incorrecto');},
+      async()=>{
+        const current=getAddress(await module.settler({blockTag}));
+        if(manifest && (manifest.saleCheckoutEnabled||!/^0x0{40}$/i.test(current)) &&
+          (/^0x0{40}$/i.test(current)||current!==getAddress(manifest.saleOperator)))throw Error('Operador de ventas no verificado');
+      },
+      async()=>{
+        const routing=await module.routeToReserve({blockTag});
+        if(routing && getAddress(await module.reserve({blockTag}))!==addresses.LiquidityReserve)
+          throw Error('Reserva de liquidez no verificada');
+        if(addresses.LiquidityReserve)await require('./reserveCouncil').verifyCouncil(provider,
+            addresses.LiquidityReserve,manifest,{blockTag,allowDormant:!routing});
+      }
+    );
+  }
+  const expectedLinks=addresses.LiquidityReserve ? {...LINKS,
+    ExchangeRouter:{...LINKS.ExchangeRouter,reserve:'LiquidityReserve'},
+    BlueTokenV6:{...LINKS.BlueTokenV6,exchangeReserve:'LiquidityReserve'},
+    LiquidityReserve:{
+    router:'ExchangeRouter',custody:'ExchangeCustody',blueToken:'BlueTokenV6',usdt:'USDT'
+  }} : LINKS;
+  for (const [source, links] of Object.entries(expectedLinks)) {
     const methods = Object.keys(links);
     const instance = new Contract(addresses[source], methods.map(name => `function ${name}() view returns(address)`), provider);
     for (const [method, target] of Object.entries(links)) {

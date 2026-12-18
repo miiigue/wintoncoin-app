@@ -23,36 +23,38 @@ function paymentRequest(contracts, message) {
 async function quotePayment(provider, contracts, payer, amount) {
   const block = await provider.getBlock('latest');
   const overrides = {blockTag:block.number};
-  const engine = new Contract(contracts.PaymentEngine,['function paymentStateHash(address) view returns(bytes32)'],provider);
+  const engine = new Contract(contracts.PaymentEngine,['function paymentStateHash(address) view returns(bytes32)',
+    'function maturedCoverage(address) view returns(uint256,uint256)'],provider);
   const auth = new Contract(contracts.PaymentAuthorization,['function nonces(address) view returns(uint256)'],provider);
   const cfg = new Contract(contracts.ProtocolConfig,['function activeConfig() view returns(uint128 maxPayment,uint48 duration,uint16 feeBps)'],provider);
-  const blue = new Contract(contracts.BlueTokenV6,['function balanceOf(address) view returns(uint256)'],provider);
+  const blue = new Contract(contracts.BlueTokenV6,['function balanceOf(address) view returns(uint256)','function eligibleBalanceOf(address) view returns(uint256)'],provider);
   const ledger = new Contract(contracts.CommitmentLedger,['function matured(address) view returns(uint256)'],provider);
   const [config,balance,due,nonce,payerStateHash] = await Promise.all([
-    cfg.activeConfig(overrides),blue.balanceOf(payer,overrides),ledger.matured(payer,overrides),
+    cfg.activeConfig(overrides),contracts.SaleTermsV61 ? blue.eligibleBalanceOf(payer,overrides) : blue.balanceOf(payer,overrides),ledger.matured(payer,overrides),
     auth.nonces(payer,overrides),engine.paymentStateHash(payer,overrides)
   ]);
-  if (amount <= 0n || amount > config.maxPayment || due > balance)
-    throw Error('El importe o la deuda vencida impide este pago V6');
+  const covered=due>balance && contracts.SaleTermsV61 ? (await engine.maturedCoverage(payer,overrides))[0] : 0n;
+  if (amount <= 0n || amount > config.maxPayment || due > balance+covered)
+    throw Error('El importe o el compromiso RED vencido sin cobertura impide este pago');
   const fee = amount * config.feeBps / 10000n;
   const total = amount + fee;
-  const blueAmount = balance - due < total ? balance - due : total;
+  const blueAmount = balance<=due ? 0n : balance-due<total ? balance-due : total;
   return {fee,blueAmount,redAmount:total-blueAmount,duration:config.duration,feeBps:config.feeBps,nonce,payerStateHash,block};
 }
 function paymentCall(contracts, message, signature) {
   return {to:getAddress(contracts.PaymentEngine),value:'0',
-    data:iface.encodeFunctionData('processAuthorizedPayment',[message,signature]),label:'Pago V6 autorizado por el usuario'};
+    data:iface.encodeFunctionData('processAuthorizedPayment',[message,signature]),label:'Pago autorizado por el usuario'};
 }
 function confirmedPayment(receipt, contracts, payment) {
   const logs = receipt.logs.filter(l => getAddress(l.address) === getAddress(contracts.PaymentEngine) &&
     l.topics[0] === iface.getEvent('PaymentProcessed').topicHash);
-  if(receipt.status !== 1 || logs.length !== 1) throw Error('Falta la confirmación única del pago V6');
+  if(receipt.status !== 1 || logs.length !== 1) throw Error('Falta la confirmación única del pago');
   const e = iface.parseLog(logs[0]).args;
   const fee = BigInt(payment.amount)*BigInt(payment.feeBps)/10000n;
   if(e.payer !== getAddress(payment.payer) || e.payee !== getAddress(payment.payee) ||
     e.amount !== BigInt(payment.amount) || e.fee !== fee || e.blueUsed !== BigInt(payment.blueAmount) ||
     e.redCreated !== BigInt(payment.redAmount) || e.blueUsed+e.redCreated !== e.amount+fee)
-    throw Error('El pago V6 confirmado no coincide con la autorización');
+    throw Error('El pago confirmado no coincide con la autorización');
   return {netAmount:e.amount,fee:e.fee};
 }
 module.exports = {iface,paymentRequest,paymentCall,confirmedPayment,quotePayment};

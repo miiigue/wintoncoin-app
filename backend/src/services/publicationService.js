@@ -494,7 +494,7 @@ function parseStrictMicroUnits(rawValue, fieldName = 'amount') {
  * excluyendo publicaciones eliminadas/completadas/vencidas sin aceptaciones en curso.
  * Fail-closed: propaga error si queryable falla o si BD devuelve un importe corrupto.
  */
-async function getActiveTaskReserveUnits(queryable, { walletAddress } = {}) {
+async function getActiveTaskReserveUnits(queryable, { walletAddress, tasksOnly = false } = {}) {
     if (!queryable || typeof queryable.query !== 'function' || !walletAddress) {
         throw new Error('Parámetros inválidos al consultar reservas RED activas.');
     }
@@ -527,7 +527,9 @@ async function getActiveTaskReserveUnits(queryable, { walletAddress } = {}) {
         [String(walletAddress).trim()]
     );
     const rawLocked = holdRes?.rows?.[0]?.total_locked;
-    return parseStrictMicroUnits(rawLocked ?? '0', 'web3_escrow_holds.amount_locked');
+    const tasks = parseStrictMicroUnits(rawLocked ?? '0', 'web3_escrow_holds.amount_locked');
+    if (tasksOnly || !require('./v6ChainBridge').activeV6Config()?.contracts?.SaleTermsV61) return tasks;
+    return tasks + await require('./termSaleAcceptance').getActiveTermReserveUnits(queryable, {walletAddress});
 }
 
 /**

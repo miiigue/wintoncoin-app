@@ -62,6 +62,15 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
         };
     }
 
+    router.post('/api/publications/term-quote', requireAcceptedLegalByUsernameField(['authorUsername']), async (req,res)=>{
+        res.set('Cache-Control','no-store');
+        try {
+            const {offer,currentPolicy}=require('../services/saleOffer');
+            const policy=await currentPolicy();
+            if(!policy)return res.json({enabled:false});
+            return res.json({enabled:true,quote:offer(req.body.authorUsername,req.body.blueSell,policy,Date.now()+300000)});
+        }catch{return res.status(422).json({message:'No se pudo verificar el importe o el plazo de la venta.'});}
+    });
     // Ruta para crear una nueva Publicación
     router.post('/publish', requireAcceptedLegalByUsernameField(['authorUsername']), async (req, res) => {
         const {
@@ -80,6 +89,14 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             return res.status(400).json({ message: "Faltan datos requeridos para la publicación." });
         }
 
+        let selected=null;
+        if(req.body.saleTerm!=null){
+            if(publicationType!=='sell')return res.status(400).json({message:'El plazo se ofrece únicamente en ventas.'});
+            try{
+                const {currentPolicy,selectedOffer}=require('../services/saleOffer');
+                selected=selectedOffer(authorUsername,blueSell,req.body.saleTerm,await currentPolicy());
+            }catch{return res.status(409).json({message:'Actualiza el precio y vuelve a confirmar las condiciones de la venta.'});}
+        }
         const client = await pool.connect();
         try {
             // --- INICIO DE LA TRANSACCIÓN ---
@@ -148,6 +165,8 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             }
 
             const isSellPost = publicationType === 'sell' || publicationType === 'donation';
+            if(publicationType==='sell' && settings.pre_launch_mode_enabled!=='true' && !selected && require('../services/saleOffer').checkout())
+                throw {status:409,message:'Confirma el precio y las comisiones antes de publicar la venta.'};
 
             // Lógica de costo: 
             // - Si es donación, usamos goalAmount (la meta).
@@ -313,7 +332,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                        AND status = 'locked'`,
                     [debtResponsible.user_id]
                 );
-                const alreadyLockedUnits = toMicroUnits(escrowLockedRes.rows[0]?.total_locked);
+                let alreadyLockedUnits = toMicroUnits(escrowLockedRes.rows[0]?.total_locked);
 
                 const v6Bridge = require('../services/v6ChainBridge');
                 const v6Config = v6Bridge.activeV6Config();
@@ -323,6 +342,11 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                         throw { status: 412, message: 'Activa tu billetera Web3 antes de publicar una solicitud de pago.' };
                     }
                     const web3Bridge = require('../services/web3BridgeService');
+                    if (v6Config.contracts?.SaleTermsV61) {
+                        alreadyLockedUnits += await require('../services/termSaleAcceptance').getActiveTermReserveUnits(
+                            client, {walletAddress: userFinRow.web3_wallet_address}
+                        );
+                    }
                     const onChainAudit = await web3Bridge.getUserAuditDetailed(userFinRow.web3_wallet_address, 0, 1, 'latest');
                     if (!onChainAudit?.success) {
                         throw { status: 503, message: 'No se pudo confirmar tu capacidad on-chain en V6. Intenta nuevamente.' };
@@ -392,6 +416,11 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 demandsEvidence,
                 isPreLaunch
             ]);
+            if(selected){
+                if(isPreLaunch || require('ethers').parseUnits(String(cost),6)!==BigInt(selected.priceUnits))
+                    throw {status:409,message:'No se puede registrar la venta con estas condiciones.'};
+                await client.query('UPDATE publications SET sale_terms=$1 WHERE id=$2',[selected,result.rows[0].id]);
+            }
 
             await logAuditEvent(client, req, {
                 eventType: 'publication.created',
@@ -433,7 +462,8 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             await client.query('COMMIT');
             console.log(`[ROUTE DIAGNOSTIC] ✅ Transacción de publicación confirmada. ID: ${result.rows[0].id}`);
 
-            res.status(201).json({ message: "Publicación creada exitosamente.", publicationId: result.rows[0].id });
+            res.status(201).json({ message: "Publicación creada exitosamente.", publicationId: result.rows[0].id,
+                ...(selected?{saleTerm:{quoteId:selected.quoteId,extensionDays:selected.extensionDays}}:{}) });
 
             // Enviamos la notificación DESPUÉS de responder al cliente (Non-blocking)
             // para que si falla el push, el usuario no reciba error de "Failed to fetch"
@@ -1949,6 +1979,9 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 ), 0)) as total_slots,
                 p.category, p.expires_at,
                 p.is_quick_sale, p.target_username, p.form_fields, p.show_preflight_modal,
+                CASE WHEN p.sale_terms IS NOT NULL THEN json_build_object(
+                    'extensionDays',p.sale_terms->'extensionDays','buyerFeeBps',p.sale_terms->'buyerFeeBps',
+                    'sellerFeeBps',p.sale_terms->'sellerFeeBps') END AS sale_terms,
                 p.goal_amount, p.current_amount, p.beneficiary_referral_code,
                 p.image_urls, p.requires_evidence,
                 u.username as author_username,
