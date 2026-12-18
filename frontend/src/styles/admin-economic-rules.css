@@ -528,6 +528,12 @@
     linear-gradient(180deg, #060a12 0%, #180b0e 100%);
 }
 
+.admin-econ-page .econ-arc-card--blue {
+  border-left-color: #38bdf8;
+  background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.11), transparent 55%),
+    linear-gradient(180deg, #060a12 0%, #091322 100%);
+}
+
 .admin-econ-page .econ-state-pill {
   display: inline-block;
   font-size: 0.72rem;
@@ -674,6 +680,10 @@
 
 .admin-econ-page .econ-arc-big.is-red {
   color: #f87171;
+}
+
+.admin-econ-page .econ-arc-big.is-blue {
+  color: #38bdf8;
 }
 
 .admin-econ-page .econ-arc-sub {
