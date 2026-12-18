@@ -198,6 +198,8 @@ class MarketplacePayments {
   const row=await this.store.get(operationId);
   if(row.kind!=='marketplace'||row.payload.payerId!==userId)throw error('Pago no encontrado.',404);
   const settled=(await this.journalPool.query('SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1',[row.id])).rowCount>0;
+  if(row.state==='abandoned'&&row.error_code==='EXPIRED_UNSENT'&&row.steps.length===0&&!settled)
+   return expiredPayment(row);
   if(row.state==='abandoned'&&row.error_code==='CANCELLED_UNSENT'&&row.steps.length===0&&!settled)
    return {...publicResult(row),state:'expired',authorization:null,success:false,settled:false,canRenew:true,cancelled:true,message:'La compra fue cancelada sin envío. Vuelve a la publicación.'};
   if(row.state==='prepared'&&deployment.isV6Epoch(row.payload.epoch)){

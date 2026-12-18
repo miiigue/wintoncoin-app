@@ -60,6 +60,16 @@ test('vence solo con tiempo de la cadena y sin pasos',async()=>{
  row.state='pending';
  expect(await svc.status(11,'op')).toMatchObject({state:'pending',txHash:'tx',authorization:null});
 });
+test('archivo vencido sin envío permite revisar un nuevo pago sin indicar cancelación',async()=>{
+ const {svc,row}=fixture();
+ Object.assign(row,{state:'abandoned',error_code:'EXPIRED_UNSENT'});
+ const status=await svc.status(11,'op');
+ expect(status).toMatchObject({state:'expired',requiresSignature:false,canRenew:true,authorization:null,success:false});
+ expect(status.cancelled).toBeFalsy();
+ await expect(svc.status(8,'op')).rejects.toMatchObject({status:404});
+ row.steps=[{hash:'tx'}];
+ expect((await svc.status(11,'op')).canRenew).toBeUndefined();
+});
 test('cancelación sin envío termina la consulta sin volver a firmar',async()=>{
  const {svc,row}=fixture();
  Object.assign(row,{state:'abandoned',error_code:'CANCELLED_UNSENT'});
