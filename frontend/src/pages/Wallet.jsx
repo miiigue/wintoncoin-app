@@ -473,7 +473,7 @@ function Wallet() {
           </div>
         </div>
 
-        {connectedWallet && ['demo.wintoncoin.com','www.demo.wintoncoin.com'].includes(window.location.hostname) &&
+        {connectedWallet && typeof window !== 'undefined' && ['demo.wintoncoin.com','www.demo.wintoncoin.com'].includes(window.location?.hostname) &&
           <RedDuePreferences key={connectedWallet} />}
         {/* LOTES DE COMPROMISO REGISTRADOS EN COREPROTOCOL */}
         {debtLots.length > 0 && (
