@@ -980,6 +980,21 @@
   grid-column: 1 / -1;
 }
 
+.admin-econ-page .econ-title-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  margin: 0.45rem 0 0.35rem;
+}
+
+.admin-econ-page .econ-title-bar h3 {
+  margin: 0;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 1.18rem;
+}
+
 .admin-econ-page .econ-diag-head-row {
   display: flex;
   align-items: center;
@@ -1037,9 +1052,10 @@
   color: #94a3b8;
   font-size: 0.78rem;
   font-weight: 700;
-  padding: 0.3rem 0.65rem;
+  padding: 0.34rem 0.72rem;
   border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .admin-econ-page .econ-toggle button.active {

@@ -4,15 +4,13 @@ import React, { useState } from 'react';
  * ============================================================================
  * [WINTONCOIN] - DIAGRAMAS ANIMADOS DE REGLAS ECONÓMICAS
  * ============================================================================
- * Implementa los 3 formatos visuales definidos en `.agents/skills/winton-animaciones`:
- * - Formato 1: Carriles Comparativos en Paralelo (Comisiones V6.1)
- * - Formato 2: Arco de Flujo con Cambio de Estado y Titular Hero
- *   (Estados del Token BLUE + Ciclo de Compromiso RED)
- * - Formato 3: Cuadrícula de Tarjetas en Vivo (4 Mecánicas Atómicas)
+ * Formato unificado interactivo (Arco de Flujo con Cambio de Estado + Cuadrícula
+ * 2x2 de resumen) con botones de selección alineados junto al título de cada
+ * sección y terminología canónica (compromiso RED).
  * ============================================================================
  */
 
-/* --- FORMATO 2: Los Dos Estados del Token BLUE --- */
+/* --- 1. Los Dos Estados del Token BLUE --- */
 function BlueStatesArcDiagram() {
   const [blueState, setBlueState] = useState('parking');
   const isParking = blueState === 'parking';
@@ -24,18 +22,11 @@ function BlueStatesArcDiagram() {
       }`}
     >
       <div className="econ-diag-head">
-        <div className="econ-diag-head-row">
-          <div>
-            <span className={`econ-state-pill ${isParking ? 'is-amber' : 'is-green'}`}>
-              {isParking ? 'EN PARKING · RETENIDO (EJ. 30 DÍAS)' : 'LIBERADO · DISPONIBLE'}
-            </span>
-            <h3>Los Dos Estados del Token BLUE</h3>
-            <p>
-              {isParking
-                ? 'Todo BLUE recién emitido entra en custodia en WintonProtocol durante el plazo de la política (habitualmente 30 días, configurable para nuevas políticas).'
-                : 'Al transcurrir el plazo exacto de parking, el token se consolida como saldo disponible para vender en el Exchange por USDT y retirar el USDT obtenido.'}
-            </p>
-          </div>
+        <span className={`econ-state-pill ${isParking ? 'is-amber' : 'is-green'}`}>
+          {isParking ? 'EN PARKING · RETENIDO (EJ. 30 DÍAS)' : 'LIBERADO · DISPONIBLE'}
+        </span>
+        <div className="econ-title-bar">
+          <h3>Los Dos Estados del Token BLUE</h3>
           <div className="econ-toggle" role="tablist" aria-label="Estado del token BLUE">
             <button
               type="button"
@@ -57,6 +48,11 @@ function BlueStatesArcDiagram() {
             </button>
           </div>
         </div>
+        <p>
+          {isParking
+            ? 'Todo BLUE recién emitido entra en custodia en WintonProtocol durante el plazo de la política (habitualmente 30 días, configurable para nuevas políticas).'
+            : 'Al transcurrir el plazo exacto de parking, el token se consolida como saldo disponible para vender en el Exchange por USDT y retirar el USDT obtenido.'}
+        </p>
       </div>
 
       <div className="econ-arc-stage">
@@ -164,319 +160,27 @@ function BlueStatesArcDiagram() {
   );
 }
 
-/* --- FORMATO 1: Carriles Comparativos en Paralelo (Comisiones V6.1) --- */
-const COMMISSION_LANES = [
-  {
-    id: 'solicitud',
-    theme: 'blue',
-    title: 'Solicitud',
-    subtitle: 'Ejemplo base: 100',
-    originLabel: 'SOLICITANTE',
-    originAmount: '+105 RED',
-    originNote: '100 oferta + 5%',
-    deductionLabel: '0% DESC. TRABAJADOR',
-    deductionPct: 0,
-    outputs: [
-      { label: 'Trabajador (íntegro)', value: '+100 BLUE', tone: 'blue' },
-      { label: 'Tesorería (5%)', value: '+5 BLUE', tone: 'green' },
-    ],
-    pills: ['30 DÍAS', '105 BLUE == 105 RED ✓'],
-  },
-  {
-    id: 'venta',
-    theme: 'amber',
-    title: 'Venta (30d)',
-    subtitle: 'Ejemplo base: 100',
-    originLabel: 'COMPRADOR',
-    originAmount: '+105 RED',
-    originNote: '100 precio + 5%',
-    deductionLabel: '4% RESERVA VENDEDOR',
-    deductionPct: 4,
-    outputs: [
-      { label: 'Vendedor (neto)', value: '+96 BLUE', tone: 'blue' },
-      { label: 'Tesorería (5%)', value: '+5 BLUE', tone: 'green' },
-      { label: 'Reserva (4%)', value: '+4 BLUE', tone: 'amber' },
-    ],
-    pills: ['30 DÍAS', '105 BLUE == 105 RED ✓'],
-  },
-  {
-    id: 'venta-180',
-    theme: 'purple',
-    title: 'Venta (+180d)',
-    subtitle: 'Ejemplo base: 100',
-    originLabel: 'COMPRADOR',
-    originAmount: '+117 RED',
-    originNote: '100 + 5% + 12% plazo',
-    deductionLabel: '+12% PLAZO EXTRA (6×2%)',
-    deductionPct: 12,
-    outputs: [
-      { label: 'Vendedor (neto)', value: '+96 BLUE', tone: 'blue' },
-      { label: 'Tesorería (5% + 12%)', value: '+17 BLUE', tone: 'green' },
-      { label: 'Reserva (4%)', value: '+4 BLUE', tone: 'amber' },
-    ],
-    pills: ['210 DÍAS TOTAL', '117 BLUE == 117 RED ✓'],
-  },
-];
-
-function CommissionsLanesDiagram() {
-  return (
-    <article className="econ-diag-card econ-diag-card--wide">
-      <div className="econ-diag-head">
-        <span className="econ-state-pill is-blue">FORMATO COMPARATIVO · V6.1 DEMO</span>
-        <h3>Solicitud vs Venta vs Venta con Plazo Extendido</h3>
-        <p>
-          Comparativa en paralelo para una operación hipotética de <strong>100</strong>. El autor
-          nunca puede ser contraparte de su propia publicación y la comisión se cobra una sola vez
-          al liquidar con éxito.
-        </p>
-      </div>
-
-      <div className="econ-lanes-grid">
-        {COMMISSION_LANES.map((lane, idx) => (
-          <div key={lane.id} className={`econ-lane econ-lane--${lane.theme}`}>
-            <div className="econ-lane-header">
-              <h4>{lane.title}</h4>
-              <span>{lane.subtitle}</span>
-            </div>
-
-            <div className="econ-lane-origin">
-              <small>{lane.originLabel}</small>
-              <strong>{lane.originAmount}</strong>
-              <span>{lane.originNote}</span>
-            </div>
-
-            {/* Riel vertical con partícula animada */}
-            <div className="econ-lane-rail" aria-hidden="true">
-              <span
-                className="econ-lane-packet"
-                style={{ animationDelay: `${idx * 0.45}s` }}
-              />
-              {lane.deductionPct > 0 && (
-                <span className="econ-lane-meter">{lane.deductionLabel}</span>
-              )}
-            </div>
-
-            {/* Destino tipo tarjeta / billetera */}
-            <div className="econ-lane-device">
-              <div className="econ-lane-device-notch" aria-hidden="true" />
-              {lane.outputs.map((out) => (
-                <div key={out.label} className={`econ-lane-row econ-lane-row--${out.tone}`}>
-                  <span>{out.label}</span>
-                  <strong>{out.value}</strong>
-                </div>
-              ))}
-            </div>
-
-            <div className="econ-lane-pills">
-              {lane.pills.map((p) => (
-                <span key={p} className="econ-lane-pill">{p}</span>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </article>
-  );
-}
-
-/* --- FORMATO 2: Ciclo de Compromiso RED (Al día / Mora / Cura) --- */
-const RED_STATES = {
-  aldia: {
-    pill: 'AL DÍA · DÍA 0 A DÍA 30',
-    tone: 'green',
-    hero: 'LÍMITE AL 100%',
-    sub: 'Si dispones de BLUE al llegar el día 30 (incluso en parking), se amortiza en pareja sin penalización.',
-    rule: 'SIN PERÍODO DE GRACIA · QUEMA PAREADA 1 BLUE + 1 RED = 0',
-    desc: 'Todo compromiso RED vence exactamente en su fecha pactada (dueAt). El usuario puede amortizar antes voluntariamente.',
-    midTitle: '✓ AL DÍA',
-    midSub: 'Lote vigente',
-    endTitle: 'QUEMA 1:1',
-    endSub: '1 BLUE + 1 RED = 0',
-    arc2Label: 'AMORTIZA ✓',
-    arc2Blocked: false,
-  },
-  mora: {
-    pill: 'EN MORA · DÍA 31+ SIN SALDO',
-    tone: 'red',
-    hero: 'LÍMITE AL 50%',
-    sub: 'Al vencer sin BLUE suficiente, el límite disponible se reduce a la mitad y se bloquean nuevas operaciones de crédito.',
-    rule: 'HALVING −50% POR MORA · NUNCA EXPULSA AL USUARIO',
-    desc: 'El remanente vencido bloquea nuevas operaciones de compromiso RED, pero el usuario puede seguir trabajando para obtener BLUE.',
-    midTitle: '⚠ VENCIDO',
-    midSub: 'Falta BLUE',
-    endTitle: 'CRÉDITO BLOQUEADO',
-    endSub: 'Halving −50% límite',
-    arc2Label: 'PENALIZACIÓN ✕',
-    arc2Blocked: true,
-  },
-  cura: {
-    pill: 'EN CURA · POST-PAGO 100%',
-    tone: 'amber',
-    hero: '+10% CADA MES',
-    sub: 'Tras saldar el 100% del compromiso RED vencido, recuperas 10% mensual del límite recortado (restauración total en 10 meses).',
-    rule: 'CONDUCTA INTACHABLE · RECUPERACIÓN GRADUAL EN 10 MESES',
-    desc: 'Una vez liquidado el saldo vencido con BLUE (o USDT vía CollateralVault), la cuenta entra en recuperación progresiva.',
-    midTitle: '↻ EN CURA',
-    midSub: 'Saldo vencido = 0',
-    endTitle: 'LÍMITE 100%',
-    endSub: '+10% mensual',
-    arc2Label: 'RECUPERA ↑',
-    arc2Blocked: false,
-  },
-};
-
-function RedCycleArcDiagram() {
-  const [mode, setMode] = useState('aldia');
-  const st = RED_STATES[mode];
-
-  return (
-    <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${st.tone}`}>
-      <div className="econ-diag-head">
-        <div className="econ-diag-head-row">
-          <div>
-            <span className={`econ-state-pill is-${st.tone}`}>{st.pill}</span>
-            <h3>Ciclo de Compromiso RED: Al día, Mora y Cura</h3>
-            <p>{st.desc}</p>
-          </div>
-          <div className="econ-toggle" role="tablist" aria-label="Estado de compromiso RED">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'aldia'}
-              className={mode === 'aldia' ? 'active' : ''}
-              onClick={() => setMode('aldia')}
-            >
-              Al día
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'mora'}
-              className={mode === 'mora' ? 'active' : ''}
-              onClick={() => setMode('mora')}
-            >
-              Mora
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'cura'}
-              className={mode === 'cura' ? 'active' : ''}
-              onClick={() => setMode('cura')}
-            >
-              Cura
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="econ-arc-stage">
-        <svg
-          viewBox="0 0 760 175"
-          className="econ-arc-svg"
-          role="img"
-          aria-label={`Ciclo de compromiso RED en estado ${mode}: ${st.hero}`}
-        >
-          <path d="M 140 102 Q 260 22 380 102" className="econ-arc-path econ-arc-path--blue" />
-          <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
-            <animateMotion dur="2.5s" repeatCount="indefinite" path="M 140 102 Q 260 22 380 102" />
-          </circle>
-
-          <path
-            d="M 380 102 Q 500 22 620 102"
-            className={`econ-arc-path ${st.arc2Blocked ? 'econ-arc-path--blocked' : 'econ-arc-path--green'}`}
-          />
-          {!st.arc2Blocked && (
-            <circle r="5" className="econ-arc-dot econ-arc-dot--green">
-              <animateMotion dur="2.5s" begin="0.6s" repeatCount="indefinite" path="M 380 102 Q 500 22 620 102" />
-            </circle>
-          )}
-
-          <rect x="215" y="34" width="90" height="20" rx="5" className="econ-arc-badge-bg" />
-          <text x="260" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">DÍA 30</text>
-
-          <rect x="448" y="34" width="104" height="20" rx="5" className="econ-arc-badge-bg" />
-          <text
-            x="500"
-            y="48"
-            textAnchor="middle"
-            className={`econ-arc-badge-txt ${st.arc2Blocked ? 'econ-arc-txt--red' : 'econ-arc-txt--green'}`}
-          >
-            {st.arc2Label}
-          </text>
-
-          <g transform="translate(140, 108)">
-            <rect x="-78" y="-28" width="156" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
-            <text y="-5" textAnchor="middle" className="econ-svg-title">EMISIÓN RED</text>
-            <text y="13" textAnchor="middle" className="econ-svg-sub">Día 0 · Compromiso</text>
-          </g>
-          <g transform="translate(380, 108)">
-            <rect
-              x="-82"
-              y="-28"
-              width="164"
-              height="56"
-              rx="12"
-              className={`econ-svg-node econ-svg-node--${st.tone}`}
-            />
-            <text y="-5" textAnchor="middle" className="econ-svg-title">{st.midTitle}</text>
-            <text y="13" textAnchor="middle" className="econ-svg-sub">{st.midSub}</text>
-          </g>
-          <g transform="translate(620, 108)">
-            <rect
-              x="-84"
-              y="-28"
-              width="168"
-              height="56"
-              rx="12"
-              className={`econ-svg-node econ-svg-node--${st.tone}`}
-            />
-            <text y="-5" textAnchor="middle" className="econ-svg-title">{st.endTitle}</text>
-            <text y="13" textAnchor="middle" className="econ-svg-sub">{st.endSub}</text>
-          </g>
-        </svg>
-      </div>
-
-      <div className="econ-arc-hero">
-        <div className={`econ-arc-big is-${st.tone}`}>{st.hero}</div>
-        <p className="econ-arc-sub">{st.sub}</p>
-        <span className="econ-arc-rule">{st.rule}</span>
-      </div>
-    </article>
-  );
-}
-
-/* --- FORMATO 2: Tokens RED — Intransferibles y Cómo se Queman --- */
+/* --- 2. Tokens RED: Intransferibles y Cómo se Queman --- */
 function RedIntransferibleDiagram() {
   const [tab, setTab] = useState('transfer');
 
   const isTransfer = tab === 'transfer';
   const isWork = tab === 'work';
   const isUsdt = tab === 'usdt';
-
   const tone = isTransfer ? 'red' : isWork ? 'green' : 'blue';
 
   return (
     <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${tone}`}>
       <div className="econ-diag-head">
-        <div className="econ-diag-head-row">
-          <div>
-            <span className={`econ-state-pill is-${tone}`}>
-              {isTransfer
-                ? 'INTRANSFERIBLE · ANCLADO A TU BILLETERA'
-                : isWork
-                ? 'QUEMA CON BLUE · 1 BLUE + 1 RED = 0'
-                : 'USDT COMPRA BLUE · RED NUNCA SALE'}
-            </span>
-            <h3>Tokens RED: Intransferibles y Cómo se Queman</h3>
-            <p>
-              {isTransfer
-                ? 'Un compromiso RED nunca puede enviarse a otra persona ni trasladarse al Exchange FIFO. Solo existe en tu cuenta hasta que lo quemas.'
-                : isWork
-                ? 'La vía principal para eliminar tus RED: realizas una tarea o venta, recibes BLUE (incluso en parking) y se queman en pareja dentro de tu billetera.'
-                : 'Si no tienes BLUE, depositas USDT en la bóveda (CollateralVault). Tu USDT compra BLUE en el Exchange FIFO y ese BLUE regresa a quemar tu RED.'}
-            </p>
-          </div>
+        <span className={`econ-state-pill is-${tone}`}>
+          {isTransfer
+            ? 'INTRANSFERIBLE · ANCLADO A TU BILLETERA'
+            : isWork
+            ? 'QUEMA CON BLUE · 1 BLUE + 1 RED = 0'
+            : 'USDT COMPRA BLUE · RED NUNCA SALE'}
+        </span>
+        <div className="econ-title-bar">
+          <h3>Tokens RED: Intransferibles y Cómo se Queman</h3>
           <div className="econ-toggle" role="tablist" aria-label="Comportamiento del token RED">
             <button
               type="button"
@@ -507,6 +211,13 @@ function RedIntransferibleDiagram() {
             </button>
           </div>
         </div>
+        <p>
+          {isTransfer
+            ? 'Un compromiso RED nunca puede enviarse a otra persona ni trasladarse al Exchange FIFO. Solo existe en tu cuenta hasta que lo quemas.'
+            : isWork
+            ? 'La vía principal para eliminar tus RED: realizas una tarea o venta, recibes BLUE (incluso en parking) y se queman en pareja dentro de tu billetera.'
+            : 'Si no tienes BLUE, depositas USDT en la bóveda (CollateralVault). Tu USDT compra BLUE en el Exchange FIFO y ese BLUE regresa a quemar tu RED.'}
+        </p>
       </div>
 
       <div className="econ-arc-stage">
@@ -665,8 +376,325 @@ function RedIntransferibleDiagram() {
   );
 }
 
-/* --- FORMATO 3: Cuadrícula 2x2 de Reglas Clave en Español Claro --- */
-const LIVE_CARDS = [
+/* --- 3. Comisiones V6.1: Solicitud vs Venta (Formato 2 unificado, sin 180d) --- */
+function CommissionsArcDiagram() {
+  const [mode, setMode] = useState('solicitud');
+  const isSolicitud = mode === 'solicitud';
+  const tone = isSolicitud ? 'blue' : 'amber';
+
+  return (
+    <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${tone}`}>
+      <div className="econ-diag-head">
+        <span className={`econ-state-pill is-${tone}`}>
+          {isSolicitud ? 'SOLICITUD · COMISIÓN 5% PAGADOR' : 'VENTA · 5% COMPRADOR + 4% VENDEDOR'}
+        </span>
+        <div className="econ-title-bar">
+          <h3>Comisiones V6.1: Solicitud vs Venta</h3>
+          <div className="econ-toggle" role="tablist" aria-label="Tipo de publicación V6.1">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSolicitud}
+              className={isSolicitud ? 'active' : ''}
+              onClick={() => setMode('solicitud')}
+            >
+              Solicitud (100)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isSolicitud}
+              className={!isSolicitud ? 'active' : ''}
+              onClick={() => setMode('venta')}
+            >
+              Venta (100)
+            </button>
+          </div>
+        </div>
+        <p>
+          {isSolicitud
+            ? 'En una solicitud de 100: el solicitante asume el 5% de comisión y el trabajador recibe íntegros los 100 BLUE.'
+            : 'En una venta ordinaria de 100 con reserva activa: el comprador asume +5% y al vendedor se le descuenta 4% hacia la reserva.'}
+        </p>
+      </div>
+
+      <div className="econ-arc-stage">
+        {isSolicitud ? (
+          <svg
+            viewBox="0 0 780 210"
+            className="econ-arc-svg"
+            role="img"
+            aria-label="Comisiones en Solicitud de 100: Solicitante asume +105 RED; Trabajador recibe +100 BLUE y Tesorería recibe +5 BLUE."
+          >
+            <path d="M 270 96 Q 415 34 560 60" className="econ-arc-path econ-arc-path--blue" />
+            <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
+              <animateMotion dur="2.3s" repeatCount="indefinite" path="M 270 96 Q 415 34 560 60" />
+            </circle>
+
+            <path d="M 270 116 Q 415 178 560 152" className="econ-arc-path econ-arc-path--green" />
+            <circle r="5" className="econ-arc-dot econ-arc-dot--green">
+              <animateMotion dur="2.3s" begin="0.55s" repeatCount="indefinite" path="M 270 116 Q 415 178 560 152" />
+            </circle>
+
+            <rect x="360" y="34" width="110" height="20" rx="5" className="econ-arc-badge-bg" />
+            <text x="415" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">ÍNTEGRO 100%</text>
+
+            <rect x="366" y="158" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
+            <text x="415" y="172" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">COMISIÓN 5%</text>
+
+            <g transform="translate(170, 106)">
+              <rect x="-100" y="-32" width="200" height="64" rx="14" className="econ-svg-node econ-svg-node--red" />
+              <text y="-6" textAnchor="middle" className="econ-svg-title">SOLICITANTE</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">+105 RED (100 + 5%)</text>
+            </g>
+            <g transform="translate(646, 60)">
+              <rect x="-86" y="-28" width="172" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
+              <text y="-4" textAnchor="middle" className="econ-svg-title">TRABAJADOR</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">+100 BLUE (Parking)</text>
+            </g>
+            <g transform="translate(646, 152)">
+              <rect x="-86" y="-28" width="172" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
+              <text y="-4" textAnchor="middle" className="econ-svg-title">TESORERÍA</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">+5 BLUE (Parking)</text>
+            </g>
+          </svg>
+        ) : (
+          <svg
+            viewBox="0 0 780 245"
+            className="econ-arc-svg"
+            role="img"
+            aria-label="Comisiones en Venta de 100: Comprador asume +105 RED; Vendedor recibe +96 BLUE, Tesorería +5 BLUE y Reserva +4 BLUE."
+          >
+            <path d="M 270 108 Q 415 34 560 44" className="econ-arc-path econ-arc-path--blue" />
+            <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
+              <animateMotion dur="2.4s" repeatCount="indefinite" path="M 270 108 Q 415 34 560 44" />
+            </circle>
+
+            <path d="M 270 122 L 560 122" className="econ-arc-path econ-arc-path--green" />
+            <circle r="5" className="econ-arc-dot econ-arc-dot--green">
+              <animateMotion dur="2.4s" begin="0.45s" repeatCount="indefinite" path="M 270 122 L 560 122" />
+            </circle>
+
+            <path d="M 270 136 Q 415 210 560 200" className="econ-arc-path econ-arc-path--blue" />
+            <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
+              <animateMotion dur="2.4s" begin="0.9s" repeatCount="indefinite" path="M 270 136 Q 415 210 560 200" />
+            </circle>
+
+            <rect x="366" y="34" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
+            <text x="415" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">NETO 96%</text>
+
+            <rect x="366" y="112" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
+            <text x="415" y="126" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">COMISIÓN 5%</text>
+
+            <rect x="366" y="190" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
+            <text x="415" y="204" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">RESERVA 4%</text>
+
+            <g transform="translate(170, 122)">
+              <rect x="-100" y="-32" width="200" height="64" rx="14" className="econ-svg-node econ-svg-node--red" />
+              <text y="-6" textAnchor="middle" className="econ-svg-title">COMPRADOR</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">+105 RED (100 + 5%)</text>
+            </g>
+            <g transform="translate(646, 44)">
+              <rect x="-86" y="-26" width="172" height="52" rx="12" className="econ-svg-node econ-svg-node--blue" />
+              <text y="-4" textAnchor="middle" className="econ-svg-title">VENDEDOR</text>
+              <text y="12" textAnchor="middle" className="econ-svg-sub">+96 BLUE (100 − 4%)</text>
+            </g>
+            <g transform="translate(646, 122)">
+              <rect x="-86" y="-26" width="172" height="52" rx="12" className="econ-svg-node econ-svg-node--green" />
+              <text y="-4" textAnchor="middle" className="econ-svg-title">TESORERÍA</text>
+              <text y="12" textAnchor="middle" className="econ-svg-sub">+5 BLUE (5%)</text>
+            </g>
+            <g transform="translate(646, 200)">
+              <rect x="-86" y="-26" width="172" height="52" rx="12" className="econ-svg-node econ-svg-node--amber" />
+              <text y="-4" textAnchor="middle" className="econ-svg-title">RESERVA</text>
+              <text y="12" textAnchor="middle" className="econ-svg-sub">+4 BLUE (4%)</text>
+            </g>
+          </svg>
+        )}
+      </div>
+
+      <div className="econ-arc-hero">
+        <div className={`econ-arc-big is-${tone}`}>
+          {isSolicitud ? '100 + 5 = 105 BLUE == 105 RED' : '96 + 5 + 4 = 105 BLUE == 105 RED'}
+        </div>
+        <p className="econ-arc-sub">
+          La comisión se cobra una sola vez al liquidar con éxito. El autor nunca puede ser contraparte de su propia publicación.
+        </p>
+        <span className="econ-arc-rule">
+          PARIDAD EXACTA EN CADA LIQUIDACIÓN · PLAZO ORDINARIO 30 DÍAS
+        </span>
+      </div>
+    </article>
+  );
+}
+
+/* --- 4. Ciclo de Compromiso RED: Al día, Mora y Recuperación --- */
+const RED_STATES = {
+  aldia: {
+    pill: 'AL DÍA · DÍA 0 A DÍA 30',
+    tone: 'green',
+    hero: 'LÍMITE AL 100%',
+    sub: 'Si dispones de BLUE al llegar el día 30 (incluso en parking), se amortiza en pareja sin penalización.',
+    rule: 'SIN PERÍODO DE GRACIA · QUEMA PAREADA 1 BLUE + 1 RED = 0',
+    desc: 'Todo compromiso RED vence exactamente en su fecha pactada (dueAt). El usuario puede amortizar antes voluntariamente.',
+    midTitle: '✓ AL DÍA',
+    midSub: 'Lote vigente',
+    endTitle: 'QUEMA 1:1',
+    endSub: '1 BLUE + 1 RED = 0',
+    arc2Label: 'AMORTIZA ✓',
+    arc2Blocked: false,
+  },
+  mora: {
+    pill: 'EN MORA · DÍA 31+ SIN SALDO',
+    tone: 'red',
+    hero: 'LÍMITE AL 50%',
+    sub: 'Al vencer sin BLUE suficiente, el límite disponible se reduce a la mitad y se bloquean nuevas operaciones de crédito.',
+    rule: 'HALVING −50% POR MORA · NUNCA EXPULSA AL USUARIO',
+    desc: 'El remanente vencido bloquea nuevas operaciones de compromiso RED, pero el usuario puede seguir trabajando para obtener BLUE.',
+    midTitle: '⚠ VENCIDO',
+    midSub: 'Falta BLUE',
+    endTitle: 'CRÉDITO BLOQUEADO',
+    endSub: 'Halving −50% límite',
+    arc2Label: 'PENALIZACIÓN ✕',
+    arc2Blocked: true,
+  },
+  recuperacion: {
+    pill: 'RECUPERACIÓN · POST-PAGO 100%',
+    tone: 'amber',
+    hero: '+10% CADA MES',
+    sub: 'Tras saldar el 100% del compromiso RED vencido, recuperas 10% mensual del límite recortado (restauración total en 10 meses).',
+    rule: 'CONDUCTA INTACHABLE · RECUPERACIÓN GRADUAL EN 10 MESES',
+    desc: 'Una vez liquidado el saldo vencido con BLUE (o USDT vía CollateralVault), la cuenta entra en recuperación progresiva.',
+    midTitle: '↻ RECUPERACIÓN',
+    midSub: 'Saldo vencido = 0',
+    endTitle: 'LÍMITE 100%',
+    endSub: '+10% mensual',
+    arc2Label: 'RECUPERA ↑',
+    arc2Blocked: false,
+  },
+};
+
+function RedCycleArcDiagram() {
+  const [mode, setMode] = useState('aldia');
+  const st = RED_STATES[mode];
+
+  return (
+    <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${st.tone}`}>
+      <div className="econ-diag-head">
+        <span className={`econ-state-pill is-${st.tone}`}>{st.pill}</span>
+        <div className="econ-title-bar">
+          <h3>Ciclo de Compromiso RED: Al día, Mora y Recuperación</h3>
+          <div className="econ-toggle" role="tablist" aria-label="Estado de compromiso RED">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'aldia'}
+              className={mode === 'aldia' ? 'active' : ''}
+              onClick={() => setMode('aldia')}
+            >
+              Al día
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'mora'}
+              className={mode === 'mora' ? 'active' : ''}
+              onClick={() => setMode('mora')}
+            >
+              Mora
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'recuperacion'}
+              className={mode === 'recuperacion' ? 'active' : ''}
+              onClick={() => setMode('recuperacion')}
+            >
+              Recuperación
+            </button>
+          </div>
+        </div>
+        <p>{st.desc}</p>
+      </div>
+
+      <div className="econ-arc-stage">
+        <svg
+          viewBox="0 0 760 175"
+          className="econ-arc-svg"
+          role="img"
+          aria-label={`Ciclo de compromiso RED en estado ${mode}: ${st.hero}`}
+        >
+          <path d="M 140 102 Q 260 22 380 102" className="econ-arc-path econ-arc-path--blue" />
+          <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
+            <animateMotion dur="2.5s" repeatCount="indefinite" path="M 140 102 Q 260 22 380 102" />
+          </circle>
+
+          <path
+            d="M 380 102 Q 500 22 620 102"
+            className={`econ-arc-path ${st.arc2Blocked ? 'econ-arc-path--blocked' : 'econ-arc-path--green'}`}
+          />
+          {!st.arc2Blocked && (
+            <circle r="5" className="econ-arc-dot econ-arc-dot--green">
+              <animateMotion dur="2.5s" begin="0.6s" repeatCount="indefinite" path="M 380 102 Q 500 22 620 102" />
+            </circle>
+          )}
+
+          <rect x="215" y="34" width="90" height="20" rx="5" className="econ-arc-badge-bg" />
+          <text x="260" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">DÍA 30</text>
+
+          <rect x="448" y="34" width="104" height="20" rx="5" className="econ-arc-badge-bg" />
+          <text
+            x="500"
+            y="48"
+            textAnchor="middle"
+            className={`econ-arc-badge-txt ${st.arc2Blocked ? 'econ-arc-txt--red' : 'econ-arc-txt--green'}`}
+          >
+            {st.arc2Label}
+          </text>
+
+          <g transform="translate(140, 108)">
+            <rect x="-78" y="-28" width="156" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
+            <text y="-5" textAnchor="middle" className="econ-svg-title">EMISIÓN RED</text>
+            <text y="13" textAnchor="middle" className="econ-svg-sub">Día 0 · Compromiso</text>
+          </g>
+          <g transform="translate(380, 108)">
+            <rect
+              x="-82"
+              y="-28"
+              width="164"
+              height="56"
+              rx="12"
+              className={`econ-svg-node econ-svg-node--${st.tone}`}
+            />
+            <text y="-5" textAnchor="middle" className="econ-svg-title">{st.midTitle}</text>
+            <text y="13" textAnchor="middle" className="econ-svg-sub">{st.midSub}</text>
+          </g>
+          <g transform="translate(620, 108)">
+            <rect
+              x="-84"
+              y="-28"
+              width="168"
+              height="56"
+              rx="12"
+              className={`econ-svg-node econ-svg-node--${st.tone}`}
+            />
+            <text y="-5" textAnchor="middle" className="econ-svg-title">{st.endTitle}</text>
+            <text y="13" textAnchor="middle" className="econ-svg-sub">{st.endSub}</text>
+          </g>
+        </svg>
+      </div>
+
+      <div className="econ-arc-hero">
+        <div className={`econ-arc-big is-${st.tone}`}>{st.hero}</div>
+        <p className="econ-arc-sub">{st.sub}</p>
+        <span className="econ-arc-rule">{st.rule}</span>
+      </div>
+    </article>
+  );
+}
+
+/* --- 5. Cuadrícula 2x2 de Reglas Clave en Español Claro --- */
+const SPLIT_CARDS = [
   {
     num: 1,
     title: 'Pago de 100 (con 5% de comisión)',
@@ -703,18 +731,6 @@ const LIVE_CARDS = [
       { label: 'El sobrante queda tuyo', tone: 'blue' },
     ],
   },
-  {
-    num: 4,
-    title: 'Amortizar usando USDT (Bóveda)',
-    formula: 'USDT → compra BLUE → quema tu RED',
-    caption: 'Al Exchange solo va tu USDT para comprar BLUE. Tu RED nunca sale de tu billetera.',
-    leftTop: 'TU USDT',
-    leftSub: 'En Bóveda',
-    targets: [
-      { label: 'Compra BLUE (FIFO)', tone: 'blue' },
-      { label: 'Ese BLUE quema tu RED', tone: 'green' },
-    ],
-  },
 ];
 
 function CoreMechanicsLiveGrid() {
@@ -727,7 +743,7 @@ function CoreMechanicsLiveGrid() {
       </div>
 
       <div className="econ-live-grid">
-        {LIVE_CARDS.map((card, cIdx) => (
+        {SPLIT_CARDS.map((card, cIdx) => (
           <div key={card.num} className="econ-live-card">
             <div className="econ-live-head">
               <span className="econ-live-num">{card.num}</span>
@@ -783,6 +799,42 @@ function CoreMechanicsLiveGrid() {
             <p className="econ-live-caption">{card.caption}</p>
           </div>
         ))}
+
+        {/* Tarjeta 4: Flujo secuencial Compra BLUE en Exchange -> Ese BLUE quema tu RED */}
+        <div className="econ-live-card">
+          <div className="econ-live-head">
+            <span className="econ-live-num">4</span>
+            <h4>Amortizar usando USDT (Bóveda)</h4>
+          </div>
+
+          <svg viewBox="0 0 380 112" className="econ-live-svg" aria-hidden="true">
+            <path d="M 178 56 L 214 56" className="econ-live-edge" />
+            <circle r="4" className="econ-arc-dot econ-arc-dot--green">
+              <animateMotion dur="2s" repeatCount="indefinite" path="M 178 56 L 214 56" />
+            </circle>
+
+            <rect x="8" y="28" width="170" height="56" rx="10" className="econ-svg-node econ-svg-node--blue" />
+            <text x="93" y="51" textAnchor="middle" className="econ-svg-title" style={{ fontSize: '9.8px' }}>
+              COMPRA BLUE
+            </text>
+            <text x="93" y="67" textAnchor="middle" className="econ-svg-sub" style={{ fontSize: '9px' }}>
+              en Exchange (con tu USDT)
+            </text>
+
+            <rect x="214" y="28" width="158" height="56" rx="10" className="econ-svg-node econ-svg-node--green" />
+            <text x="293" y="51" textAnchor="middle" className="econ-svg-title" style={{ fontSize: '9.8px' }}>
+              ESE BLUE QUEMA
+            </text>
+            <text x="293" y="67" textAnchor="middle" className="econ-svg-sub" style={{ fontSize: '9px' }}>
+              tu compromiso RED (1:1)
+            </text>
+          </svg>
+
+          <code className="econ-live-formula">Compra BLUE en Exchange → Ese BLUE quema tu RED</code>
+          <p className="econ-live-caption">
+            Al Exchange solo va tu USDT para comprar BLUE. Tu RED nunca sale de tu billetera.
+          </p>
+        </div>
       </div>
     </article>
   );
@@ -793,7 +845,7 @@ function EconomicDiagrams() {
     <div className="econ-diagrams-grid">
       <BlueStatesArcDiagram />
       <RedIntransferibleDiagram />
-      <CommissionsLanesDiagram />
+      <CommissionsArcDiagram />
       <RedCycleArcDiagram />
       <CoreMechanicsLiveGrid />
     </div>

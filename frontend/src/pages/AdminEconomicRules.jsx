@@ -93,10 +93,6 @@ function AdminEconomicRules() {
         <div className="econ-hero">
           <div>
             <h1>Centro de Reglas Económicas</h1>
-            <p>
-              Documentación canónica del ecosistema WintonCoin sincronizada directamente desde el
-              repositorio, con buscador global, archivo histórico SOC 2 y diagramas animados.
-            </p>
           </div>
 
           <div className="econ-view-tabs" role="tablist" aria-label="Vista del centro de reglas">
