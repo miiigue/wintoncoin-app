@@ -27,8 +27,7 @@ interface ITreasuryEngineV6 {
     function treasury() external view returns (address);
     function config() external view returns (IProtocolConfigV6);
     function modes() external view returns (IModeControllerV6);
-    function processPayment(address payee, uint256 amount) external returns (uint256);
-    function amortizeWithBlue(uint256 amount) external;
+    function processMixedPayment(address payee, uint256 amount, uint256 blueAmount) external returns (uint256);
 }
 
 contract ProtocolTreasuryV6 is Ownable2Step, ReentrancyGuard {
@@ -76,10 +75,8 @@ contract ProtocolTreasuryV6 is Ownable2Step, ReentrancyGuard {
     function _payAndAmortize(address recipient, uint256 amount) private {
         require(address(coreProtocol) != address(0), "Treasury: Core not configured");
         uint256 fee = amount * coreProtocol.config().activeConfig().commissionBps / 10_000;
-        // Ordinary payer rules, including KYC, credit capacity, fee and parking.
-        // Both operations revert together if either fails; no privileged BLUE transfer.
-        coreProtocol.processPayment(recipient, amount);
-        coreProtocol.amortizeWithBlue(amount + fee);
+        // Fully funded paired issuance and burn. Never request treasury credit.
+        coreProtocol.processMixedPayment(recipient, amount, amount + fee);
     }
 
     /// @notice Estructura de propuesta de retiro de excedentes sujeta a timelock.
@@ -206,7 +203,7 @@ contract ProtocolTreasuryV6 is Ownable2Step, ReentrancyGuard {
         bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(block.chainid, address(this), rewardEpoch, user, amount))));
         require(MerkleProof.verify(merkleProof, currentMerkleRoot, leaf), "Treasury: Invalid Merkle proof");
 
-        uint256 vaultBalance = blueToken.balanceOf(address(this));
+        uint256 vaultBalance = IBlueTokenV6View(address(blueToken)).eligibleBalanceOf(address(this));
         require(vaultBalance >= amount, "Treasury: Insufficient BLUE liquidity in treasury");
 
         // 2. EFFECTS
@@ -229,7 +226,7 @@ contract ProtocolTreasuryV6 is Ownable2Step, ReentrancyGuard {
     function proposeSurplusWithdrawal(uint256 amount) external onlyOwner {
         require(corporateTreasuryWallet != address(0), "Treasury: Corporate treasury wallet not configured");
         require(amount > 0, "Treasury: Amount must be greater than zero");
-        require(blueToken.balanceOf(address(this)) >= amount, "Treasury: Insufficient funds in treasury");
+        require(IBlueTokenV6View(address(blueToken)).eligibleBalanceOf(address(this)) >= amount, "Treasury: Insufficient funds in treasury");
 
         uint256 eta = block.timestamp + TIMELOCK_DELAY;
         activeSurplusProposal = SurplusWithdrawalProposal({
@@ -266,7 +263,7 @@ contract ProtocolTreasuryV6 is Ownable2Step, ReentrancyGuard {
         require(!prop.cancelled, "Treasury: Proposal was cancelled");
         require(block.timestamp >= prop.eta, "Treasury: Timelock period has not elapsed yet (48h)");
         require(block.timestamp <= prop.eta + PROPOSAL_VALIDITY_WINDOW, "Treasury: Proposal has expired (7 days)");
-        require(blueToken.balanceOf(address(this)) >= prop.amount, "Treasury: Insufficient funds at execution");
+        require(IBlueTokenV6View(address(blueToken)).eligibleBalanceOf(address(this)) >= prop.amount, "Treasury: Insufficient funds at execution");
 
         prop.executed = true;
 

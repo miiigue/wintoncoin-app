@@ -6,10 +6,13 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "./CoverageBudget.sol";
 
 interface IVaultModeV6 { function mode() external view returns (uint8); }
 interface IVaultRiskV6 { function isKYCVerified(address user) external view returns (bool); }
 interface IVaultPaymentEngineV6 {
+    function protectedBudget(address user) external view returns (uint256);
+    function collateralFloor(address user) external view returns (uint256);
     function amortizeFromCollateral(address user, address blueHolder, uint256 amount) external;
     function requiredCollateral(address user) external view returns (uint256);
     function settleMatured(address user) external returns (uint256);
@@ -58,6 +61,7 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
     mapping(address => bool) public automaticExchangeCollateral;
     // Distinguishes user-funded Exchange orders from Vault-originated amortization orders.
     mapping(uint64 => bool) public existingOrder;
+    mapping(uint64 => uint128) public automaticPortion;
 
     event Deposited(address indexed user, uint256 amount);
     event Withdrawn(address indexed user, uint256 amount);
@@ -71,6 +75,7 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
     error InvalidDependency(); error InvalidAmount(); error NotNormal(); error ExitsNotAllowed();
     error KycNotVerified(); error InsufficientFreeCollateral(); error Unauthorized(); error InvalidOrder();
     error DepositAmountMismatch(); error Insolvent(); error OwnershipRenunciationDisabled();
+    error ProtectedReservation();
 
     constructor(address usdtToken, address modeController, address riskRegistry, address paymentEngine,
         address exchangeRouter, address amortizationAdapter, address custodyAddress) Ownable(msg.sender) {
@@ -121,7 +126,7 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
         if (amount == 0 || remaining == 0 || amount > remaining) revert InvalidOrder();
         // Burn any parked BLUE against matured commitments before locking USDT collateral.
         uint256 settled = engine.settleMatured(msg.sender);
-        _reconcileExisting(msg.sender, orderId);
+        _reconcileExisting(msg.sender, orderId, _target(msg.sender, false));
         if (uint256(orderReserved[orderId]) + amount > remaining) revert InvalidOrder();
         uint256 needed = _budget(IVaultLedgerV6(engine.ledger()).outstanding(msg.sender));
         uint256 currentReserved = exchangeReserved[msg.sender];
@@ -137,15 +142,32 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
     /// @notice Anyone may invoke the overdue workflow; no on-chain transaction is automatic.
     /// Reconciles prior existing-order excess even when automatic protection is disabled.
     function protectOverdue(address user, uint64 orderId) external nonReentrant {
+        _protect(user, orderId, false);
+    }
+
+    /// A cancellation transfers collateral back to the Vault. It cannot confer
+    /// new FIFO-backed spending power, so no optional fee buffer is added.
+    function prepareCancellation(address user, uint64 orderId) external nonReentrant {
+        if (msg.sender != address(router)) revert Unauthorized();
+        _protect(user, orderId, true);
+    }
+
+    function _target(address user, bool cancelling) private view returns (uint256) {
+        uint256 due = IVaultLedgerV6(engine.ledger()).matured(user);
+        if (due == 0) return 0;
+        uint256 inVault = collateralBalance[user] - exchangeReserved[user];
+        if (due <= inVault) return 0;
+        return cancelling ? _budget(due - inVault) : CoverageBudget.gross(due - inVault);
+    }
+
+    function _protect(address user, uint64 orderId, bool cancelling) private {
         _normal(); _kyc(user);
         engine.settleMatured(user);
-        // Release excess reservation if RED decreased via another payment path before match/cancel.
-        _reconcileExisting(user, orderId);
-        if (!automaticExchangeCollateral[user]) return;
-        uint256 matured = IVaultLedgerV6(engine.ledger()).matured(user);
-        uint256 unreservedVault = collateralBalance[user] - exchangeReserved[user];
-        if (matured <= unreservedVault) return;
-        uint256 targetReserve = _budget(matured - unreservedVault);
+        bool enabled = automaticExchangeCollateral[user];
+        if (!enabled && !existingOrder[orderId]) return;
+        uint256 targetReserve = _target(user, cancelling);
+        _reconcileExisting(user, orderId, targetReserve);
+        if (!enabled) return;
         if (targetReserve <= exchangeReserved[user]) return;
         uint128 orderRemaining = IVaultBookV6(router.book()).collateralOrderRemaining(orderId, user);
         uint128 old = orderReserved[orderId];
@@ -164,6 +186,7 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
         orderUser[orderId] = user;
         existingOrder[orderId] = true;
         orderReserved[orderId] += amount;
+        if (automatic) automaticPortion[orderId] += amount;
         collateralBalance[user] += amount; totalCollateral += amount;
         exchangeReserved[user] += amount; totalExchangeReserved += amount;
         adapter.register(orderId, user, amount);
@@ -172,16 +195,34 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
 
     /// @notice Releases excess Exchange reservation on an existing user-funded order
     /// when total outstanding RED drops below the reserved amount (e.g. external amortization).
-    function _reconcileExisting(address user, uint64 orderId) private {
+    function _reconcileExisting(address user, uint64 orderId, uint256 target) private {
         if (!existingOrder[orderId] || orderUser[orderId] != user) return;
         uint128 reserved = orderReserved[orderId];
         if (reserved == 0) return;
         uint256 needed = _budget(IVaultLedgerV6(engine.ledger()).outstanding(user));
         uint256 currentReserved = exchangeReserved[user];
+        uint128 automatic = automaticPortion[orderId];
+        if (automatic != 0) {
+            // The automatic part is only for matured lots. If the borrower
+            // has reused their limit, their new debt cannot retain this buffer.
+            uint256 withoutAuto = currentReserved - automatic;
+            if (needed > withoutAuto) needed = withoutAuto;
+            if (target > needed) needed = target;
+        }
+        uint256 pinned = engine.protectedBudget(user);
+        if (pinned > needed) needed = pinned;
+        if (pinned != 0) {
+            // Other commitments may already consume the rest of this order.
+            // Keep their collateral plus the fee buffer for the pinned lot.
+            uint256 floor = engine.collateralFloor(user);
+            uint256 freeVault = collateralBalance[user] - currentReserved;
+            if (floor > freeVault + needed) needed = floor - freeVault;
+        }
         if (currentReserved <= needed) return;
         uint256 excess = currentReserved - needed;
         uint128 releaseAmount = excess < reserved ? uint128(excess) : reserved;
         orderReserved[orderId] = reserved - releaseAmount;
+        if (automatic != 0) automaticPortion[orderId] = releaseAmount >= automatic ? 0 : automatic - releaseAmount;
         if (orderReserved[orderId] == 0) {
             delete orderUser[orderId];
             delete existingOrder[orderId];
@@ -199,6 +240,33 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
         if (targetRed == 0) return 0;
         uint256 feeBps = IVaultExchangeConfigV6(router.config()).feeBps();
         return (targetRed * 10_000) / (10_000 - feeBps);
+    }
+
+    /// @notice Reprice a pledged fill after settling matured debt. Only Vault-funded
+    /// orders may return a surplus to the Vault; personal orders retain their buy intent.
+    function previewReservedFill(address user, uint64 orderId, uint128 maximum)
+        external view returns (uint128 gross, bool returnSurplus, bool covered)
+    {
+        uint128 reserved = orderReserved[orderId];
+        if (orderUser[orderId] != user || maximum == 0 || maximum > reserved) revert InvalidOrder();
+        uint256 debt = IVaultLedgerV6(engine.ledger()).outstanding(user);
+        uint256 bps = IVaultExchangeConfigV6(router.config()).feeBps();
+        // The net is ceil(gross * (10000 - bps) / 10000). Bound gross before settling.
+        uint256 budget = debt * 10_000 / (10_000 - bps);
+        uint128 automatic = automaticPortion[orderId];
+        if (automatic != 0) {
+            uint256 due = IVaultLedgerV6(engine.ledger()).matured(user);
+            uint256 cap = due * 10_000 / (10_000 - bps);
+            uint256 manual = reserved - automatic;
+            if (manual > cap) cap = manual;
+            if (budget > cap) budget = cap;
+        }
+        gross = budget < maximum ? uint128(budget) : maximum;
+        uint256 fee = uint256(gross) * bps / 10_000;
+        returnSurplus = !existingOrder[orderId] && reserved > gross && gross - fee == debt;
+        // Spending gross collateral burns only net RED. The difference must fit
+        // inside the excess coverage even if the credit limit was just lowered.
+        covered = gross == 0 || collateralBalance[user] >= engine.requiredCollateral(user) + fee;
     }
 
     /// @notice Deposits USDT and reserves it in the FIFO amortization queue in
@@ -245,12 +313,13 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
     function onCollateralRefund(address user, uint64 orderId, uint128 amount) external nonReentrant {
         if (msg.sender != address(adapter)) revert Unauthorized();
         _exits(); _consumeReservation(user, orderId, amount);
+        if (exchangeReserved[user] < engine.protectedBudget(user)) revert ProtectedReservation();
         emit CollateralReturned(user, orderId, amount);
     }
 
     function collateralCoverage(address user) external view returns (uint256) { return collateralBalance[user]; }
     function freeCollateral(address user) public view returns (uint256) {
-        uint256 required = engine.requiredCollateral(user);
+        uint256 required = engine.collateralFloor(user);
         // Overdue RED is protected even when it is within the ordinary credit limit.
         uint256 matured = IVaultLedgerV6(engine.ledger()).matured(user);
         if (matured > required) required = matured;
@@ -269,6 +338,9 @@ contract CollateralVaultV6 is Ownable2Step, ReentrancyGuard {
     function _consumeReservation(address user, uint64 orderId, uint128 amount) private {
         if (orderUser[orderId] != user || amount == 0 || amount > orderReserved[orderId]) revert InvalidOrder();
         orderReserved[orderId] -= amount; exchangeReserved[user] -= amount; totalExchangeReserved -= amount;
+        // A voluntary reservation settles first. Any remaining buffer can
+        // only amortize matured RED on a later fill.
+        if (automaticPortion[orderId] > orderReserved[orderId]) automaticPortion[orderId] = orderReserved[orderId];
         if (orderReserved[orderId] == 0) {
             delete orderUser[orderId];
             delete existingOrder[orderId];

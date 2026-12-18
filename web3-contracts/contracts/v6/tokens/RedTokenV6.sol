@@ -24,7 +24,7 @@ contract RedTokenV6 is ERC20, Ownable2Step {
     error NonTransferable();
     error OwnershipRenunciationDisabled();
 
-    constructor() ERC20("RED Commitment Token V6", "RED") Ownable(msg.sender) {}
+    constructor() ERC20("RED Commitment Token", "RED") Ownable(msg.sender) {}
 
     function decimals() public pure override returns (uint8) { return 6; }
 

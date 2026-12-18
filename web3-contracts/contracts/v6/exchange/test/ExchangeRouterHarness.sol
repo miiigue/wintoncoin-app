@@ -39,6 +39,10 @@ contract AmortizationVaultHarness {
     uint128 public refundedUsdt;
     constructor(address adapterAddress) { adapter = AmortizationAdapter(adapterAddress); }
     function protectOverdue(address, uint64) external pure {}
+    function prepareCancellation(address, uint64) external pure {}
+    function previewReservedFill(address, uint64, uint128 maximum) external pure returns (uint128, bool, bool) {
+        return (maximum, false, true);
+    }
     function automaticExchangeCollateral(address) external pure returns(bool) { return false; }
     function register(uint64 orderId, address user, uint128 amount) external { adapter.register(orderId, user, amount); }
     function onCollateralFill(address, uint64, uint128 grossUsdt, uint128 netBlue) external {

@@ -37,11 +37,13 @@ interface ICommitmentLedgerV6 {
 }
 
 interface IPairedSupplyControllerV6 {
+    function mintTermPair(address redAccount, address blueAccount, uint256 amount, uint256 parkingAt, uint256 releaseAt) external;
     function mintPair(address redAccount, address blueAccount, uint256 amount, uint256 releaseAt) external;
     function burnPair(address redAccount, address blueAccount, uint256 amount) external;
 }
 
 interface IBlueTokenV6View {
+    function eligibleBalanceOf(address account) external view returns (uint256);
     function balanceOf(address account) external view returns (uint256);
     function availableBalanceOf(address account) external view returns (uint256);
     function totalSupply() external view returns (uint256);
@@ -58,5 +60,6 @@ interface ICollateralVaultCoreV6 {
 }
 
 interface IPaymentEngineExtensionV6 {
+    function isTermSale(uint256 lotId) external view returns (bool);
     function applyExtension(address user, uint256 lotId, uint256 newDueAt, uint256 fee, uint256 margin) external;
 }

@@ -85,6 +85,10 @@ contract CommitmentLedger is Ownable2Step {
         return tree.nodes[tree.root].sum;
     }
     function matured(address account) external view returns (uint256) { return _trees[account].matured(block.timestamp); }
+    /// @notice Outstanding as of this block with dueAt <= timestamp. Includes already overdue lots.
+    function dueThrough(address account, uint256 timestamp) external view returns (uint256) {
+        return _trees[account].matured(timestamp);
+    }
     function firstLotId(address account) external view returns (uint256 lotId) {
         CommitmentTree.Tree storage tree = _trees[account];
         lotId = tree.root;

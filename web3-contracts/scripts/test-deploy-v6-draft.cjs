@@ -14,7 +14,8 @@ async function main() {
   try { await deploySuite({ ...args, stopAfter: 6 }); throw Error('No ocurrió interrupción simulada'); }
   catch (e) { if (e.message !== 'INTERRUPCION_SIMULADA') throw e; }
   const result = await deploySuite(args);
-  if (!result.verified || Object.keys(result.contracts).length !== 18) throw Error('Ensayo incompleto');
+  if (!result.verified || Object.keys(result.contracts).length !== 20 ||
+      !result.contracts.SaleTermsV61 || !result.contracts.LiquidityReserve) throw Error('Ensayo incompleto');
   const count = await hre.ethers.provider.getTransactionCount(wallet.address);
   await deploySuite(args);
   if (count !== await hre.ethers.provider.getTransactionCount(wallet.address)) throw Error('Reanudación duplicó transacciones');

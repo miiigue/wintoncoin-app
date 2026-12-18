@@ -2,10 +2,11 @@
 pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/access/Ownable2Step.sol";
+import "../vault/CoverageBudget.sol";
 
 /// @notice Timelocked economic configuration, isolated from custody and matching.
 contract ExchangeConfig is Ownable2Step {
-    uint16 public constant MAX_FEE_BPS = 500;
+    uint16 public constant MAX_FEE_BPS = uint16(CoverageBudget.CEILING);
     uint48 public constant DELAY = 48 hours;
     uint48 public constant GRACE = 7 days;
     uint16 public feeBps; address public treasury;

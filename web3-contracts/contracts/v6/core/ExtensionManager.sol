@@ -72,7 +72,7 @@ contract ExtensionManager is Ownable2Step, ReentrancyGuard {
         if (!option.enabled) revert OptionDisabled();
         if (risk.userLevel(msg.sender) < option.minLevel) revert NotEligible();
         (uint256 dueAt, uint256 amount, uint256 previousFee,, bool active) = ledger.lot(msg.sender, lotId);
-        if (!active || dueAt <= block.timestamp || amount <= previousFee) revert InvalidLot();
+        if (!active || dueAt <= block.timestamp || amount <= previousFee || engine.isTermSale(lotId)) revert InvalidLot();
         uint256 fee = (amount - previousFee) * option.feeBps / BPS;
         uint256 newDueAt = dueAt + duration;
         if (fee != expectedFee || newDueAt != expectedDueAt) revert QuoteChanged();
@@ -86,7 +86,7 @@ contract ExtensionManager is Ownable2Step, ReentrancyGuard {
         Option memory option = options[duration];
         if (!option.enabled) revert OptionDisabled();
         (uint256 dueAt, uint256 amount, uint256 previousFee,, bool active) = ledger.lot(user, lotId);
-        if (!active || amount <= previousFee) revert InvalidLot();
+        if (!active || amount <= previousFee || engine.isTermSale(lotId)) revert InvalidLot();
         fee = (amount - previousFee) * option.feeBps / BPS;
         newDueAt = dueAt + duration;
     }

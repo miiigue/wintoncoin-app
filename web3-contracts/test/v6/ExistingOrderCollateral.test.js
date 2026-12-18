@@ -97,7 +97,7 @@ describe('V6: garantía sobre órdenes USDT existentes',function(){
     await f.vault.connect(f.outsider).protectOverdue(f.debtor.address,1);
     expect(await f.red.balanceOf(f.debtor.address)).eq(60n*U);
     expect(await f.blue.balanceOf(f.debtor.address)).eq(0);
-    expect(await f.vault.exchangeReserved(f.debtor.address)).eq(60n*U);
+    expect(await f.vault.exchangeReserved(f.debtor.address)).eq(63_157_894n);
     expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
   });
   it('cruzar una orden protegida amortiza 1:1 y mantiene cuentas solventes',async()=>{
@@ -196,12 +196,56 @@ describe('V6: garantía sobre órdenes USDT existentes',function(){
     await f.engine.connect(f.seller).processPayment(f.debtor.address,35n*U);
     await f.vault.connect(f.outsider).protectOverdue(f.debtor.address,1);
     expect(await f.red.balanceOf(f.debtor.address)).eq(65n*U);
-    expect(await f.vault.exchangeReserved(f.debtor.address)).eq(65n*U);
+    expect(await f.vault.exchangeReserved(f.debtor.address)).eq(68_421_052n);
     // Cancel after worker protection refunds only the unreserved 35 USDT and moves 65 USDT to Vault.
     const usdtBefore=await f.usdt.balanceOf(f.debtor.address);
     await f.router.connect(f.debtor).cancelOrder(1);
     expect(await f.usdt.balanceOf(f.debtor.address)).eq(usdtBefore+35n*U);
     expect(await f.usdt.balanceOf(f.vault.target)).eq(65n*U);
+    expect(await f.vault.solvent()).eq(true);
+    expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
+  });
+
+  it('protege a la tarifa vigente si falta margen y recupera el cupo al agregar otra orden',async()=>{
+    const f=await loadFixture(fixture);
+    const who=f.debtor.address;
+    await f.vault.connect(f.debtor).setAutomaticExchangeCollateral(true);
+    await time.increase(30*86400+1);
+    await f.vault.connect(f.outsider).protectOverdue(who,1);
+    expect(await f.vault.exchangeReserved(who)).eq(100n*U);
+    await expect(f.engine.connect(f.debtor).processPayment(f.seller.address,U))
+      .revertedWithCustomError(f.engine,'OverdueCommitments');
+    await f.router.connect(f.debtor).createOrder(1,10n*U);
+    expect(await f.vault.orderReserved(2)).eq(5_263_157n);
+    await f.vault.connect(f.outsider).protectOverdue(who,2);
+    expect(await f.vault.exchangeReserved(who)).eq(105_263_157n);
+    expect(await f.engine.uncoveredOutstanding(who)).eq(0);
+    await f.engine.connect(f.debtor).processPayment(f.seller.address,1000n*U);
+    await expect(f.router.connect(f.debtor).cancelOrder(2))
+      .revertedWithCustomError(f.vault,'ProtectedReservation');
+    await f.blue.connect(f.seller).approve(f.custody.target,ethers.MaxUint256);
+    await f.router.connect(f.seller).createOrder(0,100n*U);
+    await f.router.matchNext(10);
+    await f.vault.connect(f.outsider).protectOverdue(who,2);
+    expect(await f.vault.exchangeReserved(who)).eq(0);
+    expect(await f.red.balanceOf(who)).eq(1000n*U);
+    expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
+  });
+
+  it('el margen automático no amortiza por anticipado un nuevo compromiso',async()=>{
+    const f=await loadFixture(fixture);
+    const who=f.debtor.address;
+    await f.vault.connect(f.debtor).setAutomaticExchangeCollateral(true);
+    await time.increase(30*86400+1);
+    await f.engine.connect(f.seller).processPayment(who,40n*U);
+    await f.vault.protectOverdue(who,1);
+    await f.engine.connect(f.debtor).processPayment(f.seller.address,100n*U);
+    await f.blue.connect(f.seller).approve(f.custody.target,ethers.MaxUint256);
+    await f.router.connect(f.seller).createOrder(0,100n*U);
+    await expect(f.router.matchNext(10)).to.emit(f.router,'OrdersMatched').withArgs(2,1,60n*U,0);
+    await f.vault.protectOverdue(who,1);
+    expect(await f.vault.exchangeReserved(who)).eq(0);
+    expect(await f.red.balanceOf(who)).eq(100n*U);
     expect(await f.vault.solvent()).eq(true);
     expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
   });

@@ -14,7 +14,7 @@ const paymentTypes = {
   ],
 };
 
-async function fixture() {
+async function fixture(institutional = false) {
   const [owner, guardian, alice, bob, carol, treasury, relayer, outsider] = await ethers.getSigners();
   const modes = await (await ethers.getContractFactory('ProtocolModeController')).deploy(guardian.address);
   const risk = await (await ethers.getContractFactory('RiskRegistry')).deploy(owner.address);
@@ -25,9 +25,10 @@ async function fixture() {
   const red = await (await ethers.getContractFactory('RedTokenV6')).deploy();
   const pairs = await (await ethers.getContractFactory('PairedSupplyController'))
     .deploy(blue.target, red.target, modes.target);
+  const vault = institutional ? await (await ethers.getContractFactory('ProtocolTreasuryV6')).deploy(blue.target) : null;
   const engine = await (await ethers.getContractFactory('PaymentEngine')).deploy(
     modes.target, risk.target, config.target, authorization.target, ledger.target,
-    pairs.target, blue.target, red.target, treasury.address
+    pairs.target, blue.target, red.target, vault?.target || treasury.address
   );
   await blue.setSupplyController(pairs.target);
   await red.setSupplyController(pairs.target);
@@ -39,10 +40,61 @@ async function fixture() {
   }
   await modes.setMode(0);
   return { owner, guardian, alice, bob, carol, treasury, relayer, outsider, modes, risk,
-    config, authorization, ledger, blue, red, pairs, engine };
+    config, authorization, ledger, blue, red, pairs, engine, vault };
 }
 
 describe('V6 modular: PaymentEngine y ExtensionManager', function () {
+  // Characterize V6 before adding the per-sale term and treasury lock in V6.1.
+  for (const [prior,total,contribution,remaining] of [[0,120,100,20],[0,200,100,100],[50,120,100,70],[0,100,100,0],[50,100,100,50]]) {
+    it(`V6 liquidación inmediata: previo ${prior}, total ${total}, aporte ${contribution}`, async()=>{
+      const {alice,bob,carol,engine,blue,red,ledger,config,risk}=await loadFixture(fixture);
+      await config.proposeConfig(1000n*U,30*86400,0);
+      await time.increase(48*3600+1);
+      await config.executeConfig();
+      await risk.setCreditLimit(alice.address,100n*U);
+      if(prior)await engine.connect(alice).processPayment(carol.address,BigInt(prior)*U);
+      await engine.connect(bob).processPayment(alice.address,BigInt(contribution)*U);
+      expect(await blue.lockedBalanceOf(alice.address)).eq(BigInt(contribution)*U);
+      const previousSupply=await blue.totalSupply();
+      const receipt=await (await engine.connect(alice).processMixedPayment(carol.address,BigInt(total)*U,BigInt(contribution)*U)).wait();
+      const evt=receipt.logs.map(l=>{try{return engine.interface.parseLog(l);}catch{return null;}}).find(l=>l?.name==='PaymentProcessed');
+      const lot=await ledger.lot(alice.address,evt.args.lotId);
+      expect(lot.amount).eq(BigInt(remaining)*U);
+      expect(await ledger.outstanding(alice.address)).eq(BigInt(remaining)*U);
+      expect(await red.balanceOf(alice.address)).eq(BigInt(remaining)*U);
+      expect(await blue.balanceOf(alice.address)).eq(0n);
+      expect(await blue.totalSupply()).eq(previousSupply+BigInt(total-contribution)*U);
+      expect(await blue.totalSupply()).eq(await red.totalSupply());
+      console.log('V6 immediate',prior,total,remaining,receipt.gasUsed.toString());
+    });
+  }
+  it('tesorería vinculada sin KYC ni crédito recibe comisión y paga sin deuda', async () => {
+    const {engine,vault,risk,blue,red,ledger,alice,bob,carol,outsider}=await fixture(true);
+    await expect(engine.connect(alice).processPayment(bob.address,100n*U)).to.be.revertedWithCustomError(engine,'InvalidContract');
+    await vault.setCoreProtocol(engine.target);
+    expect(await engine.linkedTreasury()).eq(true);
+    await expect(engine.connect(outsider).processPayment(bob.address,U)).to.be.revertedWithCustomError(engine,'KycNotVerified');
+    await expect(engine.connect(alice).processPayment(outsider.address,U)).to.be.revertedWithCustomError(engine,'KycNotVerified');
+    await engine.connect(alice).processPayment(bob.address,100n*U);
+    expect(await blue.balanceOf(vault.target)).eq(5n*U);
+    const claim=async (account,amount)=>{
+      const leaf=ethers.keccak256(ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
+        ['uint256','address','uint256','address','uint256'],
+        [1337,vault.target,(await vault.rewardEpoch())+1n,account.address,amount])));
+      await vault.setMerkleRoot(leaf);
+      return vault.connect(account).claimBoosterReward(amount,[]);
+    };
+    await expect(claim(outsider,U)).to.be.revertedWithCustomError(engine,'KycNotVerified');
+    await expect(claim(carol,5n*U)).to.be.revertedWithCustomError(engine,'InsufficientBlue');
+    await claim(carol,U);
+    expect(await blue.balanceOf(carol.address)).eq(U);
+    expect(await blue.balanceOf(vault.target)).eq(4n*U);
+    expect(await risk.isKYCVerified(vault.target)).eq(false);
+    expect(await risk.creditLimit(vault.target)).eq(0);
+    expect(await ledger.outstanding(vault.target)).eq(0);
+    expect(await red.balanceOf(vault.target)).eq(0);
+    expect(await blue.totalSupply()).eq(await red.totalSupply());
+  });
   it('pago normal emite BLUE/RED 1:1, cobra comisión y registra un único lote', async () => {
     const f = await loadFixture(fixture);
     await f.engine.connect(f.alice).processPayment(f.bob.address, 100n * U);

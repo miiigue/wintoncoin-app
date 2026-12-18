@@ -8,6 +8,7 @@ interface IPairedBlueToken {
     function decimals() external view returns (uint8);
     function totalSupply() external view returns (uint256);
     function mintWithParking(address to, uint256 amount, uint256 releaseAt) external;
+    function mintWithTerm(address to, uint256 amount, uint256 parkingAt, uint256 releaseAt) external;
     function burn(address from, uint256 amount) external;
 }
 interface IPairedRedToken {
@@ -70,12 +71,26 @@ contract PairedSupplyController is Ownable2Step, ReentrancyGuard {
     function mintPair(address redAccount, address blueAccount, uint256 amount, uint256 releaseAt)
         external nonReentrant onlyOperator
     {
+        _mint(redAccount, blueAccount, amount, 0, releaseAt);
+    }
+
+    function mintTermPair(address redAccount, address blueAccount, uint256 amount, uint256 parkingAt, uint256 releaseAt)
+        external nonReentrant onlyOperator
+    {
+        if (parkingAt <= block.timestamp) revert InvalidAmount();
+        _mint(redAccount, blueAccount, amount, parkingAt, releaseAt);
+    }
+
+    function _mint(address redAccount, address blueAccount, uint256 amount, uint256 parkingAt, uint256 releaseAt)
+        private
+    {
         if (modeController.mode() != NORMAL) revert MintingNotAllowed();
         if (redAccount == address(0) || blueAccount == address(0)) revert ZeroAddress();
         if (amount == 0) revert InvalidAmount();
         _assertPairedSupply();
         redToken.mintCommitment(redAccount, amount);
-        blueToken.mintWithParking(blueAccount, amount, releaseAt);
+        if (parkingAt == 0) blueToken.mintWithParking(blueAccount, amount, releaseAt);
+        else blueToken.mintWithTerm(blueAccount, amount, parkingAt, releaseAt);
         _assertPairedSupply();
         emit PairMinted(redAccount, blueAccount, amount, releaseAt, msg.sender);
     }

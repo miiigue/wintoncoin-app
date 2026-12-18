@@ -55,6 +55,55 @@ describe('V6 modular: Bóveda, garantía y amortización pareada', function () {
       ledger, engine, usdt, book, custody, adapter, router, vault };
   }
 
+  it('restituye el cupo al vencer con cobertura irrevocable, sin reutilizar las comisiones', async () => {
+    const f = await fixture(500);
+    const debtor = f.debtor.address;
+    const payer = f.engine.connect(f.debtor);
+    const vault = f.vault.connect(f.debtor);
+    await f.risk.setProfile(debtor, true, 95n * U, 3);
+    await payer.processPayment(f.seller.address, 95n * U);
+    await vault.depositAndCreateAmortizationOrder(100n * U - 1n);
+    expect(await f.engine.uncoveredOutstanding(debtor)).eq(95n * U);
+    await time.increase(30 * 86400 + 1);
+    expect(await f.engine.maturedCoverage(debtor)).deep.eq([95n * U, 100n * U - 1n]);
+    expect(await f.engine.uncoveredOutstanding(debtor)).eq(0);
+    await expect(payer.processPayment(f.seller.address, 95n * U + 1n))
+      .revertedWithCustomError(f.engine, 'InsufficientCapacity');
+    await payer.processPayment(f.seller.address, 95n * U);
+    expect(await f.red.balanceOf(debtor)).eq(190n * U);
+    expect(await f.vault.freeCollateral(debtor)).eq(0);
+    await expect(f.router.connect(f.debtor).cancelOrder(1))
+      .revertedWithCustomError(f.vault, 'ProtectedReservation');
+    await f.blue.connect(f.seller).approve(f.custody.target, ethers.MaxUint256);
+    await f.router.connect(f.seller).createOrder(BLUE, 40n * U);
+    await f.router.matchNext(10);
+    expect(await f.engine.protectedBudget(debtor)).eq(60n * U - 1n);
+    expect(await f.engine.uncoveredOutstanding(debtor)).eq(95n * U);
+    await f.blue.connect(f.seller).approve(f.custody.target, ethers.MaxUint256);
+    await time.increase(30 * 86400 + 1);
+    await expect(f.router.connect(f.debtor).cancelOrder(1))
+      .revertedWithCustomError(f.vault, 'ProtectedReservation');
+    await f.router.connect(f.seller).createOrder(BLUE, 60n * U - 1n);
+    await f.router.matchNext(10);
+    expect(await f.engine.protectedBudget(debtor)).eq(0);
+    expect(await f.red.balanceOf(debtor)).eq(95n * U);
+    expect(await f.vault.exchangeReserved(debtor)).eq(0);
+    expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
+    expect(await f.vault.solvent()).eq(true);
+  });
+
+  it('una reserva insuficiente o un depósito sin reservar no rehabilitan pagos', async () => {
+    const f = await fixture(500);
+    const payer = f.engine.connect(f.debtor);
+    await f.risk.setProfile(f.debtor.address, true, 95n * U, 3);
+    await payer.processPayment(f.seller.address, 95n * U);
+    await time.increase(30 * 86400 + 1);
+    await f.vault.connect(f.debtor).deposit(200n * U);
+    await expect(payer.processPayment(f.seller.address, U)).revertedWithCustomError(f.engine, 'OverdueCommitments');
+    await f.vault.connect(f.debtor).createAmortizationOrder(100n * U - 2n);
+    await expect(payer.processPayment(f.seller.address, U)).revertedWithCustomError(f.engine, 'OverdueCommitments');
+  });
+
   it('cuenta el USDT una vez, compra BLUE y quema BLUE/RED 1:1 atómicamente', async () => {
     const f = await loadFixture(fixture);
     await f.vault.connect(f.debtor).deposit(100n * U);
@@ -140,7 +189,7 @@ describe('V6 modular: Bóveda, garantía y amortización pareada', function () {
     expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
   });
 
-  it('revierte el cruce completo si la quema de garantía no puede completarse', async () => {
+  it('limita una orden sobredimensionada al RED vivo y devuelve solo a la bóveda', async () => {
     const f = await loadFixture(fixture);
     await f.vault.connect(f.debtor).deposit(100n * U);
     await f.risk.setProfile(f.debtor.address, true, 100n * U, 3);
@@ -151,10 +200,17 @@ describe('V6 modular: Bóveda, garantía y amortización pareada', function () {
     await f.blue.connect(f.seller).approve(f.custody.target, ethers.MaxUint256);
     await f.router.connect(f.seller).createOrder(BLUE, 100n * U);
     await f.vault.connect(f.debtor).createAmortizationOrder(100n * U);
-    await expect(f.router.matchNext(10)).to.be.reverted;
-    expect((await f.book.order(1)).remaining).eq(100n * U);
-    expect((await f.book.order(2)).remaining).eq(100n * U);
-    expect(await f.red.balanceOf(f.debtor.address)).eq(50n * U);
+    await expect(f.router.matchNext(10)).to.emit(f.router, 'OrderCancelled')
+      .withArgs(2, f.debtor.address, 0, 50n * U);
+    expect((await f.book.order(1)).remaining).eq(50n * U);
+    expect((await f.book.order(2)).refunded).eq(50n * U);
+    expect(await f.usdt.balanceOf(f.vault.target)).eq(50n * U);
+    expect(await f.usdt.balanceOf(f.debtor.address)).eq(400n * U);
+    expect(await f.usdt.balanceOf(f.seller.address)).eq(50n * U);
+    expect(await f.red.balanceOf(f.debtor.address)).eq(0);
+    expect(await f.vault.totalExchangeReserved()).eq(0);
+    expect(await f.adapter.totalCollateralReserved()).eq(0);
+    expect(await f.vault.solvent()).eq(true);
     expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
   });
 
@@ -166,10 +222,108 @@ describe('V6 modular: Bóveda, garantía y amortización pareada', function () {
     await f.blue.connect(f.seller).approve(f.custody.target, ethers.MaxUint256);
     await f.router.connect(f.seller).createOrder(BLUE, 100n * U);
     await f.vault.connect(f.debtor).createAmortizationOrder(100n * U);
-    await expect(f.router.matchNext(10)).revertedWithCustomError(f.engine, 'InsufficientCapacity');
+    await expect(f.router.matchNext(10)).to.emit(f.router, 'CollateralCoverageInsufficient')
+      .withArgs(2, f.debtor.address);
     expect(await f.red.balanceOf(f.debtor.address)).eq(100n * U);
     expect(await f.vault.collateralBalance(f.debtor.address)).eq(100n * U);
+    expect(await f.vault.exchangeReserved(f.debtor.address)).eq(100n * U);
+    expect((await f.book.order(2)).status).eq(5);
+    await expect(f.router.connect(f.outsider).resumeOrder(2)).revertedWithCustomError(f.router, 'KycNotVerified');
+    await f.vault.connect(f.debtor).deposit(U);
+    await f.router.connect(f.debtor).resumeOrder(2);
+    await f.router.matchNext(10);
+    expect(await f.red.balanceOf(f.debtor.address)).eq(U);
+    expect(await f.vault.collateralBalance(f.debtor.address)).eq(U);
+    expect(await f.vault.freeCollateral(f.debtor.address)).eq(0);
+    expect(await f.vault.solvent()).eq(true);
     expect(await f.blue.totalSupply()).eq(await f.red.totalSupply());
+  });
+
+  for (const prepaid of [40n, 100n]) {
+    it(`concilia una amortización voluntaria de ${prepaid} y continúa con el siguiente comprador`, async () => {
+      const f = await loadFixture(fixture);
+      await f.vault.connect(f.debtor).deposit(100n * U);
+      await f.engine.connect(f.debtor).processPayment(f.seller.address, 100n * U);
+      await f.vault.connect(f.debtor).createAmortizationOrder(100n * U);
+      await f.risk.setProfile(f.owner.address, true, 100n * U, 3);
+      await f.engine.connect(f.owner).processPayment(f.debtor.address, prepaid * U);
+      await f.engine.connect(f.debtor).amortizeWithBlue(prepaid * U);
+      await time.increase(30 * 86400 + 1);
+      await f.blue.connect(f.seller).approve(f.custody.target, ethers.MaxUint256);
+      await f.router.connect(f.seller).createOrder(BLUE, 100n * U);
+      await f.usdt.mint(f.treasury.address, prepaid * U);
+      await f.usdt.connect(f.treasury).approve(f.custody.target, prepaid * U);
+      await f.router.connect(f.treasury).createOrder(1, prepaid * U);
+      await expect(f.router.matchNext(1)).to.emit(f.router, 'OrderCancelled')
+        .withArgs(1, f.debtor.address, 0, prepaid * U);
+      expect(await f.ledger.outstanding(f.debtor.address)).eq(0);
+      expect((await f.book.order(2)).remaining).eq(prepaid * U);
+      expect(await f.usdt.balanceOf(f.vault.target)).eq(prepaid * U);
+      expect(await f.usdt.balanceOf(f.debtor.address)).eq(400n * U);
+      expect(await f.vault.totalCollateral()).eq(prepaid * U);
+      expect(await f.vault.totalExchangeReserved()).eq(0);
+      expect(await f.adapter.totalCollateralReserved()).eq(0);
+      await expect(f.router.matchNext(1)).to.emit(f.router, 'OrdersMatched').withArgs(2, 3, prepaid * U, 0);
+      expect(await f.vault.solvent()).eq(true);
+      expect(await f.blue.totalSupply()).eq(prepaid * U);
+      expect(await f.red.totalSupply()).eq(prepaid * U);
+    });
+  }
+
+  it('avanza por cancelaciones con un escaneo acotado sin saltar la primera oferta activa', async () => {
+    const f = await loadFixture(fixture);
+    await f.vault.connect(f.debtor).deposit(10n * U);
+    await f.engine.connect(f.debtor).processPayment(f.seller.address, 10n * U);
+    await time.increase(30 * 86400 + 1);
+    await f.blue.connect(f.seller).approve(f.custody.target, ethers.MaxUint256);
+    await f.router.connect(f.seller).createOrder(BLUE, 10n * U);
+    for (const orderId of [2, 3]) {
+      await f.vault.connect(f.debtor).createAmortizationOrder(10n * U);
+      await f.router.connect(f.debtor).cancelOrder(orderId);
+    }
+    await f.vault.connect(f.debtor).createAmortizationOrder(10n * U);
+    for (const cursor of [1, 2]) {
+      await expect(f.router.matchNext(1)).not.to.emit(f.router, 'OrdersMatched');
+      expect(await f.router.usdtCursor()).eq(cursor);
+      expect(await f.router.blueCursor()).eq(0);
+    }
+    await expect(f.router.matchNext(1)).to.emit(f.router, 'OrdersMatched').withArgs(1, 4, 10n * U, 0);
+    expect(await f.vault.solvent()).eq(true);
+    expect(await f.vault.totalExchangeReserved()).eq(0);
+    expect(await f.blue.totalSupply()).eq(0);
+    expect(await f.red.totalSupply()).eq(0);
+  });
+
+  it('recalcula el sobrante al bajar la comisión entre dos cruces parciales', async () => {
+    const f = await fixture(500);
+    const config = await ethers.getContractAt('ExchangeConfig', await f.router.config());
+    await f.vault.connect(f.debtor).deposit(105n * U);
+    await f.engine.connect(f.debtor).processPayment(f.seller.address, 95n * U);
+    await f.risk.setProfile(f.owner.address, true, 5n * U, 3);
+    await f.engine.connect(f.owner).processPayment(f.seller.address, 5n * U);
+    await f.vault.connect(f.debtor).createAmortizationOrder(100n * U);
+    await time.increase(30 * 86400 + 1);
+    await f.blue.connect(f.seller).approve(f.custody.target, ethers.MaxUint256);
+    await f.router.connect(f.seller).createOrder(BLUE, 40n * U);
+    await f.router.connect(f.seller).createOrder(BLUE, 60n * U);
+    await f.router.matchNext(1);
+    expect(await f.ledger.outstanding(f.debtor.address)).eq(57n * U);
+    expect(await f.vault.totalExchangeReserved()).eq(60n * U);
+    await config.proposeFee(100);
+    await time.increase(48 * 3600);
+    await config.executeFee();
+    const gross = 57n * U * 10000n / 9900n;
+    const surplus = 60n * U - gross;
+    await expect(f.router.matchNext(1)).to.emit(f.router, 'OrderCancelled')
+      .withArgs(1, f.debtor.address, 0, surplus);
+    expect(await f.ledger.outstanding(f.debtor.address)).eq(0);
+    expect((await f.book.order(3)).remaining).eq(surplus);
+    expect(await f.usdt.balanceOf(f.vault.target)).eq(5n * U + surplus);
+    expect(await f.vault.totalCollateral()).eq(5n * U + surplus);
+    expect(await f.vault.totalExchangeReserved()).eq(0);
+    expect(await f.vault.solvent()).eq(true);
+    expect(await f.blue.totalSupply()).eq(5n * U);
+    expect(await f.red.totalSupply()).eq(5n * U);
   });
 
   it('Emergencia cancela, devuelve USDT a Bóveda y permite retirar solo lo libre', async () => {

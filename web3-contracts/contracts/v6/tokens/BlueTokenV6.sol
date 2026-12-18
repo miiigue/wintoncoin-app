@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import "@openzeppelin/contracts/access/Ownable2Step.sol";
 import "../../libraries/ParkingLedger.sol";
+import "../../v6_1/TermBalances.sol";
 
 interface IV6RiskRegistry {
     function isKYCVerified(address account) external view returns (bool);
@@ -14,6 +15,7 @@ interface IV6PairControllerBlue {
 }
 
 interface IV6BlueExchange {
+    function router() external view returns (address);
     function blueToken() external view returns (address);
 }
 
@@ -21,14 +23,25 @@ interface IV6BlueExchange {
 /// Supply control and exchange links are configured once, then immutable.
 contract BlueTokenV6 is ERC20, Ownable2Step {
     using ParkingLedger for ParkingLedger.Tree;
+    using TermBalances for TermBalances.Book;
 
     IV6RiskRegistry public immutable riskRegistry;
     address public supplyController;
     address public exchange;
     bool public supplyControllerLocked;
     bool public exchangeLocked;
+    address public exchangeReserve;
+
+    // Single institutional endpoint, only for the existing custody transfer path.
+    function bindExchangeReserve(address account) external {
+        if (exchangeReserve != address(0) || account.code.length == 0 || totalSupply() != 0 ||
+            exchange == address(0) || IV6BlueExchange(exchange).router() != msg.sender) revert InvalidExchange();
+        exchangeReserve = account;
+    }
 
     mapping(address => ParkingLedger.Tree) private _parking;
+    mapping(address => TermBalances.Book) private _terms;
+    event TermCredited(address indexed user, uint256 amount, uint256 parkingAt, uint256 releaseAt);
 
     event SupplyControllerSet(address indexed controller);
     event ExchangeSet(address indexed exchange);
@@ -47,7 +60,7 @@ contract BlueTokenV6 is ERC20, Ownable2Step {
     error InvalidParking();
     error OwnershipRenunciationDisabled();
 
-    constructor(address risk) ERC20("BLUE Token V6", "BLUE") Ownable(msg.sender) {
+    constructor(address risk) ERC20("BLUE Token", "BLUE") Ownable(msg.sender) {
         if (risk == address(0)) revert ZeroAddress();
         if (risk.code.length == 0) revert InvalidContract();
         riskRegistry = IV6RiskRegistry(risk);
@@ -89,8 +102,20 @@ contract BlueTokenV6 is ERC20, Ownable2Step {
         emit ParkingCreated(to, index, amount, releaseAt);
     }
 
+    function mintWithTerm(address to, uint256 amount, uint256 parkingAt, uint256 releaseAt)
+        external onlySupplyController
+    {
+        if (to == address(0)) revert ZeroAddress();
+        if (amount == 0) revert InvalidParking();
+        _terms[to].credit(amount, parkingAt, releaseAt);
+        _mint(to, amount);
+        emit TermCredited(to, amount, parkingAt, releaseAt);
+    }
+
     function burn(address from, uint256 amount) external onlySupplyController {
         if (from == address(0)) revert ZeroAddress();
+        uint256 ordinary = balanceOf(from) - _terms[from].tracked;
+        if (amount > ordinary) _terms[from].consume(amount - ordinary, false);
         _parking[from].consume(amount, false, block.timestamp);
         _burn(from, amount);
     }
@@ -102,7 +127,13 @@ contract BlueTokenV6 is ERC20, Ownable2Step {
         if (index < parkingHead(user)) return (0, 0);
         return (_parking[user].balance(index), releaseAt);
     }
-    function lockedBalanceOf(address user) public view returns (uint256) { return _parking[user].locked(block.timestamp); }
+    function strictLockedBalanceOf(address user) public view returns (uint256) { return _terms[user].locked(false); }
+    function eligibleBalanceOf(address user) external view returns (uint256) {
+        return balanceOf(user) - strictLockedBalanceOf(user);
+    }
+    function lockedBalanceOf(address user) public view returns (uint256) {
+        return _parking[user].locked(block.timestamp) + _terms[user].locked(true);
+    }
     function availableBalanceOf(address user) external view returns (uint256) {
         return balanceOf(user) - lockedBalanceOf(user);
     }
@@ -123,11 +154,14 @@ contract BlueTokenV6 is ERC20, Ownable2Step {
                 revert TransferOutsideExchange();
             }
             address user = from == market ? to : from;
-            if (!riskRegistry.isKYCVerified(user)) revert KycNotVerified();
+            if (user != exchangeReserve && !riskRegistry.isKYCVerified(user)) revert KycNotVerified();
             if (from != market) {
-                uint256 free = balanceOf(from) - _parking[from].total();
+                uint256 free = balanceOf(from) - _parking[from].total() - _terms[from].tracked;
                 uint256 released = _parking[from].consume(value, true, block.timestamp);
-                if (value > free + released) revert ParkingNotReleased();
+                if (value > free + released) {
+                    if (_terms[from].tracked == 0) revert ParkingNotReleased();
+                    _terms[from].consume(value - free - released, true);
+                }
             }
         }
         super._update(from, to, value);

@@ -7,12 +7,14 @@ const hre = require(path.join(process.cwd(), 'node_modules/hardhat'));
 const { ethers } = hre;
 const names = ['ProtocolModeController','RiskRegistry','ProtocolConfig','PaymentAuthorization','CommitmentLedger','BlueTokenV6','RedTokenV6','ProtocolTreasuryV6','PairedSupplyController','PaymentEngine','ExtensionManager','MockERC20','ExchangeConfig','FifoOrderBook','ExchangeCustody','AmortizationAdapter','ExchangeRouter','CollateralVaultV6'];
 
+names.push('SaleTermsV61','LiquidityReserve');
 async function deploySuiteCore({ wallet, plan, journalPath, maxWei, stopAfter, allowDemo }) {
   const chainId = (await ethers.provider.getNetwork()).chainId;
   const local = hre.network.name === 'hardhat' && chainId === 1337n;
   const demo = hre.network.name === 'optimismSepolia' && chainId === 11155420n && allowDemo === true;
   if (!local && !demo) throw Error('Red no autorizada: solo Hardhat u Optimism Sepolia Demo');
   if (demo) {
+    if (plan.reserveMode !== 'paused' || plan.includeSales !== true) throw Error('Revisar plan de ventas con reserva pausada');
     if (String(plan.chainId) !== '11155420' || !Number.isSafeInteger(plan.anchorBlock) || !ethers.isHexString(plan.anchorHash, 32)) throw Error('Falta ancla explícita de la red Demo');
     const anchor = await ethers.provider.getBlock(plan.anchorBlock);
     if (!anchor || anchor.hash.toLowerCase() !== plan.anchorHash.toLowerCase()) throw Error('El ancla no coincide con Demo');
@@ -22,7 +24,17 @@ async function deploySuiteCore({ wallet, plan, journalPath, maxWei, stopAfter, a
   if (wallet.address.toLowerCase() !== ethers.getAddress(plan.owner).toLowerCase()) throw Error('Firmante distinto del plan');
   if (!ethers.isAddress(plan.guardian) || !ethers.isAddress(plan.riskOperator)) throw Error('Direcciones inválidas');
   if ([plan.guardian, plan.riskOperator].some(a => a === ethers.ZeroAddress)) throw Error('Dirección cero');
-  if (local && BigInt(maxWei) <= 0n) throw Error('Falta presupuesto local');
+  if (demo) {
+    maxWei = BigInt(plan.maxExecutionWei);
+    if (maxWei > ethers.parseEther('0.005')) throw Error('Presupuesto Demo excesivo');
+    const previous = require('../deployments/v6-demo-candidate.json');
+    const token = ethers.getAddress(plan.existingUSDT);
+    if (token !== ethers.getAddress(previous.contracts.USDT) ||
+        ethers.keccak256(await ethers.provider.getCode(token)) !== previous.codeHashes.USDT ||
+        await new ethers.Contract(token,['function decimals() view returns(uint8)'],wallet).decimals() !== 6n)
+      throw Error('USDT de Demo incompatible');
+  }
+  if (BigInt(maxWei) <= 0n) throw Error('Falta presupuesto');
   const artifacts = {};
   for (const name of names) artifacts[name] = await hre.artifacts.readArtifact(name);
   const fingerprint = ethers.id(JSON.stringify({ chainId: String(chainId), genesis: genesis.hash, signer: wallet.address, budget: String(maxWei), plan, bytecodes: Object.fromEntries(names.map(n => [n, ethers.keccak256(artifacts[n].bytecode)])) }));
@@ -35,10 +47,11 @@ async function deploySuiteCore({ wallet, plan, journalPath, maxWei, stopAfter, a
     if (!step) {
       const gasLimit = (await wallet.estimateGas(request)) * 120n / 100n;
       if (gasLimit > 6_000_000n) throw Error('Límite de gas excedido');
-      const populated = await wallet.populateTransaction({ ...request, gasLimit });
+      const populated = await wallet.populateTransaction({ ...request, gasLimit,
+        ...(demo ? {type:2,maxFeePerGas:50000000n,maxPriorityFeePerGas:1000000n} : {}) });
       const upperCost = gasLimit * BigInt(populated.maxFeePerGas || populated.gasPrice);
       const reserved = Object.values(state.steps).reduce((sum, value) => sum + BigInt(value.upperCost), 0n);
-      if ((local && reserved + upperCost > BigInt(maxWei)) || upperCost > await ethers.provider.getBalance(wallet.address)) throw Error('Saldo o presupuesto insuficiente');
+      if (reserved + upperCost > BigInt(maxWei) || upperCost > await ethers.provider.getBalance(wallet.address)) throw Error('Saldo o presupuesto insuficiente');
       const raw = await wallet.signTransaction(populated);
       step = { raw, hash: ethers.keccak256(raw), nonce: populated.nonce, upperCost: upperCost.toString(), requestHash: ethers.id(JSON.stringify({ to: request.to || null, data: request.data, value: String(request.value || 0) })) };
       state.steps[label] = step; persist();
@@ -87,7 +100,9 @@ async function deploySuiteCore({ wallet, plan, journalPath, maxWei, stopAfter, a
   const pair = await deploy('PairedSupplyController', [blue.target, red.target, m.target]);
   const engine = await deploy('PaymentEngine', [m.target, risk.target, cfg.target, auth.target, ledger.target, pair.target, blue.target, red.target, treasury.target]);
   const extension = await deploy('ExtensionManager', [m.target, risk.target, ledger.target, engine.target]);
-  const usdt = await deploy('MockERC20', ['Demo USDT', 'USDT', 6]);
+  const usdt = demo ? new ethers.Contract(plan.existingUSDT, artifacts.MockERC20.abi, wallet)
+    : await deploy('MockERC20', ['Demo USDT', 'USDT', 6]);
+  if (demo) state.contracts.MockERC20 = usdt.target;
   const ecfg = await deploy('ExchangeConfig', [treasury.target, plan.exchangeFeeBps]); const book = await deploy('FifoOrderBook');
   const custody = await deploy('ExchangeCustody', [blue.target, usdt.target]);
   const adapter = await deploy('AmortizationAdapter', [m.target, book.target, custody.target]);
@@ -100,6 +115,14 @@ async function deploySuiteCore({ wallet, plan, journalPath, maxWei, stopAfter, a
   await link('engine-extension', engine, 'setExtensionManager', [extension.target]); await link('engine-vault', engine, 'setCollateralVault', [vault.target]);
   await link('book-router', book, 'setRouter', [router.target]); await link('custody-links', custody, 'setIntegration', [router.target, ecfg.target]);
   await link('adapter-links', adapter, 'setIntegration', [router.target, vault.target]);
+  const sales = await deploy('SaleTermsV61', [engine.target]);
+  const reserve = await deploy('LiquidityReserve', [router.target]);
+  await link('sales', engine, 'setTermSales', [sales.target]);
+  await link('reserve', router, 'bindReserve', [reserve.target]);
+  if (await engine.termSales() !== sales.target || await sales.engine() !== engine.target ||
+      await sales.routeToReserve() || await router.reserve() !== reserve.target ||
+      await blue.exchangeReserve() !== reserve.target || !await reserve.paused() ||
+      await reserve.configured() || await reserve.eta() !== 0n) throw Error('Reserva o ventas en estado inesperado');
   const eq = (a,b) => a.toLowerCase() === b.toLowerCase();
   const checks = [[await treasury.coreProtocol(),engine.target], [await engine.treasury(),treasury.target], [await ecfg.treasury(),treasury.target], [await blue.supplyController(),pair.target], [await red.supplyController(),pair.target], [await blue.exchange(),custody.target], [await auth.paymentEngine(),engine.target], [await ledger.paymentEngine(),engine.target], [await engine.extensionManager(),extension.target], [await engine.collateralVault(),vault.target], [await book.router(),router.target], [await custody.router(),router.target], [await custody.config(),ecfg.target], [await adapter.router(),router.target], [await adapter.vault(),vault.target]];
   if (checks.some(([a,b]) => !eq(a,b)) || !(await pair.operators(engine.target)) || await m.mode() !== 1n || await blue.totalSupply() !== 0n || await red.totalSupply() !== 0n) throw Error('Verificación final falló');
