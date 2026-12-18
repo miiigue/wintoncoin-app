@@ -169,3 +169,4 @@ La wallet React incorpora `AccountSecurity.jsx` y `PersonalRecovery.jsx`; la con
 Compilación comprobada; prueba P-256 real en red local con el helper frontend. Validación en teléfono físico y configuración de despliegue pendientes: ver `docs/AUTOCUSTODIA_RECUPERABLE_IMPLEMENTACION.md`.
 
 | Nuevo | `blue-iou.html` (`/blue-iou`) | `src/pages/BlueIouGuide.jsx` (`/blue-iou`, `/blue-iou.html`) | **Migrada a React (2026-12-15)** | Página animada explicativa del Programa de Recompensas BLUE IOU (Impulsores). |
+| Nuevo (Admin) | `admin-economic-rules.html` (`/admin/economic-rules`) | `src/pages/AdminEconomicRules.jsx` | **Migrada a React (2026-12-18)** | Centro administrativo de Reglas Económicas (Docs-as-Code, buscador global y 4 diagramas animados). |

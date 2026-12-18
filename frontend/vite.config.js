@@ -102,6 +102,9 @@ const SPA_FALLBACK_ROUTES = new Set([
   '/forgot-password.html',
   '/admin/web3',
   '/admin-web3',
+  '/admin/economic-rules',
+  '/admin-economic-rules',
+  '/admin-economic-rules.html',
   '/flows',
   '/architecture',
   '/admin/flows',
@@ -146,6 +149,7 @@ export default defineConfig(({ mode }) => ({
       '@': resolve(__dirname, 'src'),
       '@modules': resolve(__dirname, 'src/modules'),
       '@styles': resolve(__dirname, 'src/styles'),
+      '@docs': resolve(__dirname, '../docs'),
     }
   },
 
@@ -219,6 +223,7 @@ export default defineConfig(({ mode }) => ({
         adminUserDetail: resolve(__dirname, 'admin-user-detail.html'),
         adminRegister: resolve(__dirname, 'admin-register.html'),
         adminWeb3: resolve(__dirname, 'admin-web3.html'),
+        adminEconomicRules: resolve(__dirname, 'admin-economic-rules.html'),
 
         // Momentum System
         momentumLanding: resolve(__dirname, 'momentum-landing.html'),
@@ -352,7 +357,12 @@ export default defineConfig(({ mode }) => ({
     cors: true,
 
     // Host para acceso desde LAN
-    host: true
+    host: true,
+
+    // Permitir lectura controlada de docs/*.md para Docs-as-Code (AdminEconomicRules)
+    fs: {
+      allow: [resolve(__dirname, '.'), resolve(__dirname, '../docs')]
+    }
   },
 
   // ============================================================================

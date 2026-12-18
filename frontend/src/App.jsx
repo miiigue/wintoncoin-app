@@ -10,6 +10,7 @@ import Wallet from './pages/Wallet.jsx';
 import Exchange from './pages/Exchange.jsx';
 import AdminGate from './components/AdminGate.jsx';
 import AdminWeb3Panel from './pages/AdminWeb3Panel.jsx';
+import AdminEconomicRules from './pages/AdminEconomicRules.jsx';
 import ArchitectureFlows from './pages/ArchitectureFlows.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Recovery from './pages/Recovery.jsx';
@@ -67,6 +68,9 @@ function App() {
       <Route path="/admin/contracts" element={<AdminGate><AdminWeb3Panel /></AdminGate>} />
       <Route path="/admin-contracts.html" element={<AdminGate><AdminWeb3Panel /></AdminGate>} />
       <Route path="/admin-web3.html" element={<AdminGate><AdminWeb3Panel /></AdminGate>} />
+      <Route path="/admin/economic-rules" element={<AdminGate><AdminEconomicRules /></AdminGate>} />
+      <Route path="/admin-economic-rules" element={<AdminGate><AdminEconomicRules /></AdminGate>} />
+      <Route path="/admin-economic-rules.html" element={<AdminGate><AdminEconomicRules /></AdminGate>} />
 
       {/* Rutas de Autenticación Independientes (Sin Header/Footer) */}
       <Route path="/login" element={<Login />} />

@@ -279,27 +279,84 @@
                 <h1>Auditoría</h1>
                 <p>Registro inmutable de eventos críticos para trazabilidad y cumplimiento.</p>
 
-                <div class="table-controls">
-                    <input type="text" id="auditEventTypeInput"
-                        placeholder="Event type (ej: publication.confirmed_paid)">
-                    <input type="text" id="auditActorInput" placeholder="Actor (username)">
-                    <input type="text" id="auditTargetInput" placeholder="Target (username)">
-                    <input type="text" id="auditCategoryInput" placeholder="Categoría (request, admin, etc)">
-                </div>
-                <div class="table-controls">
-                    <input type="datetime-local" id="auditFromInput" placeholder="Desde">
-                    <input type="datetime-local" id="auditToInput" placeholder="Hasta">
-                    <select id="auditLimitSelect">
-                        <option value="50">50</option>
-                        <option value="100">100</option>
-                        <option value="200">200</option>
-                    </select>
-                    <button id="auditApplyFiltersBtn" class="action-button">Aplicar filtros</button>
-                    <button id="auditExportCsvBtn" class="action-button">Exportar CSV</button>
+                <!-- Pestañas internas de Auditoría -->
+                <div class="audit-subtabs" role="tablist" aria-label="Vistas de Auditoría"
+                    style="display: inline-flex; gap: 6px; padding: 4px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 10px; margin: 12px 0 18px;">
+                    <button type="button" id="auditTabLogBtn" class="action-button" role="tab" aria-selected="true"
+                        style="margin: 0;">Registro de Auditoría</button>
+                    <button type="button" id="auditTabRulesBtn" class="action-button" role="tab" aria-selected="false"
+                        style="margin: 0; background: transparent; color: #94a3b8; border: 1px solid transparent;">Reglas Económicas</button>
                 </div>
 
-                <div id="audit-log-container" class="table-container-admin">
-                    <div class="loading-spinner"></div>
+                <div id="auditLogTabPanel">
+                    <div class="table-controls">
+                        <input type="text" id="auditEventTypeInput"
+                            placeholder="Event type (ej: publication.confirmed_paid)">
+                        <input type="text" id="auditActorInput" placeholder="Actor (username)">
+                        <input type="text" id="auditTargetInput" placeholder="Target (username)">
+                        <input type="text" id="auditCategoryInput" placeholder="Categoría (request, admin, etc)">
+                    </div>
+                    <div class="table-controls">
+                        <input type="datetime-local" id="auditFromInput" placeholder="Desde">
+                        <input type="datetime-local" id="auditToInput" placeholder="Hasta">
+                        <select id="auditLimitSelect">
+                            <option value="50">50</option>
+                            <option value="100">100</option>
+                            <option value="200">200</option>
+                        </select>
+                        <button id="auditApplyFiltersBtn" class="action-button">Aplicar filtros</button>
+                        <button id="auditExportCsvBtn" class="action-button">Exportar CSV</button>
+                    </div>
+
+                    <div id="audit-log-container" class="table-container-admin">
+                        <div class="loading-spinner"></div>
+                    </div>
+                </div>
+
+                <div id="auditRulesTabPanel" style="display: none;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 14px; padding: 18px 20px; margin-bottom: 18px;">
+                        <div>
+                            <h2 style="margin: 0 0 6px; font-size: 1.2rem; color: #f8fafc;">Centro de Reglas Económicas (Docs-as-Code)</h2>
+                            <p style="margin: 0; color: #94a3b8; font-size: 0.92rem;">Documentación oficial sincronizada automáticamente desde <code>docs/*.md</code>, con buscador global, archivo histórico SOC 2 y diagramas visuales animados.</p>
+                        </div>
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                            <a href="/admin-economic-rules.html" class="action-button" style="text-decoration: none; display: inline-flex; align-items: center;">Abrir Centro Completo</a>
+                            <a href="/admin-economic-rules.html?view=diagrams" class="action-button" style="text-decoration: none; display: inline-flex; align-items: center; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.45); color: #38bdf8;">Ver Diagramas Animados</a>
+                        </div>
+                    </div>
+
+                    <h3 style="margin: 0 0 10px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: #34d399;">Documentos Vigentes / Canónicos</h3>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 20px;">
+                        <a href="/admin-economic-rules.html?doc=v3-2026" style="text-decoration: none; color: inherit; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 12px; padding: 14px;">
+                            <strong style="display: block; color: #f8fafc; margin-bottom: 4px;">Reglas Maestras (V3 - 2026)</strong>
+                            <small style="display: block; color: #94a3b8; margin-bottom: 6px;">Emisión pareada BLUE/RED, balance cero, comisiones y mora.</small>
+                            <code style="font-size: 0.75rem; color: #38bdf8;">ECONOMIC_RULES_V3_2026.md</code>
+                        </a>
+                        <a href="/admin-economic-rules.html?doc=invariants-v5" style="text-decoration: none; color: inherit; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 12px; padding: 14px;">
+                            <strong style="display: block; color: #f8fafc; margin-bottom: 4px;">Invariantes Técnicas (V5 / V6)</strong>
+                            <small style="display: block; color: #94a3b8; margin-bottom: 6px;">CoreProtocol, parking, vencimiento y garantías FIFO en USDT.</small>
+                            <code style="font-size: 0.75rem; color: #38bdf8;">ECONOMIC_INVARIANTS_V5.md</code>
+                        </a>
+                        <a href="/admin-economic-rules.html?doc=v6-1-publicaciones" style="text-decoration: none; color: inherit; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 14px;">
+                            <strong style="display: block; color: #f8fafc; margin-bottom: 4px;">Publicaciones y Comisiones (V6.1)</strong>
+                            <small style="display: block; color: #94a3b8; margin-bottom: 6px;">Venta 4%/5%, solicitudes y plazos adicionales de 30–180 días.</small>
+                            <code style="font-size: 0.75rem; color: #38bdf8;">REGLAS_PUBLICACIONES_V6_1.md</code>
+                        </a>
+                        <a href="/admin-economic-rules.html?doc=user-levels-2026" style="text-decoration: none; color: inherit; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 12px; padding: 14px;">
+                            <strong style="display: block; color: #f8fafc; margin-bottom: 4px;">Niveles y Beneficios (2026)</strong>
+                            <small style="display: block; color: #94a3b8; margin-bottom: 6px;">Umbrales, límites de compromiso RED y descuentos por nivel.</small>
+                            <code style="font-size: 0.75rem; color: #38bdf8;">USER_LEVELS_AND_TIERS_2026.md</code>
+                        </a>
+                    </div>
+
+                    <h3 style="margin: 0 0 10px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: #f87171;">Archivo Histórico / Derogado (SOC 2)</h3>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px;">
+                        <a href="/admin-economic-rules.html?doc=v2-2025-legacy" style="text-decoration: none; color: inherit; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 12px; padding: 14px;">
+                            <strong style="display: block; color: #fecaca; margin-bottom: 4px;">Reglas Económicas V2 (Dic 2025) — Derogado</strong>
+                            <small style="display: block; color: #94a3b8; margin-bottom: 6px;">Sustituido por V3 - 2026. Conservado solo para trazabilidad de auditoría.</small>
+                            <code style="font-size: 0.75rem; color: #f87171;">ECONOMIC_RULES_V2_DEC2025.md</code>
+                        </a>
+                    </div>
                 </div>
             </section>
 

@@ -566,6 +566,27 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
+        // Pestañas internas de Auditoría (Registro de Auditoría vs Reglas Económicas)
+        const auditTabLogBtn = document.getElementById('auditTabLogBtn');
+        const auditTabRulesBtn = document.getElementById('auditTabRulesBtn');
+        const auditLogTabPanel = document.getElementById('auditLogTabPanel');
+        const auditRulesTabPanel = document.getElementById('auditRulesTabPanel');
+        if (auditTabLogBtn && auditTabRulesBtn && auditLogTabPanel && auditRulesTabPanel) {
+            const setAuditSubtab = (mode) => {
+                const showLog = mode === 'log';
+                auditLogTabPanel.style.display = showLog ? '' : 'none';
+                auditRulesTabPanel.style.display = showLog ? 'none' : '';
+                auditTabLogBtn.setAttribute('aria-selected', String(showLog));
+                auditTabRulesBtn.setAttribute('aria-selected', String(!showLog));
+                auditTabLogBtn.style.background = showLog ? '' : 'transparent';
+                auditTabLogBtn.style.color = showLog ? '' : '#94a3b8';
+                auditTabRulesBtn.style.background = showLog ? 'transparent' : '';
+                auditTabRulesBtn.style.color = showLog ? '#94a3b8' : '';
+            };
+            auditTabLogBtn.addEventListener('click', () => setAuditSubtab('log'));
+            auditTabRulesBtn.addEventListener('click', () => setAuditSubtab('rules'));
+        }
+
         if (elements.boosterSection) {
             const tabLinks = elements.boosterSection.querySelectorAll('.tab-link');
             tabLinks.forEach(link => {
