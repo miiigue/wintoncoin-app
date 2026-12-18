@@ -6,6 +6,7 @@ on:
       - demo
     paths:
       - 'frontend/**'
+      - 'docs/*.md'
       - '.github/workflows/deploy-frontend-demo.yml'
   workflow_dispatch:
 

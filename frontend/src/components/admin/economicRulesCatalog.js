@@ -8,11 +8,33 @@
  * ============================================================================
  */
 
-import rulesV3Raw from '@docs/ECONOMIC_RULES_V3_2026.md?raw';
-import invariantsV5Raw from '@docs/ECONOMIC_INVARIANTS_V5.md?raw';
-import rulesV61Raw from '@docs/REGLAS_PUBLICACIONES_V6_1.md?raw';
-import levels2026Raw from '@docs/USER_LEVELS_AND_TIERS_2026.md?raw';
-import rulesV2Raw from '@docs/ECONOMIC_RULES_V2_DEC2025.md?raw';
+// Lista blanca de carga en tiempo de compilación: evita fallos ENOENT si un
+// documento falta en CI y evita empaquetar otros .md internos de docs/ en el JS.
+const DOC_MODULES = import.meta.glob(
+  [
+    '@docs/ECONOMIC_RULES_V3_2026.md',
+    '@docs/ECONOMIC_INVARIANTS_V5.md',
+    '@docs/REGLAS_PUBLICACIONES_V6_1.md',
+    '@docs/USER_LEVELS_AND_TIERS_2026.md',
+    '@docs/ECONOMIC_RULES_V2_DEC2025.md',
+  ],
+  {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }
+);
+
+function readDocRaw(fileName) {
+  const normalizedTarget = `/${fileName}`.toLowerCase();
+  for (const [modulePath, content] of Object.entries(DOC_MODULES)) {
+    const cleanPath = modulePath.replace(/\\/g, '/').toLowerCase();
+    if (cleanPath.endsWith(normalizedTarget) && typeof content === 'string') {
+      return content;
+    }
+  }
+  return '';
+}
 
 /**
  * Normaliza un encabezado Markdown a un identificador de ancla estable (ASCII).
@@ -58,73 +80,77 @@ export function extractHeadings(raw) {
   return headings;
 }
 
-export const ECONOMIC_RULES_DOCS = [
+const DOC_DEFINITIONS = [
   {
     id: 'v3-2026',
     title: 'Reglas Económicas Oficiales (V3 - 2026)',
     shortTitle: 'Reglas Maestras V3',
     fileName: 'docs/ECONOMIC_RULES_V3_2026.md',
+    baseName: 'ECONOMIC_RULES_V3_2026.md',
     group: 'vigentes',
     status: 'vigente',
     statusLabel: 'Vigente · Maestro',
     summary:
       'Especificación canónica de emisión pareada BLUE/RED, balance cero, comisiones comerciales, donaciones y reglas de mora y recuperación.',
-    raw: rulesV3Raw,
-    headings: extractHeadings(rulesV3Raw),
   },
   {
     id: 'invariants-v5',
     title: 'Invariantes Económicas en Smart Contracts (V5 / V6)',
     shortTitle: 'Invariantes Técnicas V5',
     fileName: 'docs/ECONOMIC_INVARIANTS_V5.md',
+    baseName: 'ECONOMIC_INVARIANTS_V5.md',
     group: 'vigentes',
     status: 'vigente',
     statusLabel: 'Vigente · On-Chain',
     summary:
       'Reglas estrictas de emisión y quema 1:1 en CoreProtocol, pagos mixtos, vencimiento, BLUE en parking y garantías FIFO en CollateralVault.',
-    raw: invariantsV5Raw,
-    headings: extractHeadings(invariantsV5Raw),
   },
   {
     id: 'v6-1-publicaciones',
     title: 'Publicaciones, Comisiones y Plazos (V6.1)',
     shortTitle: 'Publicaciones y Comisiones V6.1',
     fileName: 'docs/REGLAS_PUBLICACIONES_V6_1.md',
+    baseName: 'REGLAS_PUBLICACIONES_V6_1.md',
     group: 'vigentes',
     status: 'demo',
     statusLabel: 'Vigente · Demo V6.1',
     summary:
       'Decisiones de diciembre 2026 sobre comisiones de venta (4% vendedor / 5% pagador), solicitudes, plazos de 30 a 180 días y exclusión de autoparticipación.',
-    raw: rulesV61Raw,
-    headings: extractHeadings(rulesV61Raw),
   },
   {
     id: 'user-levels-2026',
     title: 'Niveles y Beneficios de Usuarios (2026)',
     shortTitle: 'Niveles y Tiers 2026',
     fileName: 'docs/USER_LEVELS_AND_TIERS_2026.md',
+    baseName: 'USER_LEVELS_AND_TIERS_2026.md',
     group: 'vigentes',
     status: 'vigente',
     statusLabel: 'Vigente · Niveles',
     summary:
       'Estructura de niveles, umbrales, límites de compromiso RED y beneficios o descuentos de comisión asociados.',
-    raw: levels2026Raw,
-    headings: extractHeadings(levels2026Raw),
   },
   {
     id: 'v2-2025-legacy',
     title: 'Reglas Económicas V2 (Diciembre 2025)',
     shortTitle: 'Histórico V2 (2025)',
     fileName: 'docs/ECONOMIC_RULES_V2_DEC2025.md',
+    baseName: 'ECONOMIC_RULES_V2_DEC2025.md',
     group: 'historico',
     status: 'derogado',
     statusLabel: 'Derogado por V3',
     summary:
       'Versión preliminar sustituida por V3 - 2026. Conservada únicamente como archivo histórico de referencia y trazabilidad de auditoría SOC 2.',
-    raw: rulesV2Raw,
-    headings: extractHeadings(rulesV2Raw),
   },
 ];
+
+export const ECONOMIC_RULES_DOCS = DOC_DEFINITIONS.map((def) => {
+  const raw = readDocRaw(def.baseName);
+  return {
+    ...def,
+    raw: raw || `# ${def.title}\n\n_Documento no disponible en este entorno de compilación (\`${def.fileName}\`)._`,
+    headings: extractHeadings(raw),
+  };
+});
 
 /**
  * Busca texto libre de forma insensible a mayúsculas y acentos en todos los
