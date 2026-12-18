@@ -25,7 +25,7 @@ const MODE_META = {
     color: '#4ade80',
     border: '#16a34a',
     bg: 'rgba(22, 163, 74, 0.12)',
-    summary: 'Todos los módulos V6 (Exchange FIFO, Pagos, Bóveda y Tesorería) operan en modo normal.'
+    summary: 'Todos los módulos (Exchange FIFO, Pagos, Bóveda y Tesorería) operan en modo normal.'
   },
   EMERGENCY_EXIT_ONLY: {
     badge: '🟠 NIVEL 1: EMERGENCY_EXIT_ONLY (Parada Económica)',
@@ -49,17 +49,17 @@ const ACTIONS = [
     targetMode: 'EMERGENCY_EXIT_ONLY',
     title: 'Nivel 1 — Pausar Operaciones Económicas (EMERGENCY_EXIT_ONLY)',
     description: 'Detiene compras, ventas, pagos y generación de nuevos compromisos RED. Permite retiros ordenados si las bóvedas de USDT no están comprometidas.',
-    phrase: 'PAUSAR OPERACIONES V6',
+    phrase: 'PAUSAR OPERACIONES',
     buttonLabel: 'Activar Nivel 1 (Parada Económica)',
     accent: '#d97706',
-    confirmPrompt: '¿Confirmas activar el NIVEL 1 (EMERGENCY_EXIT_ONLY) en ProtocolModeController? Se detendrán las operaciones económicas en los 18 contratos V6.'
+    confirmPrompt: '¿Confirmas activar el NIVEL 1 (EMERGENCY_EXIT_ONLY) en ProtocolModeController? Se detendrán las operaciones económicas en los contratos del protocolo.'
   },
   {
     key: 'v6_mode_freeze_all',
     targetMode: 'PRELAUNCH_FROZEN',
     title: 'Nivel 2 — Congelamiento Total Absoluto (PRELAUNCH_FROZEN)',
     description: 'MÁXIMA CONTENCIÓN: bloquea absolutamente todo en la blockchain, incluyendo cualquier retiro de USDT (ExitsNotAllowed). Usar solo ante compromiso crítico de fondos o ataque activo.',
-    phrase: 'CONGELAR TODO V6',
+    phrase: 'CONGELAR TODO',
     buttonLabel: '🚨 Activar Nivel 2 (Congelar Todo + USDT)',
     accent: '#dc2626',
     confirmPrompt: '⚠️ ATENCIÓN MÁXIMA: ¿Confirmas activar el CONGELAMIENTO TOTAL (PRELAUNCH_FROZEN)? Esto bloqueará absolutamente todas las operaciones e impedirá cualquier retiro de USDT hasta que el propietario reactive el protocolo.'
@@ -68,8 +68,8 @@ const ACTIONS = [
     key: 'v6_mode_normal',
     targetMode: 'NORMAL',
     title: 'Recuperación — Restablecer Operación Normal (NORMAL)',
-    description: 'Reactiva los 18 contratos de la suite V6 tras completar la investigación y auditoría de seguridad.',
-    phrase: 'REACTIVAR V6 NORMAL',
+    description: 'Reactiva los contratos del protocolo tras completar la investigación y auditoría de seguridad.',
+    phrase: 'REACTIVAR MODO NORMAL',
     buttonLabel: 'Restablecer Modo NORMAL',
     accent: '#16a34a',
     confirmPrompt: '¿Confirmas restablecer ProtocolModeController a modo NORMAL (0)? Asegúrate de haber validado la seguridad antes de firmar.'
@@ -135,9 +135,9 @@ export default function V6EmergencyControl({
 
   return (
     <div className={styles.actionPanel}>
-      <h3 className={styles.actionPanelTitle}>🛡️ Control de Emergencia V6 (ProtocolModeController)</h3>
+      <h3 className={styles.actionPanelTitle}>🛡️ Control de Emergencia (ProtocolModeController)</h3>
       <p className={styles.actionPanelDesc}>
-        Interruptor atómico único para los 18 contratos V6. Una sola firma de la billetera propietaria gobierna
+        Interruptor atómico único para los contratos del protocolo. Una sola firma de la billetera propietaria gobierna
         simultáneamente el Exchange FIFO, Pagos, Bóveda de Garantías y Tesorería. El servidor nunca almacena claves privadas.
       </p>
 

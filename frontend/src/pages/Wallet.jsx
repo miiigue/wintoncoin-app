@@ -16,6 +16,7 @@ import { Link } from 'react-router-dom';
 import { web3OnChainService, CONTRACT_ADDRESSES } from '../modules/web3OnChainService.js';
 import styles from './Wallet.module.css';
 import AccountSecurity from '../components/AccountSecurity.jsx';
+import RedDuePreferences from '../components/RedDuePreferences.jsx';
 import WalletNotice from '../components/WalletNotice.jsx';
 import { displayAmount } from '../modules/financialUnits.js';
 import { getApiUrl } from '../modules/config.js';
@@ -269,7 +270,7 @@ function Wallet() {
             <div>
               <span className={styles.subItemLabel}>BLUE en parking</span>
               <span className={`${styles.subItemValue} ${styles.parkingColor}`}>
-                {fmt(onChainState?.blueLocked)} BLUE
+                {fmt(onChainState?.blueOrdinaryParking ?? onChainState?.blueLocked)} BLUE
               </span>
             </div>
           </div>
@@ -370,13 +371,34 @@ function Wallet() {
                 }}
                 title="Estatus de Mora"
               >
-                {!onChainState ? 'Mora: Pendiente' : onChainState.isDelinquent ? '⚠️ Vencido (Mora)' : '● Al Día (Sin Mora)'}
+                {!onChainState ? 'Mora: Pendiente' :
+                  onChainState.settlementState==='covered_fifo' ? 'Cubierto · Esperando BLUE en FIFO' :
+                  onChainState.settlementState==='awaiting_burn' ? 'Cubierto · Quema pendiente' :
+                  onChainState.isDelinquent ? '⚠️ Vencido (Mora)' : '● Al Día (Sin Mora)'}
               </span>
               <span style={{ fontSize: '0.8rem', color: '#38bdf8' }}>
                 {onChainState ? `Nivel ${onChainState.userLevel}` : 'Consultando...'}
               </span>
             </div>
           </div>
+          {onChainState?.settlementState==='covered_fifo' ? <div role="status">
+            <strong>Gracias por respaldar tus compromisos. Estás al día.</strong>
+            <p>Tu saldo vencido de {onChainState.maturedRed} RED está cubierto. Los USDT reservados
+              en el Exchange cubren {onChainState.coveredByFifo} RED del total. Mientras se mantenga
+              la cobertura completa, la espera no genera mora.</p>
+            <p>El Exchange comprará BLUE por orden de llegada cuando haya oferta.
+              Verás el compromiso pendiente hasta que se confirme la quema de BLUE y RED.
+              Puedes consultar tu capacidad disponible aquí mismo.</p>
+            {onChainState.blockedByOverdue && <p>La tarifa actual está cubierta. Para volver a comprar antes del cruce se necesita además un margen para posibles cambios de tarifa. Puedes esperar el cruce sin penalización mientras mantengas la cobertura.</p>}
+          </div> : onChainState?.settlementState && onChainState.settlementState!=='current' && <p role="status">
+            Vencido {onChainState.maturedRed} RED · Con reserva FIFO {onChainState.coveredByFifo} RED ·
+            Sin cubrir {onChainState.uncoveredRed} RED. La reserva sigue inmovilizada hasta el cruce o la liberación autorizada.
+            El compromiso disminuye cuando se confirma la quema.
+          </p>}
+          {onChainState?.term && <p>Plazo de compromiso · Cupo usado {onChainState.term.used} de {onChainState.term.limit} RED
+            {onChainState.term.capBps<10000 && ' ('+onChainState.term.capBps/100+' % del límite)'}.
+            BLUE bloqueados por plazo {onChainState.blueStrictLocked} · Parking ordinario {onChainState.blueOrdinaryParking} BLUE.
+          </p>}
           <div className={styles.creditGrid}>
             <div className={styles.creditBox}>
               <div className={styles.creditBoxTitle} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -451,11 +473,13 @@ function Wallet() {
           </div>
         </div>
 
+        {connectedWallet && ['demo.wintoncoin.com','www.demo.wintoncoin.com'].includes(window.location.hostname) &&
+          <RedDuePreferences key={connectedWallet} />}
         {/* LOTES DE COMPROMISO REGISTRADOS EN COREPROTOCOL */}
         {debtLots.length > 0 && (
           <div className={styles.parkingTrackerCard}>
             <div className={styles.sectionTitle}>
-              <span>Lotes de Compromiso Registrados On-Chain ({debtLots.length})</span>
+              <span>{onChainState?.firstLotOnly?'Primer compromiso por vencimiento':'Lotes de compromiso ('+debtLots.length+')'}</span>
             </div>
             <div className={styles.lotsList}>
               {debtLots.map((lot) => (

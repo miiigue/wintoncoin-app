@@ -23,7 +23,7 @@ const assert = require('node:assert/strict');
   });
   try {
     await page.goto('http://127.0.0.1:4177/exchange.html');
-    await page.getByText('Las operaciones del Exchange V6 aún no están disponibles.',{exact:false}).waitFor({timeout:30000});
+    await page.getByText('Las operaciones del Exchange aún no están disponibles.',{exact:false}).waitFor({timeout:30000});
     await page.getByRole('button', {name:/Cola FIFO/}).click();
     await page.getByText('Orden #731 · Seq #109', {exact:true}).waitFor();
     await page.getByText('Secuencia: #109', {exact:true}).waitFor();
@@ -32,7 +32,7 @@ const assert = require('node:assert/strict');
     await page.locator('input[placeholder="0.0000"]').first().fill('1');
     const button = page.locator('button').filter({hasText:/Comprar BLUE/i}).last();
     await button.click();
-    await page.getByText('Las operaciones del Exchange V6 todavía no están disponibles en Demo.',{exact:false}).waitFor();
+    await page.getByText('Las operaciones del Exchange todavía no están disponibles en Demo.',{exact:false}).waitFor();
     assert.equal(writes, 0);
     console.log('UI local: orden V6 ficticia #731, secuencia #109 e importe 42.1250 BLUE visibles en cola y mis órdenes; compra bloqueada; 0 solicitudes económicas de escritura; tráfico externo bloqueado.');
   } catch (error) { console.log('Página:', (await page.locator('body').innerText()).slice(0, 1500)); throw error; }

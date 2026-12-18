@@ -251,6 +251,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // --- Display notices ---
+    let saleTerms;
+    let sending=false;
     async function displayNotices() {
         try {
             const response = await fetch(`${API_URL}/api/platform-settings`);
@@ -296,6 +298,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             // Commission notice (only if pre-launch is off)
+            if (publicationType === 'sell' && settings.pre_launch_mode_enabled === false &&
+                API_URL === 'https://wintoncoin-backend-demo.onrender.com' &&
+                ['demo.wintoncoin.com','www.demo.wintoncoin.com'].includes(location.hostname)) {
+                const {mountSaleTerms}=await import('../components/SaleTermField.jsx');
+                saleTerms=mountSaleTerms({host:sellWrapper,title:titleInput,price:blueSellInput,
+                    api:API_URL,authorUsername:storedUsername,sessionExpired:handleSessionExpired,notice:noticeContainer});
+            }
             if (noticeContainer && !settings.pre_launch_mode_enabled) {
                 const commissionResponse = await fetch(`${API_URL}/api/settings`);
                 if (!commissionResponse.ok) return;
@@ -340,7 +349,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const sellLabel = document.querySelector('#sell-wrapper label');
         if (sellLabel) {
-            sellLabel.textContent = 'Cantidad de BLUE que quieres recibir:';
+            sellLabel.textContent = 'Precio de venta en BLUE antes de comisiones';
         }
         submitButton.textContent = 'Crear Oferta';
 
@@ -653,6 +662,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     async function submitPublicationForm() {
+        if (sending) return;
         const formData = new FormData(publishForm);
         const data = Object.fromEntries(formData.entries());
         data.authorUsername = storedUsername;
@@ -724,6 +734,22 @@ document.addEventListener('DOMContentLoaded', async () => {
             delete data.beneficiaryReferralCode;
         }
 
+        if (publicationType === 'sell' && saleTerms) {
+            try {
+                const choice=saleTerms.read();
+                if (choice) {
+                    data.saleTerm=choice;
+                    data.blueSell=data.blueSell.trim().replace(',','.');
+                }
+            } catch (error) {
+                showCustomAlert(error.message);
+                return;
+            }
+        }
+        sending=true;
+        const wasDisabled=submitButton.disabled;
+        submitButton.disabled=true;
+        let keepBlocked=false;
         try {
             const token = localStorage.getItem('token');
             const response = await fetch(`${API_URL}/publish`, {
@@ -740,10 +766,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             const result = await response.json();
 
             if (response.ok) {
+                keepBlocked=true;
+                if (data.saleTerm && (result.saleTerm?.quoteId!==data.saleTerm.quoteId ||
+                    result.saleTerm?.extensionDays!==data.saleTerm.extensionDays)) {
+                    showCustomAlert('No se pudo confirmar el plazo. Consulta tus publicaciones antes de volver a crear la venta.');
+                    return;
+                }
                 showCustomAlert(result.message || '¡Publicación creada con éxito!', () => {
                     window.location.href = 'contract_interaction.html';
                 });
             } else {
+                if (data.saleTerm && [409,410,422].includes(response.status)) saleTerms.refresh();
                 if (result.requires_tutor && result.is_minor) {
                     showTutorRequiredModal();
                 } else {
@@ -752,7 +785,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         } catch (error) {
             console.error('Error de red al publicar:', error);
-            showCustomAlert('No se pudo conectar con el servidor. Inténtalo de nuevo.');
+            keepBlocked=!!data.saleTerm;
+            showCustomAlert(data.saleTerm ? 'No se confirmó la venta a plazo. Consulta tus publicaciones antes de repetirla.'
+                : 'No se pudo conectar con el servidor. Inténtalo de nuevo.');
+        } finally {
+            if (!keepBlocked) {
+                sending=false;
+                submitButton.disabled=wasDisabled || !!document.getElementById('prelaunch-submit-warning');
+            }
         }
     }
 });

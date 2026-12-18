@@ -18,6 +18,8 @@ import ContractConfiguration from '../components/ContractConfiguration.jsx';
 import IdentityDocumentReview from '../components/IdentityDocumentReview.jsx';
 import Web3Readiness from '../components/Web3Readiness.jsx';
 import DemoInventoryPanel from '../components/admin/DemoInventoryPanel.jsx';
+import DemoLiquidityPanel from '../components/admin/DemoLiquidityPanel.jsx';
+import SalePolicy from '../components/admin/SalePolicy.jsx';
 import V6ModeActivation from '../components/V6ModeActivation.jsx';
 import V6EmergencyControl from '../components/V6EmergencyControl.jsx';
 import { adminRequest, lookupAdminIdentity } from '../modules/adminRequest.js';
@@ -171,9 +173,9 @@ export default function AdminWeb3Panel() {
     try {
       setV6CandidateError('');
       const response = await fetch(`${getApiUrl()}/api/admin/web3/v6-candidate`, { credentials: 'include', cache: 'no-store', signal });
-      if (!response.ok) throw new Error('No se pudo verificar el candidato V6.');
+      if (!response.ok) throw new Error('No se pudo verificar el conjunto de contratos propuesto.');
       const data = await response.json();
-      if (data.success !== true || typeof data.configured !== 'boolean') throw new Error('La respuesta de V6 no se pudo verificar.');
+      if (data.success !== true || typeof data.configured !== 'boolean') throw new Error('No se pudo verificar la respuesta del protocolo.');
       // Si el candidato no está configurado, se almacena el estado base directamente
       if (!data.configured) { setV6Candidate(data); return; }
       // Se consulta la preparación operativa (readiness) para habilitar la activación desde PRELAUNCH_FROZEN
@@ -580,12 +582,12 @@ export default function AdminWeb3Panel() {
         </div>
       </div>
 
-      {['demo.wintoncoin.com', 'www.demo.wintoncoin.com'].includes(window.location.hostname) && <section aria-label="Candidato V6 Demo" style={{ padding: '1rem', margin: '1rem 0', border: '1px solid #475569', borderRadius: '0.75rem' }}>
-        <h2>Candidato V6 en Demo</h2>
+      {['demo.wintoncoin.com', 'www.demo.wintoncoin.com'].includes(window.location.hostname) && <section aria-label="Contratos propuestos en Demo" style={{ padding: '1rem', margin: '1rem 0', border: '1px solid #475569', borderRadius: '0.75rem' }}>
+        <h2>Contratos propuestos en Demo</h2>
         <p>Esta información es independiente de la suite activa y sus controles de pausa.</p>
         {v6CandidateError ? <p role="alert">{v6CandidateError} No se puede confirmar su estado.</p>
-          : !v6Candidate ? <p>Consultando V6…</p>
-          : !v6Candidate.configured ? <p>No hay un candidato V6 configurado.</p>
+          : !v6Candidate ? <p>Consultando contratos…</p>
+          : !v6Candidate.configured ? <p>No hay contratos propuestos.</p>
           : <><p>Modo verificado: <strong>{
               v6Candidate.mode === 'NORMAL' ? 'NORMAL (Activo)' :
               v6Candidate.mode === 'PRELAUNCH_FROZEN' ? 'Prelanzamiento congelado (PRELAUNCH_FROZEN)' :
@@ -598,7 +600,7 @@ export default function AdminWeb3Panel() {
 
       <Web3Readiness />
       {['demo.wintoncoin.com', 'www.demo.wintoncoin.com'].includes(window.location.hostname) && (
-        <DemoInventoryPanel />
+        <><DemoInventoryPanel /><DemoLiquidityPanel /></>
       )}
       {lastOwnerOperation?.operationId&&<p role="status">
         Última operación: <strong>{lastOwnerOperation.state|| (lastOwnerOperation.pending?'Pendiente':'Confirmada')}</strong>.
@@ -733,6 +735,9 @@ export default function AdminWeb3Panel() {
       {activeTab === 'governance' && (
         <div className={styles.actionsGrid}>
 <ContractConfiguration onUpdated={fetchStatus} />
+{statusData?.parameters?.salePolicy && <SalePolicy parameters={statusData.parameters}
+  key={JSON.stringify([statusData.parameters.commissionRateBps,statusData.parameters.salePolicy])}
+  refresh={fetchStatus} onOperation={setLastOwnerOperation} />}
 <IdentityDocumentReview />
 
           {/* Inicializar Límite de Compromiso RED por Política Oficial (sin excepción manual) */}
@@ -1069,9 +1074,10 @@ export default function AdminWeb3Panel() {
                   <span className={styles.metricTitle}>Estado Crediticio</span>
                   <span className={styles.metricValue}>
                     {auditResult.credit?.isDelinquent ? (
-                      <span className={styles.badgeDelinquent}>Mora Formal (&gt;30d)</span>
+                      <span className={styles.badgeDelinquent}>Vencido sin cubrir {auditResult.credit?.uncoveredRed} RED</span>
                     ) : (
-                      <span className={styles.badgeGoodStanding}>Al Día</span>
+                      <span className={styles.badgeGoodStanding}>{auditResult.credit?.settlementState==='covered_fifo' ?
+                        'Cubierto · Espera FIFO' : auditResult.credit?.settlementState==='awaiting_burn' ? 'Cubierto · Quema pendiente' : 'Al Día'}</span>
                     )}
                   </span>
                 </div>

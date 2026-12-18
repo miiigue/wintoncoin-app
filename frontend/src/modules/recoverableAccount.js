@@ -86,6 +86,14 @@ export async function signAccountTransaction(authorization,context) {
 export async function signMarketplace(typedData) {
   const context=await accountRequest('/status');
   if(context.account?.state!=='active'||context.account.address.toLowerCase()!==typedData.message.payer.toLowerCase()||String(context.configuration.chainId)!==String(typedData.domain.chainId))throw new Error('Cuenta o red incorrecta.');
+  return signSafeMessage(typedData,context);
+}
+export async function signSale(data,ref,publication){
+  const {verifySale}=await import('./saleConsent.js');
+  const context=await accountRequest('/status');
+  return signSafeMessage(verifySale(data,ref,publication,context),context);
+}
+async function signSafeMessage(typedData,context){
   const sdk=await sdkFor(context.account,context.configuration);
   const message=sdk.createMessage(typedData);
   // Passkey clients cannot use eth_signTypedData. Sign the Safe wrapper hash

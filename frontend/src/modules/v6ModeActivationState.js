@@ -121,7 +121,7 @@ export async function resolveStoredPendingReference({ pending, candidateScope, i
       action: 'archived_superseded',
       pending: null,
       archived,
-      message: `Referencia ${pending.txHash} archivada con trazabilidad: corresponde a una suite V6 anterior (${inspection.targetController || 'despliegue previo'}).`
+      message: `Referencia ${pending.txHash} archivada con trazabilidad: corresponde a una configuración anterior (${inspection.targetController || 'despliegue previo'}).`
     };
   }
 
@@ -191,7 +191,7 @@ export async function runV6Activation({
     throw new Error('La red o el contrato no corresponden al candidato verificado.');
   }
   if (String(prepared.data).toLowerCase() !== String(expectedData).toLowerCase()) {
-    throw new Error('La operación preparada no corresponde a la activación V6.');
+    throw new Error('La operación preparada no corresponde a la activación.');
   }
   if (!prepared.operationId) {
     throw new Error('Falta la referencia de la operación.');
@@ -230,7 +230,7 @@ export function evaluateRecoverError({ error, pending, storage }) {
     return {
       pending: null,
       archived,
-      message: `Referencia ${pending.txHash} archivada: pertenece a una suite V6 anterior reemplazada. ${error.message || ''}`.trim()
+      message: `Referencia ${pending.txHash} archivada: pertenece a una configuración anterior reemplazada. ${error.message || ''}`.trim()
     };
   }
   return {

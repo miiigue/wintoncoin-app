@@ -52,19 +52,19 @@ export default function Exchange() {
   const requireExchangeOperations = () => {
     if (queueStatus !== 'ready') throw new Error('No se pudo verificar el estado del Exchange. Inténtalo de nuevo.');
     if (publicQueue.protocolVersion === 'V6' && publicQueue.capabilities?.exchangeWrite !== true) {
-      throw new Error('Las operaciones del Exchange V6 todavía no están disponibles en Demo.');
+      throw new Error('Las operaciones del Exchange todavía no están disponibles en Demo.');
     }
   };
   const requireAutoCollateral = () => {
     requireExchangeOperations();
     if (publicQueue.protocolVersion === 'V6' && publicQueue.capabilities?.autoCollateral !== true) {
-      throw new Error('La garantía automática todavía no está disponible en V6.');
+      throw new Error('La garantía automática todavía no está disponible.');
     }
   };
   const requireSecureOrder = () => {
     requireExchangeOperations();
     if (publicQueue.protocolVersion === 'V6' && publicQueue.capabilities?.secureOrder !== true) {
-      throw new Error('La afectación manual de órdenes todavía no está disponible en V6.');
+      throw new Error('La afectación manual de órdenes todavía no está disponible.');
     }
   };
 
@@ -380,7 +380,7 @@ export default function Exchange() {
 
         {/* FEEDBACK & ERRORES */}
         {publicQueue.protocolVersion === 'V6' && publicQueue.capabilities?.exchangeWrite !== true && (
-          <p role="status">Las operaciones del Exchange V6 aún no están disponibles. Puedes consultar la información verificada.</p>
+          <p role="status">Las operaciones del Exchange aún no están disponibles. Puedes consultar la información verificada.</p>
         )}
         {feedbackMsg && (
           <div className={styles.successToast}>
@@ -518,7 +518,7 @@ export default function Exchange() {
               </div>
             </div>
 
-            {publicQueue.protocolVersion === 'V6' && publicQueue.capabilities?.autoCollateral !== true ? <p>La garantía automática todavía no está disponible en V6.</p> : <div className={styles.burnCheckboxRow}>
+            {publicQueue.protocolVersion === 'V6' && publicQueue.capabilities?.autoCollateral !== true ? <p>La garantía automática todavía no está disponible.</p> : <div className={styles.burnCheckboxRow}>
               <div>
                 <strong>Garantía automática al vencimiento: {onChainState?.automaticExchangeCollateral ? 'autorizada' : 'no autorizada'}</strong>
                 <div style={{ fontSize: '0.78rem', color: '#cbd5e1', marginTop: '2px' }}>

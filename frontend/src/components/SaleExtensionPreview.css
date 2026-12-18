@@ -1,0 +1,22 @@
+.sale-extension { color: inherit; line-height: 1.5; overflow-wrap: anywhere; }
+.sale-extension dialog {
+  box-sizing: border-box; width: min(30rem, 94vw); max-height: 90dvh;
+  padding: 1.2rem; border: 1px solid #426080; border-radius: 1rem;
+  color: #f2f6ff; background: #101c31; overflow: auto; overscroll-behavior: contain;
+}
+.sale-extension dialog::backdrop { background: #020817bd; }
+.sale-extension h2 { font-size: 1.25rem; margin: 0; }
+.sale-extension :is(button,select) {
+  background: #184da7; color: white; border: 1px solid #739efa; border-radius: .6rem;
+  font: inherit; padding: .6rem .8rem; min-height: 44px; cursor: pointer;
+}
+.sale-extension button[role=switch], .sale-extension select { width: 100%; }
+.sale-extension button[role=switch] span { display: inline-block; margin-inline-start: .5rem; }
+.sale-extension button[aria-checked=true] { background: #006650; }
+.sale-extension :focus-visible { outline: 3px solid #64e4fa; outline-offset: 2px; }
+.sale-extension button:disabled { opacity: .55; cursor: default; }
+.sale-extension li { margin-block: .65rem; }
+.sale-extension ol { padding-inline-start: 1.3rem; }
+.sale-extension input { width: 1.2rem; height: 1.2rem; margin-right: .5rem; vertical-align: middle; }
+.sale-extension footer { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1rem; }
+.sale-extension footer button:first-child { background: transparent; }

@@ -82,7 +82,7 @@ export default function V6ModeActivation({ candidate, onVerified }) {
     if (result.pending === true) throw new Error('La operación sigue pendiente de confirmación.');
     if (result.state !== 'confirmed' || result.mode !== 'NORMAL') throw new Error('La operación aún no está confirmada como activa.');
     window.sessionStorage.removeItem(PENDING_STORAGE_KEY); setPending(null);
-    setMessage(`V6 activada y verificada en Demo. Transacción: ${reference.txHash}`);
+    setMessage(`Activación verificada en Demo. Transacción: ${reference.txHash}`);
     setConfirmation(''); onVerified?.();
   }
   async function recover() {
@@ -98,7 +98,7 @@ export default function V6ModeActivation({ candidate, onVerified }) {
     finally { setBusy(false); }
   }
   async function activate() {
-    if (!ready || busy || pending || confirmation !== 'ACTIVAR V6 DEMO') return;
+    if (!ready || busy || pending || confirmation !== 'ACTIVAR PROTOCOLO DEMO') return;
     setBusy(true); setMessage('Verificando las condiciones de Demo…');
     let sentHash;
     try {
@@ -140,23 +140,23 @@ export default function V6ModeActivation({ candidate, onVerified }) {
   }
   if (!demo) return null;
   if (candidate?.mode === 'NORMAL') {
-    return <section aria-label="Activación V6 Demo" style={{ padding: '1rem', backgroundColor: '#064e3b', borderRadius: '0.5rem', color: '#ecfdf5', marginTop: '0.75rem', border: '1px solid #059669' }}>
-      <h3 style={{ margin: '0 0 0.5rem 0', color: '#34d399' }}>✓ Suite V6 Activa en Demo</h3>
-      <p style={{ margin: 0 }}>El protocolo V6 está confirmado y operando en modo <strong>NORMAL</strong> en Optimism Sepolia.</p>
+    return <section aria-label="Activación del protocolo en Demo" style={{ padding: '1rem', backgroundColor: '#064e3b', borderRadius: '0.5rem', color: '#ecfdf5', marginTop: '0.75rem', border: '1px solid #059669' }}>
+      <h3 style={{ margin: '0 0 0.5rem 0', color: '#34d399' }}>✓ Protocolo activo en Demo</h3>
+      <p style={{ margin: 0 }}>El protocolo está confirmado y operando en modo <strong>NORMAL</strong> en Optimism Sepolia.</p>
       {pending && <p style={{ marginTop: '0.5rem', fontSize: '0.875rem' }}>
         Transacción registrada: <code>{pending.txHash}</code>. <button type="button" disabled={busy} onClick={recover} style={{ marginLeft: '0.5rem', padding: '0.25rem 0.5rem', cursor: 'pointer' }}>Conciliar estado local</button>
       </p>}
       {message && <p role="status" aria-live="polite" style={{ marginTop: '0.5rem', fontSize: '0.875rem' }}>{message}</p>}
     </section>;
   }
-  return <section aria-label="Activación V6 Demo">
-    <h3>Activación V6 Demo</h3>
+  return <section aria-label="Activación del protocolo en Demo">
+    <h3>Activación del protocolo en Demo</h3>
     <p>Mantén Prelanzamiento encendido durante la firma. Espera la confirmación en blockchain antes de cambiar el switch.</p>
     {!ready && <p>{candidate?.activationMessage || 'La activación está pendiente de verificación.'}</p>}
-    <label>Escribe ACTIVAR V6 DEMO para confirmar
+    <label>Escribe ACTIVAR PROTOCOLO DEMO para confirmar
       <input value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={!ready || busy || !!pending} />
     </label>
-    <button type="button" onClick={activate} disabled={!ready || busy || !!pending || confirmation !== 'ACTIVAR V6 DEMO'}>Preparar activación V6</button>
+    <button type="button" onClick={activate} disabled={!ready || busy || !!pending || confirmation !== 'ACTIVAR PROTOCOLO DEMO'}>Preparar activación</button>
     {pending && <p>Operación pendiente: {pending.txHash}. <button type="button" disabled={busy} onClick={recover}>Consultar confirmación</button></p>}
     {archived && <p style={{ fontSize: '0.8rem', opacity: 0.85 }}>Referencia archivada de suite anterior: <code>{archived.txHash}</code> (ID: <code>{archived.operationId}</code>, estado: {archived.state || 'registrado'}).</p>}
     {message && <p role="status" aria-live="polite">{message}</p>}

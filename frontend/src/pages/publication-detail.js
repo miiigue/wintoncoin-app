@@ -7,6 +7,7 @@ import {publicationKycWarning} from '../modules/publicationKyc.js';
 import {web3OnChainService} from '../modules/web3OnChainService.js';
 import {operationRequest} from '../modules/pinOperations.js';
 import {authorizeMarketplace} from '../components/MarketplaceAuthorization.jsx';
+import {mountSaleReviews} from '../components/SaleReview.jsx';
 import { getApiUrl, showCustomAlert, showCustomConfirm, linkify, escapeHtml, escapeAttr, fetchAndStoreAppSettings, appSettings, silentRefreshIfNeeded, handleSessionExpired } from '../modules/index.js';
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -17,6 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const storedToken = localStorage.getItem('token');
     const urlParams = new URLSearchParams(window.location.search);
     const publicationId = urlParams.get('id');
+    let unmountSaleReviews;
 
     let pendingPaymentAction=null;
     const recoveryKey='winton-publication-payment:'+storedUsername+':'+publicationId;
@@ -233,8 +235,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             window.currentPlatformSettings = platformSettings;
+            unmountSaleReviews?.();
             renderPublication(publication, platformSettings);
             setupEventListeners();
+            if(['demo.wintoncoin.com','www.demo.wintoncoin.com'].includes(window.location.hostname) &&
+               (publication.has_sale_terms===true || publication.sale_terms!=null) &&
+               publication.category==='sell' && !publication.is_quick_sale && !isVirtualPayment() &&
+               !sessionStorage.getItem(recoveryKey) && /^[1-9]\d{0,18}$/.test(publicationId)){
+                unmountSaleReviews=mountSaleReviews(elements.content,publicationId);
+            }
             // The publication requires KYC; the warning depends on this viewer.
             if(publication.requires_kyc_to_accept){
                 const badge=elements.container.querySelector('.kyc-notice-badge');
@@ -416,6 +425,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     ${expirationInfo.html}
                 </div>
                 ${singleLineBreakdownHTML}
+                ${Number.isInteger(pub.sale_terms?.extensionDays) ? `<p>Plazo total de ${30+pub.sale_terms.extensionDays} días · Comisión del comprador ${Number(pub.sale_terms.buyerFeeBps)/100} % · Comisión del vendedor ${Number(pub.sale_terms.sellerFeeBps)/100} %</p>` : ''}
                 ${beneficiaryHTML}
             </div>
 
