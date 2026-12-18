@@ -116,7 +116,7 @@ function AdminEconomicRules() {
               className={viewMode === 'diagrams' ? 'active' : ''}
               onClick={() => setViewMode('diagrams')}
             >
-              Diagramas Visuales (4)
+              Diagramas Visuales (5)
             </button>
           </div>
         </div>

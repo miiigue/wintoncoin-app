@@ -501,6 +501,166 @@
   font-weight: 700;
 }
 
+/* --- Formato 2: Arco de Flujo con Cambio de Estado (Los Dos Estados del Token BLUE) --- */
+.admin-econ-page .econ-arc-card {
+  position: relative;
+  border-left: 4px solid #fbbf24;
+  background: radial-gradient(circle at 50% 0%, rgba(251, 191, 36, 0.08), transparent 55%),
+    linear-gradient(180deg, #060a12 0%, #0b1220 100%);
+  transition: border-color 0.3s ease, background 0.3s ease;
+}
+
+.admin-econ-page .econ-arc-card--liberado {
+  border-left-color: #34d399;
+  background: radial-gradient(circle at 50% 0%, rgba(52, 211, 153, 0.1), transparent 55%),
+    linear-gradient(180deg, #060a12 0%, #0a1614 100%);
+}
+
+.admin-econ-page .econ-state-pill {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  margin-bottom: 0.35rem;
+}
+
+.admin-econ-page .econ-state-pill.is-parking {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+}
+
+.admin-econ-page .econ-state-pill.is-liberado {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.12);
+}
+
+.admin-econ-page .econ-arc-stage {
+  width: 100%;
+  overflow-x: auto;
+  padding: 0.25rem 0;
+}
+
+.admin-econ-page .econ-arc-svg {
+  width: 100%;
+  min-width: 580px;
+  height: auto;
+  display: block;
+}
+
+.admin-econ-page .econ-arc-path {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke 0.3s ease;
+}
+
+.admin-econ-page .econ-arc-path--blue {
+  stroke: #38bdf8;
+}
+
+.admin-econ-page .econ-arc-path--green {
+  stroke: #34d399;
+}
+
+.admin-econ-page .econ-arc-path--blocked {
+  stroke: rgba(248, 113, 113, 0.45);
+  stroke-dasharray: 6 6;
+}
+
+.admin-econ-page .econ-arc-dot--blue {
+  fill: #7dd3fc;
+  filter: drop-shadow(0 0 6px #38bdf8);
+}
+
+.admin-econ-page .econ-arc-dot--green {
+  fill: #6ee7b7;
+  filter: drop-shadow(0 0 6px #34d399);
+}
+
+.admin-econ-page .econ-arc-badge-bg {
+  fill: #020617;
+  stroke: rgba(148, 163, 184, 0.35);
+  stroke-width: 1;
+}
+
+.admin-econ-page .econ-arc-badge-txt {
+  font-family: 'Inter', sans-serif;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.admin-econ-page .econ-arc-txt--blue { fill: #38bdf8; }
+.admin-econ-page .econ-arc-txt--green { fill: #34d399; }
+.admin-econ-page .econ-arc-txt--red { fill: #f87171; }
+
+.admin-econ-page .econ-svg-node {
+  fill: rgba(15, 23, 42, 0.92);
+  stroke-width: 1.6;
+  transition: stroke 0.3s ease;
+}
+
+.admin-econ-page .econ-svg-node--blue { stroke: #38bdf8; }
+.admin-econ-page .econ-svg-node--amber { stroke: #fbbf24; }
+.admin-econ-page .econ-svg-node--green { stroke: #34d399; }
+.admin-econ-page .econ-svg-node--red { stroke: rgba(248, 113, 113, 0.65); }
+
+.admin-econ-page .econ-svg-title {
+  fill: #f8fafc;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.admin-econ-page .econ-svg-sub {
+  fill: #94a3b8;
+  font-family: 'Inter', sans-serif;
+  font-size: 9.5px;
+}
+
+.admin-econ-page .econ-arc-hero {
+  text-align: center;
+  padding-top: 0.35rem;
+}
+
+.admin-econ-page .econ-arc-big {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: clamp(1.75rem, 4vw, 2.75rem);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  margin-bottom: 0.35rem;
+  transition: color 0.3s ease;
+}
+
+.admin-econ-page .econ-arc-big.is-parking {
+  color: #fbbf24;
+}
+
+.admin-econ-page .econ-arc-big.is-liberado {
+  color: #34d399;
+}
+
+.admin-econ-page .econ-arc-sub {
+  margin: 0 auto 0.55rem;
+  max-width: 640px;
+  font-size: 0.92rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.admin-econ-page .econ-arc-rule {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+
 /* --- Diagramas animados --- */
 .admin-econ-page .econ-diagrams-grid {
   display: grid;
@@ -762,5 +922,8 @@
   .admin-econ-page .econ-node,
   .admin-econ-page .econ-connector {
     animation: none !important;
+  }
+  .admin-econ-page .econ-arc-dot {
+    display: none;
   }
 }
