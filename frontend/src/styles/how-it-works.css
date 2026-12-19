@@ -1,0 +1,465 @@
+/* ============================================================================
+ * [WINTONCOIN] - ESTILOS: ComoFunciona (/como-funciona)
+ * ============================================================================
+ * Complementa `admin-economic-rules.css` (DRY: reutiliza el 100% de los
+ * estilos de los diagramas animados sin duplicar reglas) y estiliza las
+ * pestañas de usuario, guías interactivas, flujos paso a paso, Winton Academy
+ * y tarjeta de seguridad con diseño FinTech moderno y 100% responsive móvil.
+ * ============================================================================ */
+
+.how-it-works-page .hiw-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 1.5rem;
+  padding: 0.4rem;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.how-it-works-page .hiw-tab-btn {
+  flex: 1 1 180px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.72rem 1rem;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.how-it-works-page .hiw-tab-btn:hover {
+  color: #f8fafc;
+  background: rgba(51, 65, 85, 0.42);
+}
+
+.how-it-works-page .hiw-tab-btn.is-active {
+  color: #f8fafc;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.24), rgba(56, 189, 248, 0.12));
+  border-color: rgba(56, 189, 248, 0.48);
+  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.16);
+}
+
+.how-it-works-page .hiw-tab-btn:focus-visible,
+.how-it-works-page .hiw-tour-card:focus-visible,
+.how-it-works-page .hiw-video-card:focus-visible,
+.how-it-works-page .hiw-modal-close:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* --- Tarjeta compacta de Seguridad --- */
+.how-it-works-page .hiw-security-card {
+  margin-top: 1.75rem;
+  padding: 1.35rem 1.5rem;
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.9), rgba(17, 24, 39, 0.78));
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.how-it-works-page .hiw-security-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.how-it-works-page .hiw-security-header h2 {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.how-it-works-page .hiw-security-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  color: #cbd5e1;
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+.how-it-works-page .hiw-whatsapp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  align-self: flex-start;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #6ee7b7;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.how-it-works-page .hiw-whatsapp-link:hover {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.7);
+  color: #ecfdf5;
+}
+
+/* --- Pestaña 2: Guías interactivas y flujos paso a paso --- */
+.how-it-works-page .hiw-section-block {
+  margin-bottom: 2rem;
+}
+
+.how-it-works-page .hiw-section-title {
+  margin: 0 0 0.35rem;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 1.32rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.how-it-works-page .hiw-section-subtitle {
+  margin: 0 0 1.15rem;
+  color: #94a3b8;
+  font-size: 0.93rem;
+}
+
+.how-it-works-page .hiw-tour-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+}
+
+.how-it-works-page .hiw-tour-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 1.15rem 1.2rem;
+  border-radius: 16px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(15, 23, 42, 0.78);
+  color: inherit;
+  text-decoration: none;
+  transition: transform 0.18s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.how-it-works-page .hiw-tour-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(15, 23, 42, 0.96);
+}
+
+.how-it-works-page .hiw-tour-card.is-red {
+  border-color: rgba(248, 113, 113, 0.34);
+  background: rgba(127, 29, 29, 0.16);
+}
+
+.how-it-works-page .hiw-tour-card.is-red:hover {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: rgba(127, 29, 29, 0.26);
+}
+
+.how-it-works-page .hiw-tour-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.how-it-works-page .hiw-tour-card.is-red .hiw-tour-title {
+  color: #f87171;
+}
+
+.how-it-works-page .hiw-tour-desc {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #cbd5e1;
+  line-height: 1.48;
+}
+
+.how-it-works-page .hiw-tour-cta {
+  margin-top: auto;
+  padding-top: 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+
+.how-it-works-page .hiw-tour-card.is-red .hiw-tour-cta {
+  color: #fca5a5;
+}
+
+/* Flujos en 2 columnas: Si publicas / Si aceptas */
+.how-it-works-page .hiw-flows-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.how-it-works-page .hiw-flow-column {
+  padding: 1.25rem;
+  border-radius: 18px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.how-it-works-page .hiw-flow-column h3 {
+  margin: 0 0 1rem;
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.how-it-works-page .hiw-flow-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.how-it-works-page .hiw-flow-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 14px;
+  background: rgba(2, 6, 23, 0.48);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.how-it-works-page .hiw-flow-badge {
+  flex: 0 0 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.how-it-works-page .hiw-flow-step h4 {
+  margin: 0 0 0.2rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.how-it-works-page .hiw-flow-step p {
+  margin: 0;
+  font-size: 0.86rem;
+  color: #cbd5e1;
+  line-height: 1.48;
+}
+
+/* --- Pestaña 3: Videos (Winton Academy) --- */
+.how-it-works-page .hiw-video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 1.15rem;
+}
+
+.how-it-works-page .hiw-video-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.84);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.how-it-works-page .hiw-video-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.how-it-works-page .hiw-video-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #020617;
+  overflow: hidden;
+}
+
+.how-it-works-page .hiw-video-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.how-it-works-page .hiw-video-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.34);
+  transition: background 0.2s ease;
+}
+
+.how-it-works-page .hiw-video-card:hover .hiw-video-play {
+  background: rgba(2, 6, 23, 0.18);
+}
+
+.how-it-works-page .hiw-video-play-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.92);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.4);
+}
+
+.how-it-works-page .hiw-video-info {
+  padding: 0.95rem 1rem 1.05rem;
+}
+
+.how-it-works-page .hiw-video-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #f1f5f9;
+  line-height: 1.4;
+}
+
+.how-it-works-page .hiw-status-box {
+  padding: 2rem 1.25rem;
+  border-radius: 16px;
+  text-align: center;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  font-size: 0.93rem;
+}
+
+.how-it-works-page .hiw-status-box.is-error {
+  border-color: rgba(248, 113, 113, 0.38);
+  color: #fca5a5;
+}
+
+.how-it-works-page .hiw-retry-btn {
+  padding: 0.5rem 1.1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.how-it-works-page .hiw-retry-btn:hover {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.85);
+}
+
+/* Modal accesible de YouTube */
+.how-it-works-page .hiw-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(2, 6, 23, 0.84);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.how-it-works-page .hiw-modal-content {
+  position: relative;
+  width: 100%;
+  max-width: 860px;
+  border-radius: 18px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  padding: 1rem;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.how-it-works-page .hiw-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.how-it-works-page .hiw-modal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.how-it-works-page .hiw-modal-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.how-it-works-page .hiw-modal-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000000;
+}
+
+.how-it-works-page .hiw-modal-frame-wrap iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+@media (max-width: 820px) {
+  .how-it-works-page .hiw-flows-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .how-it-works-page .hiw-tab-btn {
+    flex: 1 1 100%;
+  }
+
+  .how-it-works-page .hiw-security-card {
+    padding: 1.1rem;
+  }
+}

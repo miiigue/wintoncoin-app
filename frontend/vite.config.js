@@ -112,6 +112,8 @@ const SPA_FALLBACK_ROUTES = new Set([
   '/recovery.html',
   '/blue-iou',
   '/blue-iou.html',
+  '/como-funciona',
+  '/como-funciona.html',
 ]);
 
 const spaFallbackPlugin = () => {

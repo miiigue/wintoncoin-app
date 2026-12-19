@@ -11,7 +11,7 @@ import React, { useState } from 'react';
  */
 
 /* --- 1. Los Dos Estados del Token BLUE --- */
-function BlueStatesArcDiagram() {
+function BlueStatesArcDiagram({ isUser = false }) {
   const [blueState, setBlueState] = useState('parking');
   const isParking = blueState === 'parking';
 
@@ -23,11 +23,17 @@ function BlueStatesArcDiagram() {
     >
       <div className="econ-diag-head">
         <span className={`econ-state-pill ${isParking ? 'is-amber' : 'is-green'}`}>
-          {isParking ? 'EN PARKING · RETENIDO (EJ. 30 DÍAS)' : 'LIBERADO · DISPONIBLE'}
+          {isUser
+            ? isParking
+              ? 'EN ESPERA · PROTEGIDO (30 DÍAS)'
+              : 'DISPONIBLE · LISTO PARA USAR O CAMBIAR'
+            : isParking
+            ? 'EN PARKING · RETENIDO (EJ. 30 DÍAS)'
+            : 'LIBERADO · DISPONIBLE'}
         </span>
         <div className="econ-title-bar">
-          <h3>Los Dos Estados del Token BLUE</h3>
-          <div className="econ-toggle" role="tablist" aria-label="Estado del token BLUE">
+          <h3>{isUser ? 'Los dos momentos de tu saldo BLUE' : 'Los Dos Estados del Token BLUE'}</h3>
+          <div className="econ-toggle" role="tablist" aria-label="Estado del saldo BLUE">
             <button
               type="button"
               role="tab"
@@ -35,7 +41,7 @@ function BlueStatesArcDiagram() {
               className={isParking ? 'active' : ''}
               onClick={() => setBlueState('parking')}
             >
-              En Parking
+              {isUser ? 'En espera' : 'En Parking'}
             </button>
             <button
               type="button"
@@ -44,12 +50,16 @@ function BlueStatesArcDiagram() {
               className={!isParking ? 'active' : ''}
               onClick={() => setBlueState('liberado')}
             >
-              Liberado
+              {isUser ? 'Disponible' : 'Liberado'}
             </button>
           </div>
         </div>
         <p>
-          {isParking
+          {isUser
+            ? isParking
+              ? 'Cuando recibes BLUE por una tarea o venta, permanece protegido durante 30 días. En ese tiempo ya puedes usarlo dentro de la plataforma para pagar o cancelar tus compromisos RED.'
+              : 'Cuando pasan los 30 días, tu BLUE queda libre para cambiarlo por dólares digitales (USDT) en el intercambio y retirarlo cuando quieras.'
+            : isParking
             ? 'Todo BLUE recién emitido entra en custodia en WintonProtocol durante el plazo de la política (habitualmente 30 días, configurable para nuevas políticas).'
             : 'Al transcurrir el plazo exacto de parking, el token se consolida como saldo disponible para vender en el Exchange por USDT y retirar el USDT obtenido.'}
         </p>
@@ -62,8 +72,8 @@ function BlueStatesArcDiagram() {
           role="img"
           aria-label={
             isParking
-              ? 'Flujo de BLUE en Parking: Uso Interno permitido; Exchange y retiro externo bloqueados.'
-              : 'Flujo de BLUE Liberado: Uso Interno y Exchange por USDT habilitados.'
+              ? 'BLUE en espera: uso interno permitido; cambio por dólares digitales en espera.'
+              : 'BLUE disponible: uso interno y cambio por dólares digitales habilitados.'
           }
         >
           <path d="M 110 110 Q 210 38 310 110" className="econ-arc-path econ-arc-path--blue" />
@@ -104,7 +114,7 @@ function BlueStatesArcDiagram() {
 
           <g transform="translate(110, 110)">
             <rect x="-64" y="-28" width="128" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
-            <text y="-5" textAnchor="middle" className="econ-svg-title">EMISIÓN</text>
+            <text y="-5" textAnchor="middle" className="econ-svg-title">{isUser ? 'COBRAS BLUE' : 'EMISIÓN'}</text>
             <text y="13" textAnchor="middle" className="econ-svg-sub">Tarea / Venta</text>
           </g>
           <g transform="translate(310, 110)">
@@ -116,13 +126,17 @@ function BlueStatesArcDiagram() {
               rx="12"
               className={`econ-svg-node ${isParking ? 'econ-svg-node--amber' : 'econ-svg-node--green'}`}
             />
-            <text y="-5" textAnchor="middle" className="econ-svg-title">{isParking ? '🔒 PARKING' : '🔓 LIBERADO'}</text>
-            <text y="13" textAnchor="middle" className="econ-svg-sub">WintonProtocol</text>
+            <text y="-5" textAnchor="middle" className="econ-svg-title">
+              {isUser ? (isParking ? '🔒 EN ESPERA' : '🔓 DISPONIBLE') : (isParking ? '🔒 PARKING' : '🔓 LIBERADO')}
+            </text>
+            <text y="13" textAnchor="middle" className="econ-svg-sub">{isUser ? 'Tu cuenta' : 'WintonProtocol'}</text>
           </g>
           <g transform="translate(668, 64)">
             <rect x="-76" y="-28" width="152" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
             <text y="-5" textAnchor="middle" className="econ-svg-title">USO INTERNO</text>
-            <text y="13" textAnchor="middle" className="econ-svg-sub">Ruta A · Saldar RED (1:1)</text>
+            <text y="13" textAnchor="middle" className="econ-svg-sub">
+              {isUser ? 'Pagar · Cancelar RED' : 'Ruta A · Saldar RED (1:1)'}
+            </text>
           </g>
           <g transform="translate(668, 156)">
             <rect
@@ -133,9 +147,9 @@ function BlueStatesArcDiagram() {
               rx="12"
               className={`econ-svg-node ${isParking ? 'econ-svg-node--red' : 'econ-svg-node--green'}`}
             />
-            <text y="-5" textAnchor="middle" className="econ-svg-title">EXCHANGE / RETIRO</text>
+            <text y="-5" textAnchor="middle" className="econ-svg-title">{isUser ? 'CAMBIAR / RETIRAR' : 'EXCHANGE / RETIRO'}</text>
             <text y="13" textAnchor="middle" className="econ-svg-sub">
-              {isParking ? 'En espera de plazo' : 'Vender por USDT · Retirar'}
+              {isParking ? 'En espera de plazo' : isUser ? 'Cambiar por USDT · Retirar' : 'Vender por USDT · Retirar'}
             </text>
           </g>
         </svg>
@@ -146,12 +160,20 @@ function BlueStatesArcDiagram() {
           {isParking ? 'SOLO USO INTERNO' : '100% DISPONIBLE'}
         </div>
         <p className="econ-arc-sub">
-          {isParking
+          {isUser
+            ? isParking
+              ? 'Puedes pagar nuevos servicios o cancelar tus propios compromisos RED desde el primer día; todavía no puedes cambiarlo por USDT.'
+              : 'Ya está libre en tu saldo disponible: puedes cambiarlo por dólares digitales (USDT) en el intercambio y retirarlo cuando quieras.'
+            : isParking
             ? 'Puedes pagar nuevos servicios (Ruta A) o saldar compromisos RED propios; sin venta ni retiro externo.'
             : 'Consolidado en tu saldo disponible: habilitado para vender en el Exchange por USDT y retirar el USDT obtenido.'}
         </p>
         <span className="econ-arc-rule">
-          {isParking
+          {isUser
+            ? isParking
+              ? 'PROTEGIDO EN WINTONCOIN · CADA BLUE ESTÁ RESPALDADO POR 1 COMPROMISO RED'
+              : 'SE LIBERA AUTOMÁTICAMENTE AL CUMPLIRSE LOS 30 DÍAS'
+            : isParking
             ? 'CUSTODIA ACTIVA: WINTONPROTOCOL · PARIDAD 1 BLUE == 1 RED'
             : 'LIBERACIÓN AL CUMPLIRSE EL PLAZO EXACTO DE PARKING'}
         </span>
@@ -161,7 +183,7 @@ function BlueStatesArcDiagram() {
 }
 
 /* --- 2. Tokens RED: Intransferibles y Cómo se Queman --- */
-function RedIntransferibleDiagram() {
+function RedIntransferibleDiagram({ isUser = false }) {
   const [tab, setTab] = useState('transfer');
 
   const isTransfer = tab === 'transfer';
@@ -174,14 +196,18 @@ function RedIntransferibleDiagram() {
       <div className="econ-diag-head">
         <span className={`econ-state-pill is-${tone}`}>
           {isTransfer
-            ? 'INTRANSFERIBLE · ANCLADO A TU BILLETERA'
+            ? isUser
+              ? 'PERSONAL · SIEMPRE QUEDA EN TU CUENTA'
+              : 'INTRANSFERIBLE · ANCLADO A TU BILLETERA'
             : isWork
-            ? 'QUEMA CON BLUE · 1 BLUE + 1 RED = 0'
+            ? isUser
+              ? 'CANCELACIÓN CON BLUE · 1 BLUE CANCELA 1 RED'
+              : 'QUEMA CON BLUE · 1 BLUE + 1 RED = 0'
             : 'USDT COMPRA BLUE · RED NUNCA SALE'}
         </span>
         <div className="econ-title-bar">
-          <h3>Tokens RED: Intransferibles y Cómo se Queman</h3>
-          <div className="econ-toggle" role="tablist" aria-label="Comportamiento del token RED">
+          <h3>{isUser ? 'Compromiso RED: es personal y así se cancela' : 'Tokens RED: Intransferibles y Cómo se Queman'}</h3>
+          <div className="econ-toggle" role="tablist" aria-label="Comportamiento del compromiso RED">
             <button
               type="button"
               role="tab"
@@ -189,7 +215,7 @@ function RedIntransferibleDiagram() {
               className={isTransfer ? 'active' : ''}
               onClick={() => setTab('transfer')}
             >
-              Intentar transferir
+              {isUser ? 'Intentar enviar' : 'Intentar transferir'}
             </button>
             <button
               type="button"
@@ -198,7 +224,7 @@ function RedIntransferibleDiagram() {
               className={isWork ? 'active' : ''}
               onClick={() => setTab('work')}
             >
-              Quemar con BLUE
+              {isUser ? 'Cancelar con BLUE' : 'Quemar con BLUE'}
             </button>
             <button
               type="button"
@@ -207,12 +233,18 @@ function RedIntransferibleDiagram() {
               className={isUsdt ? 'active' : ''}
               onClick={() => setTab('usdt')}
             >
-              Quemar con USDT
+              {isUser ? 'Cancelar con USDT' : 'Quemar con USDT'}
             </button>
           </div>
         </div>
         <p>
-          {isTransfer
+          {isUser
+            ? isTransfer
+              ? 'Un compromiso RED nunca puede enviarse a otra persona ni ponerse a la venta. Permanece en tu cuenta hasta que lo canceles.'
+              : isWork
+              ? 'La forma principal de cancelar tu compromiso RED: realizas una tarea o venta, recibes BLUE (incluso si aún está en espera) y se cancelan en pareja dentro de tu billetera.'
+              : 'Si no tienes BLUE, depositas dólares digitales (USDT) en tu bóveda de respaldo. Ese USDT compra BLUE en el intercambio y ese BLUE vuelve a cancelar tu compromiso RED.'
+            : isTransfer
             ? 'Un compromiso RED nunca puede enviarse a otra persona ni trasladarse al Exchange FIFO. Solo existe en tu cuenta hasta que lo quemas.'
             : isWork
             ? 'La vía principal para eliminar tus RED: realizas una tarea o venta, recibes BLUE (incluso en parking) y se queman en pareja dentro de tu billetera.'
@@ -226,7 +258,7 @@ function RedIntransferibleDiagram() {
             viewBox="0 0 780 215"
             className="econ-arc-svg"
             role="img"
-            aria-label="Intentar transferir RED: bloqueado hacia otra billetera y bloqueado hacia Exchange FIFO."
+            aria-label="Intentar enviar compromiso RED: bloqueado hacia otra billetera y bloqueado hacia el intercambio."
           >
             <path d="M 300 96 Q 430 34 560 62" className="econ-arc-path econ-arc-path--blocked" />
             <path d="M 300 118 Q 430 180 560 152" className="econ-arc-path econ-arc-path--blocked" />
@@ -240,7 +272,9 @@ function RedIntransferibleDiagram() {
             <g transform="translate(195, 108)">
               <rect x="-105" y="-34" width="210" height="68" rx="14" className="econ-svg-node econ-svg-node--red" />
               <text y="-7" textAnchor="middle" className="econ-svg-title">🔒 TU BILLETERA</text>
-              <text y="12" textAnchor="middle" className="econ-svg-sub">100 RED (Intransferible)</text>
+              <text y="12" textAnchor="middle" className="econ-svg-sub">
+                {isUser ? '100 RED (Solo tuyo)' : '100 RED (Intransferible)'}
+              </text>
             </g>
             <g transform="translate(642, 62)">
               <rect x="-82" y="-28" width="164" height="56" rx="12" className="econ-svg-node econ-svg-node--red" />
@@ -249,7 +283,7 @@ function RedIntransferibleDiagram() {
             </g>
             <g transform="translate(642, 152)">
               <rect x="-82" y="-28" width="164" height="56" rx="12" className="econ-svg-node econ-svg-node--red" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">EXCHANGE FIFO</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'INTERCAMBIO' : 'EXCHANGE FIFO'}</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">Nunca recibe RED</text>
             </g>
           </svg>
@@ -260,7 +294,7 @@ function RedIntransferibleDiagram() {
             viewBox="0 0 780 185"
             className="econ-arc-svg"
             role="img"
-            aria-label="Quemar RED con BLUE: trabajas o vendes, recibes 100 BLUE y se queman 1 a 1 con tus 100 RED dentro de tu billetera."
+            aria-label="Cancelar RED con BLUE: trabajas o vendes, recibes 100 BLUE y se cancelan 1 a 1 con tus 100 RED dentro de tu billetera."
           >
             <path d="M 145 106 Q 268 26 390 106" className="econ-arc-path econ-arc-path--blue" />
             <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
@@ -276,7 +310,9 @@ function RedIntransferibleDiagram() {
             <text x="268" y="52" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">+100 BLUE</text>
 
             <rect x="462" y="38" width="100" height="20" rx="5" className="econ-arc-badge-bg" />
-            <text x="512" y="52" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">QUEMA 1:1</text>
+            <text x="512" y="52" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">
+              {isUser ? 'CANCELA 1:1' : 'QUEMA 1:1'}
+            </text>
 
             <g transform="translate(145, 112)">
               <rect x="-86" y="-28" width="172" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
@@ -301,7 +337,7 @@ function RedIntransferibleDiagram() {
             viewBox="0 0 820 190"
             className="econ-arc-svg"
             role="img"
-            aria-label="Quemar RED con USDT: tu USDT entra a la bóveda, compra BLUE en el Exchange FIFO, ese BLUE vuelve a tu billetera y quema tu RED. Tu RED nunca sale."
+            aria-label="Cancelar RED con USDT: tu USDT entra a tu bóveda, compra BLUE en el intercambio, ese BLUE vuelve a tu billetera y cancela tu RED."
           >
             <path d="M 105 110 Q 202 32 300 110" className="econ-arc-path econ-arc-path--green" />
             <circle r="5" className="econ-arc-dot econ-arc-dot--green">
@@ -325,16 +361,18 @@ function RedIntransferibleDiagram() {
             <text x="405" y="56" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">COMPRA BLUE</text>
 
             <rect x="562" y="42" width="100" height="20" rx="5" className="econ-arc-badge-bg" />
-            <text x="612" y="56" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">QUEMA RED</text>
+            <text x="612" y="56" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">
+              {isUser ? 'CANCELA RED' : 'QUEMA RED'}
+            </text>
 
             <g transform="translate(105, 116)">
               <rect x="-68" y="-28" width="136" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
               <text y="-4" textAnchor="middle" className="econ-svg-title">BÓVEDA USDT</text>
-              <text y="13" textAnchor="middle" className="econ-svg-sub">CollateralVault</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">{isUser ? 'Tu respaldo' : 'CollateralVault'}</text>
             </g>
             <g transform="translate(300, 116)">
               <rect x="-72" y="-28" width="144" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">EXCHANGE FIFO</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'INTERCAMBIO' : 'EXCHANGE FIFO'}</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">USDT → BLUE (sin RED)</text>
             </g>
             <g transform="translate(510, 116)">
@@ -344,7 +382,7 @@ function RedIntransferibleDiagram() {
             </g>
             <g transform="translate(715, 116)">
               <rect x="-72" y="-28" width="144" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">✓ QUEMADOS</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? '✓ CANCELADO' : '✓ QUEMADOS'}</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">0 RED · 0 BLUE</text>
             </g>
           </svg>
@@ -357,17 +395,29 @@ function RedIntransferibleDiagram() {
             ? 'NUNCA SALEN DE TU BILLETERA'
             : isWork
             ? '100 BLUE + 100 RED = 0'
+            : isUser
+            ? 'USDT COMPRA BLUE → CANCELA RED'
             : 'USDT COMPRA BLUE → QUEMA RED'}
         </div>
         <p className="econ-arc-sub">
-          {isTransfer
+          {isUser
+            ? isTransfer
+              ? 'Tu compromiso RED es personal y no se puede pasar a otra cuenta. La única manera de eliminarlo es cancelándolo 1 a 1 con BLUE dentro de tu propia billetera.'
+              : isWork
+              ? 'El compromiso RED desaparece dentro de tu propia cuenta al juntarse con el BLUE ganado. Incluso el BLUE que aún está en espera sirve para cancelarlo.'
+              : 'Al intercambio solo entra tu USDT para comprar BLUE a otros usuarios por orden de llegada. Tu RED jamás sale de tu billetera; se cancela cuando llega el BLUE.'
+            : isTransfer
             ? 'El RED no es transferible ni negociable. La única manera de eliminarlo es quemándolo 1:1 con tokens BLUE dentro de tu propia cuenta.'
             : isWork
             ? 'El RED desaparece dentro de tu propia cuenta al encontrarse con el BLUE ganado. Incluso el BLUE en parking sirve para quemarlo.'
             : 'Al Exchange FIFO solo entra tu USDT para comprar BLUE a otros usuarios. Tu RED jamás sale de tu billetera; se quema cuando llega el BLUE.'}
         </p>
         <span className="econ-arc-rule">
-          {isTransfer
+          {isUser
+            ? isTransfer
+              ? 'REGLA PERMANENTE: TU COMPROMISO RED NUNCA PUEDE TRANSFERIRSE A OTRA PERSONA'
+              : 'EQUILIBRIO EXACTO: CADA BLUE Y CADA COMPROMISO RED SE CANCELAN EN PAREJA'
+            : isTransfer
             ? 'REDTOKEN.SOL: TRANSFERENCIAS DESHABILITADAS PERMANENTEMENTE'
             : 'EXTINCIÓN PAREADA: TOTALSUPPLY(BLUE) Y TOTALSUPPLY(RED) BAJAN IGUAL'}
         </span>
@@ -376,8 +426,8 @@ function RedIntransferibleDiagram() {
   );
 }
 
-/* --- 3. Comisiones V6.1: Solicitud vs Venta (Formato 2 unificado, sin 180d) --- */
-function CommissionsArcDiagram() {
+/* --- 3. Comisiones: Solicitud vs Venta --- */
+function CommissionsArcDiagram({ isUser = false }) {
   const [mode, setMode] = useState('solicitud');
   const isSolicitud = mode === 'solicitud';
   const tone = isSolicitud ? 'blue' : 'amber';
@@ -389,8 +439,8 @@ function CommissionsArcDiagram() {
           {isSolicitud ? 'SOLICITUD · COMISIÓN 5% PAGADOR' : 'VENTA · 5% COMPRADOR + 4% VENDEDOR'}
         </span>
         <div className="econ-title-bar">
-          <h3>Comisiones V6.1: Solicitud vs Venta</h3>
-          <div className="econ-toggle" role="tablist" aria-label="Tipo de publicación V6.1">
+          <h3>{isUser ? 'Comisiones claras: Solicitud vs Venta' : 'Comisiones V6.1: Solicitud vs Venta'}</h3>
+          <div className="econ-toggle" role="tablist" aria-label="Tipo de publicación">
             <button
               type="button"
               role="tab"
@@ -413,8 +463,8 @@ function CommissionsArcDiagram() {
         </div>
         <p>
           {isSolicitud
-            ? 'En una solicitud de 100: el solicitante asume el 5% de comisión y el trabajador recibe íntegros los 100 BLUE.'
-            : 'En una venta ordinaria de 100 con reserva activa: el comprador asume +5% y al vendedor se le descuenta 4% hacia la reserva.'}
+            ? 'En una solicitud de 100: quien solicita asume el 5% de comisión y quien realiza el trabajo recibe íntegros los 100 BLUE.'
+            : 'En una venta normal de 100: el comprador suma 5% de comisión y al vendedor se le descuenta 4% que respalda el ecosistema.'}
         </p>
       </div>
 
@@ -450,12 +500,16 @@ function CommissionsArcDiagram() {
             <g transform="translate(646, 60)">
               <rect x="-86" y="-28" width="172" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
               <text y="-4" textAnchor="middle" className="econ-svg-title">TRABAJADOR</text>
-              <text y="13" textAnchor="middle" className="econ-svg-sub">+100 BLUE (Parking)</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">
+                {isUser ? '+100 BLUE (30d espera)' : '+100 BLUE (Parking)'}
+              </text>
             </g>
             <g transform="translate(646, 152)">
               <rect x="-86" y="-28" width="172" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
               <text y="-4" textAnchor="middle" className="econ-svg-title">TESORERÍA</text>
-              <text y="13" textAnchor="middle" className="econ-svg-sub">+5 BLUE (Parking)</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">
+                {isUser ? '+5 BLUE (30d espera)' : '+5 BLUE (Parking)'}
+              </text>
             </g>
           </svg>
         ) : (
@@ -515,13 +569,23 @@ function CommissionsArcDiagram() {
 
       <div className="econ-arc-hero">
         <div className={`econ-arc-big is-${tone}`}>
-          {isSolicitud ? '100 + 5 = 105 BLUE == 105 RED' : '96 + 5 + 4 = 105 BLUE == 105 RED'}
+          {isUser
+            ? isSolicitud
+              ? '100 + 5 = 105 BLUE y 105 RED'
+              : '96 + 5 + 4 = 105 BLUE y 105 RED'
+            : isSolicitud
+            ? '100 + 5 = 105 BLUE == 105 RED'
+            : '96 + 5 + 4 = 105 BLUE == 105 RED'}
         </div>
         <p className="econ-arc-sub">
-          La comisión se cobra una sola vez al liquidar con éxito. El autor nunca puede ser contraparte de su propia publicación.
+          {isUser
+            ? 'La comisión se cobra una sola vez cuando el pago se confirma. Nadie puede comprarse o pagarse a sí mismo.'
+            : 'La comisión se cobra una sola vez al liquidar con éxito. El autor nunca puede ser contraparte de su propia publicación.'}
         </p>
         <span className="econ-arc-rule">
-          PARIDAD EXACTA EN CADA LIQUIDACIÓN · PLAZO ORDINARIO 30 DÍAS
+          {isUser
+            ? 'EQUILIBRIO EXACTO EN CADA PAGO · PLAZO NORMAL DE 30 DÍAS'
+            : 'PARIDAD EXACTA EN CADA LIQUIDACIÓN · PLAZO ORDINARIO 30 DÍAS'}
         </span>
       </div>
     </article>
@@ -574,16 +638,65 @@ const RED_STATES = {
   },
 };
 
-function RedCycleArcDiagram() {
+const RED_STATES_USER = {
+  aldia: {
+    pill: 'AL DÍA · DÍA 0 A DÍA 30',
+    tone: 'green',
+    hero: 'LÍMITE AL 100%',
+    sub: 'Si tienes BLUE al llegar el día 30 (incluso si está en espera), tu compromiso RED se cancela en pareja sin penalización.',
+    rule: 'SIN PRÓRROGA AUTOMÁTICA · 1 BLUE CANCELA 1 RED',
+    desc: 'Cada compromiso RED vence en su fecha acordada. Puedes cancelarlo antes cuando quieras.',
+    midTitle: '✓ AL DÍA',
+    midSub: 'Compromiso vigente',
+    endTitle: 'CANCELA 1:1',
+    endSub: '1 BLUE + 1 RED = 0',
+    arc2Label: 'CANCELA ✓',
+    arc2Blocked: false,
+  },
+  mora: {
+    pill: 'CON ATRASO · DÍA 31+ SIN SALDO',
+    tone: 'red',
+    hero: 'LÍMITE AL 50%',
+    sub: 'Si llega la fecha sin BLUE suficiente, tu límite disponible baja a la mitad y se pausan nuevos compromisos RED hasta ponerte al día.',
+    rule: 'TU LÍMITE BAJA A LA MITAD POR ATRASO · NUNCA PIERDES TU CUENTA',
+    desc: 'Mientras tengas un compromiso vencido no puedes asumir uno nuevo, pero siempre puedes seguir trabajando o vendiendo para ganar BLUE y saldarlo.',
+    midTitle: '⚠ VENCIDO',
+    midSub: 'Falta BLUE',
+    endTitle: 'NUEVOS RED PAUSADOS',
+    endSub: 'Límite a la mitad',
+    arc2Label: 'PENALIZACIÓN ✕',
+    arc2Blocked: true,
+  },
+  recuperacion: {
+    pill: 'RECUPERACIÓN · AL SALDAR EL 100%',
+    tone: 'amber',
+    hero: '+10% CADA MES',
+    sub: 'Al cancelar el 100% de tu compromiso RED vencido, recuperas 10% mensual de tu límite hasta volver al 100% en 10 meses.',
+    rule: 'BUEN CUMPLIMIENTO · RECUPERACIÓN GRADUAL EN 10 MESES',
+    desc: 'Una vez saldado el compromiso vencido con BLUE (o con USDT desde tu bóveda de respaldo), tu cuenta recupera su límite mes a mes.',
+    midTitle: '↻ RECUPERACIÓN',
+    midSub: 'Vencido = 0',
+    endTitle: 'LÍMITE 100%',
+    endSub: '+10% mensual',
+    arc2Label: 'RECUPERA ↑',
+    arc2Blocked: false,
+  },
+};
+
+function RedCycleArcDiagram({ isUser = false }) {
   const [mode, setMode] = useState('aldia');
-  const st = RED_STATES[mode];
+  const st = (isUser ? RED_STATES_USER : RED_STATES)[mode];
 
   return (
     <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${st.tone}`}>
       <div className="econ-diag-head">
         <span className={`econ-state-pill is-${st.tone}`}>{st.pill}</span>
         <div className="econ-title-bar">
-          <h3>Ciclo de Compromiso RED: Al día, Mora y Recuperación</h3>
+          <h3>
+            {isUser
+              ? 'Ciclo de Compromiso RED: Al día, Con atraso y Recuperación'
+              : 'Ciclo de Compromiso RED: Al día, Mora y Recuperación'}
+          </h3>
           <div className="econ-toggle" role="tablist" aria-label="Estado de compromiso RED">
             <button
               type="button"
@@ -601,7 +714,7 @@ function RedCycleArcDiagram() {
               className={mode === 'mora' ? 'active' : ''}
               onClick={() => setMode('mora')}
             >
-              Mora
+              {isUser ? 'Con atraso' : 'Mora'}
             </button>
             <button
               type="button"
@@ -654,7 +767,7 @@ function RedCycleArcDiagram() {
 
           <g transform="translate(140, 108)">
             <rect x="-78" y="-28" width="156" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
-            <text y="-5" textAnchor="middle" className="econ-svg-title">EMISIÓN RED</text>
+            <text y="-5" textAnchor="middle" className="econ-svg-title">{isUser ? 'INICIO RED' : 'EMISIÓN RED'}</text>
             <text y="13" textAnchor="middle" className="econ-svg-sub">Día 0 · Compromiso</text>
           </g>
           <g transform="translate(380, 108)">
@@ -840,14 +953,15 @@ function CoreMechanicsLiveGrid() {
   );
 }
 
-function EconomicDiagrams() {
+function EconomicDiagrams({ audience = 'admin', showSummaryCards = audience !== 'user' }) {
+  const isUser = audience === 'user';
   return (
     <div className="econ-diagrams-grid">
-      <BlueStatesArcDiagram />
-      <RedIntransferibleDiagram />
-      <CommissionsArcDiagram />
-      <RedCycleArcDiagram />
-      <CoreMechanicsLiveGrid />
+      <BlueStatesArcDiagram isUser={isUser} />
+      <RedIntransferibleDiagram isUser={isUser} />
+      <CommissionsArcDiagram isUser={isUser} />
+      <RedCycleArcDiagram isUser={isUser} />
+      {showSummaryCards && <CoreMechanicsLiveGrid />}
     </div>
   );
 }

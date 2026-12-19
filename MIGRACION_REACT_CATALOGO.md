@@ -119,7 +119,7 @@
 
 | # | Archivo Original HTML | Ruta Destino Propuesta en React | Estado | Impacto Funcional |
 | :---: | :--- | :--- | :---: | :--- |
-| 34 | `como-funciona.html` | `src/pages/ComoFunciona.jsx` (`/como-funciona`) | **Pendiente** | Guía educativa del modelo de paridad BLUE/RED y amortizaciones. |
+| 34 | `como-funciona.html` | `src/pages/ComoFunciona.jsx` (`/como-funciona`, `/como-funciona.html`) | **Migrada a React (2026-12-18)** | Guía oficial del panel de usuario en 3 pestañas (Economía visual con 4 diagramas animados sin tecnicismos ni 4 tarjetas resumen, Guías interactivas y Videos de Winton Academy). |
 | 35 | `faq.html` | `src/pages/FAQ.jsx` (`/faq`) | **Pendiente** | Centro de preguntas frecuentes categorizadas. |
 | 36 | `docs.html` | `src/pages/Docs.jsx` (`/docs`) | **Pendiente** | Documentación técnica del protocolo. |
 | 37 | `documentation.html` | `src/pages/Docs.jsx` (Redirige a `/docs`) | **Pendiente** | Redirección canónica a la documentación central. |
