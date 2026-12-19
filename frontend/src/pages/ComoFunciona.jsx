@@ -31,7 +31,7 @@ const INTERACTIVE_TOURS = [
     id: 'main',
     icon: '📱',
     title: 'Pantalla Principal',
-    description: 'Inicia un recorrido guiado por los elementos clave de tu panel.',
+    description: 'Mira qué hace cada botón de tu pantalla principal sin miedo a equivocarte.',
     href: '/contract_interaction.html?start_tour=true',
     tone: 'blue',
   },
@@ -39,15 +39,15 @@ const INTERACTIVE_TOURS = [
     id: 'wallet',
     icon: '👛',
     title: 'Billetera',
-    description: 'Aprende a consultar y usar tus saldos BLUE y compromisos RED.',
+    description: 'Aprende a ver y usar tu saldo BLUE y tus compromisos RED.',
     href: '/contract_interaction.html?start_wallet_tour=true',
     tone: 'blue',
   },
   {
     id: 'amortize',
-    icon: '🔥',
+    icon: '✅',
     title: 'Cancelar Compromiso',
-    description: 'Mira paso a paso cómo cancelar tu compromiso RED usando BLUE.',
+    description: 'Mira paso a paso cómo cancelar tu compromiso RED usando tus BLUE.',
     href: '/contract_interaction.html?start_burn_tour=true',
     tone: 'red',
   },
@@ -80,12 +80,12 @@ const PUBLISH_STEPS = [
     description: 'Acepta o descarta participantes revisando su reputación y experiencia.',
   },
   {
-    title: 'Confirmar culminación',
-    description: 'Cuando la tarea esté lista y estés conforme, confirma el pago.',
+    title: 'Confirmar entrega',
+    description: 'Cuando la tarea esté lista y estés conforme con el resultado, confirma el pago.',
   },
   {
     title: 'Compromiso RED',
-    description: 'Recibirás tokens RED por el valor pagado más la comisión. Tienes un plazo para cancelarlos.',
+    description: 'Se registra un compromiso RED por el valor pagado más el 5% de comisión. Tienes 30 días para cancelarlo.',
   },
 ];
 
@@ -93,7 +93,7 @@ const PUBLISH_STEPS = [
 const ACCEPT_STEPS = [
   {
     title: 'Elegir publicación',
-    description: 'Revisa los detalles del acuerdo y postúlate para participar.',
+    description: 'Revisa los detalles del acuerdo y pide participar para hacerlo.',
   },
   {
     title: 'Esperar aprobación',
@@ -109,24 +109,34 @@ const ACCEPT_STEPS = [
   },
   {
     title: 'Saldo BLUE',
-    description: 'Recibes tus BLUE por el monto acordado. Puedes usarlos de inmediato para cancelar compromisos RED o esperar 30 días para retirarlos.',
+    description: 'Recibes tus BLUE acordados. Puedes usarlos desde el primer día dentro de la app (o para cancelar compromisos RED) y a los 30 días cambiarlos por dólares digitales (USDT) para retirar.',
   },
 ];
 
+// Límites defensivos contra payloads anómalos o respuestas colgadas (Zero-Trust)
+const MAX_ACADEMY_VIDEOS = 50;
+const MAX_VIDEO_TITLE_LENGTH = 160;
+const ACADEMY_FETCH_TIMEOUT_MS = 15000;
+
 /**
- * Normaliza y valida la lista de videos recibida del backend.
+ * Normaliza, deduplica y valida la lista de videos recibida del backend.
  * Rechaza cualquier registro sin un youtube_id válido por seguridad (Zero-Trust).
  */
 function sanitizeAcademyVideos(payload) {
   const rawList = Array.isArray(payload) ? payload : (Array.isArray(payload?.videos) ? payload.videos : []);
   const cleanVideos = [];
+  const seenIds = new Set();
 
   for (const item of rawList) {
+    if (cleanVideos.length >= MAX_ACADEMY_VIDEOS) break;
     const candidateId = typeof item?.youtube_id === 'string' ? item.youtube_id.trim() : '';
-    if (!YOUTUBE_ID_PATTERN.test(candidateId)) continue;
+    if (!YOUTUBE_ID_PATTERN.test(candidateId) || seenIds.has(candidateId)) continue;
+    seenIds.add(candidateId);
 
     const rawTitle = typeof item?.title === 'string' ? item.title.trim() : '';
-    const normalizedTitle = rawTitle.replace(/\bdeuda\s+RED\b/gi, 'compromiso RED');
+    const normalizedTitle = rawTitle
+      .replace(/\bdeuda\s+RED\b/gi, 'compromiso RED')
+      .slice(0, MAX_VIDEO_TITLE_LENGTH);
     cleanVideos.push({
       id: candidateId,
       title: normalizedTitle || 'Video tutorial de WintonCoin',
@@ -156,6 +166,11 @@ export default function ComoFunciona() {
 
     const controller = new AbortController();
     let active = true;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ACADEMY_FETCH_TIMEOUT_MS);
 
     async function loadAcademyVideos() {
       setVideosStatus('loading');
@@ -174,8 +189,11 @@ export default function ComoFunciona() {
         loadedReloadRef.current = reloadCount;
         setVideosStatus('ready');
       } catch (err) {
-        if (!active || err?.name === 'AbortError') return;
+        if (!active) return;
+        if (err?.name === 'AbortError' && !timedOut) return;
         setVideosStatus('error');
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     }
 
@@ -183,6 +201,7 @@ export default function ComoFunciona() {
 
     return () => {
       active = false;
+      window.clearTimeout(timeoutId);
       controller.abort();
     };
   }, [activeTab, reloadCount]);
@@ -232,13 +251,31 @@ export default function ComoFunciona() {
           <div>
             <h1>Cómo funciona WintonCoin</h1>
             <p>
-              Entiende en minutos cómo funcionan tus saldos BLUE, tus compromisos RED,
-              las guías paso a paso y los videos de ayuda.
+              Aquí te explicamos sin apuros cómo ganar BLUE, cómo cancelar tus compromisos RED
+              y cómo usar cada botón de la app desde tu teléfono.
             </p>
           </div>
         </section>
 
-        {/* Selector de 3 pestañas */}
+        {/* Resumen rápido en 15 segundos para cualquier edad */}
+        <section className="hiw-quick-intro" aria-label="Resumen rápido en 15 segundos">
+          <div className="hiw-quick-card hiw-quick-card--blue">
+            <span className="hiw-quick-badge">🔵 BLUE</span>
+            <p>
+              Es el saldo a favor que ganas cuando trabajas o vendes. A los 30 días puedes cambiarlo
+              por dólares digitales (USDT).
+            </p>
+          </div>
+          <div className="hiw-quick-card hiw-quick-card--red">
+            <span className="hiw-quick-badge">🔴 Compromiso RED</span>
+            <p>
+              Es el compromiso que asumes cuando alguien hace algo por ti. Tienes 30 días para
+              cancelarlo: <strong>1 BLUE cancela 1 RED</strong>.
+            </p>
+          </div>
+        </section>
+
+        {/* Selector de 3 pestañas en 1 sola fila compacta */}
         <div className="hiw-tabs" role="tablist" aria-label="Secciones de Cómo funciona">
           <button
             type="button"
@@ -250,7 +287,7 @@ export default function ComoFunciona() {
             onClick={() => setActiveTab('economy')}
           >
             <span aria-hidden="true">✨</span>
-            <span>Economía visual</span>
+            <span>Reglas</span>
           </button>
 
           <button
@@ -263,7 +300,7 @@ export default function ComoFunciona() {
             onClick={() => setActiveTab('guides')}
           >
             <span aria-hidden="true">🧭</span>
-            <span>Guías interactivas</span>
+            <span>Guías</span>
           </button>
 
           <button
@@ -280,7 +317,7 @@ export default function ComoFunciona() {
           </button>
         </div>
 
-        {/* PESTAÑA 1: Economía visual (4 diagramas sin tecnicismos ni 4 tarjetas resumen) + Seguridad */}
+        {/* PESTAÑA 1: Reglas visuales (4 diagramas adaptativos móvil/escritorio) + Seguridad */}
         {activeTab === 'economy' && (
           <section id="panel-economy" role="tabpanel" aria-labelledby="tab-economy">
             <EconomicDiagrams audience="user" showSummaryCards={false} />
@@ -292,8 +329,8 @@ export default function ComoFunciona() {
               </div>
               <ul className="hiw-security-list">
                 <li>
-                  Nunca compartas tus códigos de verificación, contraseñas ni tu respaldo privado.
-                  El equipo de WintonCoin jamás te los pedirá.
+                  Nunca compartas tus códigos de verificación, contraseñas ni tu clave secreta de
+                  recuperación. El equipo de WintonCoin jamás te los pedirá.
                 </li>
                 <li>
                   Usa contraseñas fuertes y distintas para mantener tu cuenta protegida.
@@ -326,7 +363,8 @@ export default function ComoFunciona() {
             <div className="hiw-section-block">
               <h2 className="hiw-section-title">Recorridos interactivos</h2>
               <p className="hiw-section-subtitle">
-                Toca cualquier guía para abrir tu panel con explicaciones paso a paso sobre cada botón.
+                Toca cualquier guía para ver cartelitos de ayuda en tu panel. Solo te explica cada
+                botón: no realiza pagos ni cambia tu saldo.
               </p>
 
               <div className="hiw-tour-grid">
@@ -493,7 +531,9 @@ export default function ComoFunciona() {
               <iframe
                 src={`https://www.youtube-nocookie.com/embed/${selectedVideo.id}?autoplay=1&rel=0&modestbranding=1&hl=es`}
                 title={selectedVideo.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
+                sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                 allowFullScreen
               />
             </div>

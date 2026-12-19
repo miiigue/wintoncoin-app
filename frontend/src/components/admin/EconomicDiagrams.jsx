@@ -6,14 +6,116 @@ import React, { useState } from 'react';
  * ============================================================================
  * Formato unificado interactivo (Arco de Flujo con Cambio de Estado + Cuadrícula
  * 2x2 de resumen) con botones de selección alineados junto al título de cada
- * sección y terminología canónica (compromiso RED).
+ * sección, flujo vertical legible en teléfonos (<= 640px) y terminología
+ * canónica (compromiso RED).
  * ============================================================================
  */
+
+/**
+ * Flujo vertical animado para teléfonos (<= 640px).
+ * Evita encoger SVGs horizontales de 760–820px a letras de 4px en celular:
+ * muestra exactamente el mismo recorrido de arriba hacia abajo con letra
+ * grande (14px–16px), alto contraste y puntos animados (respetando reduced-motion).
+ */
+function MobileFlowSteps({ steps, branches = [], ariaLabel }) {
+  return (
+    <div className="econ-mobile-flow" role="group" aria-label={ariaLabel}>
+      {steps.map((step, index) => (
+        <React.Fragment key={`${step.title}-${index}`}>
+          <div className={`econ-mflow-node econ-mflow-node--${step.tone || 'blue'}`}>
+            <strong className="econ-mflow-title">{step.title}</strong>
+            {step.sub && <span className="econ-mflow-sub">{step.sub}</span>}
+          </div>
+
+          {step.connector && (
+            <div
+              className={`econ-mflow-connector${step.connector.blocked ? ' is-blocked' : ''}`}
+              aria-hidden="true"
+            >
+              <span className={`econ-mflow-line econ-mflow-line--${step.connector.tone || 'blue'}`}>
+                {!step.connector.blocked && (
+                  <span className={`econ-mflow-dot econ-mflow-dot--${step.connector.tone || 'blue'}`} />
+                )}
+              </span>
+              <span className={`econ-mflow-badge econ-mflow-badge--${step.connector.tone || 'blue'}`}>
+                {step.connector.label}
+              </span>
+            </div>
+          )}
+        </React.Fragment>
+      ))}
+
+      {branches.length > 0 && (
+        <div className="econ-mflow-branches">
+          {branches.map((branch, idx) => (
+            <div
+              key={`${branch.title}-${idx}`}
+              className={`econ-mflow-branch econ-mflow-branch--${branch.tone || 'blue'}${branch.blocked ? ' is-blocked' : ''}`}
+            >
+              <span className={`econ-mflow-badge econ-mflow-badge--${branch.badgeTone || branch.tone || 'blue'}`}>
+                {branch.badge}
+              </span>
+              <strong className="econ-mflow-title">{branch.title}</strong>
+              {branch.sub && <span className="econ-mflow-sub">{branch.sub}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /* --- 1. Los Dos Estados del Token BLUE --- */
 function BlueStatesArcDiagram({ isUser = false }) {
   const [blueState, setBlueState] = useState('parking');
   const isParking = blueState === 'parking';
+
+  const mobileSteps = [
+    {
+      title: isUser ? '1. Cobras BLUE' : '1. Emisión',
+      sub: 'Al completar una tarea o venta',
+      tone: 'blue',
+      connector: {
+        label: isUser ? '1 BLUE = 1 RED' : '1:1 RED',
+        tone: 'blue',
+        blocked: false,
+      },
+    },
+    {
+      title: isUser
+        ? isParking
+          ? '2. 🔒 En espera (30 días)'
+          : '2. 🔓 Disponible'
+        : isParking
+        ? '2. 🔒 En Parking'
+        : '2. 🔓 Liberado',
+      sub: isUser ? 'En tu cuenta de WintonCoin' : 'WintonProtocol',
+      tone: isParking ? 'amber' : 'green',
+    },
+  ];
+
+  const mobileBranches = [
+    {
+      badge: 'PERMITIDO ✓',
+      badgeTone: 'green',
+      tone: 'green',
+      blocked: false,
+      title: 'Uso dentro de la app',
+      sub: isUser ? 'Pagar servicios o cancelar tus compromisos RED' : 'Ruta A · Saldar RED (1:1)',
+    },
+    {
+      badge: isParking ? 'EN ESPERA (30 DÍAS)' : 'HABILITADO ✓',
+      badgeTone: isParking ? 'red' : 'green',
+      tone: isParking ? 'red' : 'green',
+      blocked: isParking,
+      title: isUser ? 'Cambiar a dólares (USDT) y retirar' : 'Exchange / Retiro',
+      sub: isParking
+        ? 'Disponible apenas pasen los 30 días'
+        : isUser
+        ? 'Cambiar por USDT en el mercado de cambio y retirar'
+        : 'Vender por USDT · Retirar',
+    },
+  ];
 
   return (
     <article
@@ -25,8 +127,8 @@ function BlueStatesArcDiagram({ isUser = false }) {
         <span className={`econ-state-pill ${isParking ? 'is-amber' : 'is-green'}`}>
           {isUser
             ? isParking
-              ? 'EN ESPERA · PROTEGIDO (30 DÍAS)'
-              : 'DISPONIBLE · LISTO PARA USAR O CAMBIAR'
+              ? 'En espera · Protegido 30 días'
+              : 'Disponible · Listo para usar o cambiar'
             : isParking
             ? 'EN PARKING · RETENIDO (EJ. 30 DÍAS)'
             : 'LIBERADO · DISPONIBLE'}
@@ -57,8 +159,8 @@ function BlueStatesArcDiagram({ isUser = false }) {
         <p>
           {isUser
             ? isParking
-              ? 'Cuando recibes BLUE por una tarea o venta, permanece protegido durante 30 días. En ese tiempo ya puedes usarlo dentro de la plataforma para pagar o cancelar tus compromisos RED.'
-              : 'Cuando pasan los 30 días, tu BLUE queda libre para cambiarlo por dólares digitales (USDT) en el intercambio y retirarlo cuando quieras.'
+              ? 'Cuando recibes BLUE por una tarea o venta, permanece protegido durante 30 días. Desde el primer día puedes usarlo dentro de la app para pagar o cancelar tus compromisos RED.'
+              : 'Cuando pasan los 30 días, tu BLUE queda libre para cambiarlo por dólares digitales (USDT, donde 1 USDT equivale a 1 dólar) en el mercado de cambio y retirarlo cuando quieras.'
             : isParking
             ? 'Todo BLUE recién emitido entra en custodia en WintonProtocol durante el plazo de la política (habitualmente 30 días, configurable para nuevas políticas).'
             : 'Al transcurrir el plazo exacto de parking, el token se consolida como saldo disponible para vender en el Exchange por USDT y retirar el USDT obtenido.'}
@@ -66,6 +168,16 @@ function BlueStatesArcDiagram({ isUser = false }) {
       </div>
 
       <div className="econ-arc-stage">
+        <MobileFlowSteps
+          steps={mobileSteps}
+          branches={mobileBranches}
+          ariaLabel={
+            isParking
+              ? 'BLUE en espera: uso interno permitido; cambio por dólares digitales en espera de 30 días.'
+              : 'BLUE disponible: uso interno y cambio por dólares digitales habilitados.'
+          }
+        />
+
         <svg
           viewBox="0 0 780 220"
           className="econ-arc-svg"
@@ -96,8 +208,10 @@ function BlueStatesArcDiagram({ isUser = false }) {
             </circle>
           )}
 
-          <rect x="170" y="48" width="80" height="20" rx="5" className="econ-arc-badge-bg" />
-          <text x="210" y="62" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">1:1 RED</text>
+          <rect x="160" y="48" width="100" height="20" rx="5" className="econ-arc-badge-bg" />
+          <text x="210" y="62" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">
+            {isUser ? '1 BLUE = 1 RED' : '1:1 RED'}
+          </text>
 
           <rect x="438" y="34" width="94" height="20" rx="5" className="econ-arc-badge-bg" />
           <text x="485" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">PERMITIDO ✓</text>
@@ -109,7 +223,7 @@ function BlueStatesArcDiagram({ isUser = false }) {
             textAnchor="middle"
             className={`econ-arc-badge-txt ${isParking ? 'econ-arc-txt--red' : 'econ-arc-txt--green'}`}
           >
-            {isParking ? 'BLOQUEADO ✕' : 'HABILITADO ✓'}
+            {isParking ? (isUser ? 'EN ESPERA' : 'BLOQUEADO ✕') : 'HABILITADO ✓'}
           </text>
 
           <g transform="translate(110, 110)">
@@ -149,7 +263,7 @@ function BlueStatesArcDiagram({ isUser = false }) {
             />
             <text y="-5" textAnchor="middle" className="econ-svg-title">{isUser ? 'CAMBIAR / RETIRAR' : 'EXCHANGE / RETIRO'}</text>
             <text y="13" textAnchor="middle" className="econ-svg-sub">
-              {isParking ? 'En espera de plazo' : isUser ? 'Cambiar por USDT · Retirar' : 'Vender por USDT · Retirar'}
+              {isParking ? 'Espera 30 días' : isUser ? 'Cambiar por USDT · Retirar' : 'Vender por USDT · Retirar'}
             </text>
           </g>
         </svg>
@@ -162,8 +276,8 @@ function BlueStatesArcDiagram({ isUser = false }) {
         <p className="econ-arc-sub">
           {isUser
             ? isParking
-              ? 'Puedes pagar nuevos servicios o cancelar tus propios compromisos RED desde el primer día; todavía no puedes cambiarlo por USDT.'
-              : 'Ya está libre en tu saldo disponible: puedes cambiarlo por dólares digitales (USDT) en el intercambio y retirarlo cuando quieras.'
+              ? 'Puedes pagar nuevos servicios o cancelar tus propios compromisos RED desde el primer día; a los 30 días ya podrás cambiarlo por dólares digitales (USDT).'
+              : 'Ya está libre en tu saldo disponible: puedes cambiarlo por dólares digitales (USDT) en el mercado de cambio y retirarlo cuando quieras.'
             : isParking
             ? 'Puedes pagar nuevos servicios (Ruta A) o saldar compromisos RED propios; sin venta ni retiro externo.'
             : 'Consolidado en tu saldo disponible: habilitado para vender en el Exchange por USDT y retirar el USDT obtenido.'}
@@ -171,8 +285,8 @@ function BlueStatesArcDiagram({ isUser = false }) {
         <span className="econ-arc-rule">
           {isUser
             ? isParking
-              ? 'PROTEGIDO EN WINTONCOIN · CADA BLUE ESTÁ RESPALDADO POR 1 COMPROMISO RED'
-              : 'SE LIBERA AUTOMÁTICAMENTE AL CUMPLIRSE LOS 30 DÍAS'
+              ? 'Protegido en WintonCoin · Cada 1 BLUE está respaldado por 1 compromiso RED.'
+              : 'Se libera automáticamente al cumplirse los 30 días.'
             : isParking
             ? 'CUSTODIA ACTIVA: WINTONPROTOCOL · PARIDAD 1 BLUE == 1 RED'
             : 'LIBERACIÓN AL CUMPLIRSE EL PLAZO EXACTO DE PARKING'}
@@ -191,18 +305,108 @@ function RedIntransferibleDiagram({ isUser = false }) {
   const isUsdt = tab === 'usdt';
   const tone = isTransfer ? 'red' : isWork ? 'green' : 'blue';
 
+  const mobileConfig = isTransfer
+    ? {
+        steps: [
+          {
+            title: '🔒 Tu billetera',
+            sub: isUser ? '100 RED (Es personal y solo tuyo)' : '100 RED (Intransferible)',
+            tone: 'red',
+          },
+        ],
+        branches: [
+          {
+            badge: 'BLOQUEADO ✕',
+            badgeTone: 'red',
+            tone: 'red',
+            blocked: true,
+            title: 'Otra persona',
+            sub: 'No se puede enviar ni regalar',
+          },
+          {
+            badge: 'BLOQUEADO ✕',
+            badgeTone: 'red',
+            tone: 'red',
+            blocked: true,
+            title: isUser ? 'Mercado de cambio' : 'Exchange FIFO',
+            sub: 'El compromiso RED nunca entra allí',
+          },
+        ],
+      }
+    : isWork
+    ? {
+        steps: [
+          {
+            title: '1. Haces una tarea o venta',
+            sub: 'Recibes 100 BLUE en tu cuenta',
+            tone: 'blue',
+            connector: { label: '+100 BLUE', tone: 'blue', blocked: false },
+          },
+          {
+            title: '2. Se juntan en tu billetera',
+            sub: 'Tus 100 BLUE con tus 100 RED',
+            tone: 'amber',
+            connector: {
+              label: isUser ? '1 BLUE cancela 1 RED' : 'QUEMA 1:1',
+              tone: 'green',
+              blocked: false,
+            },
+          },
+          {
+            title: '3. ✓ Quedas en cero',
+            sub: '0 RED · Compromiso cancelado',
+            tone: 'green',
+          },
+        ],
+        branches: [],
+      }
+    : {
+        steps: [
+          {
+            title: isUser ? '1. Espacio de respaldo (USDT)' : '1. Bóveda USDT (CollateralVault)',
+            sub: isUser ? 'Depositas dólares digitales (USDT)' : 'Tu respaldo en USDT',
+            tone: 'green',
+            connector: { label: 'SOLO USDT', tone: 'green', blocked: false },
+          },
+          {
+            title: isUser ? '2. Mercado de cambio' : '2. Exchange FIFO',
+            sub: isUser ? 'Tu USDT compra BLUE por orden de llegada' : 'USDT → BLUE (sin RED)',
+            tone: 'blue',
+            connector: { label: 'COMPRA BLUE', tone: 'blue', blocked: false },
+          },
+          {
+            title: '3. 🔒 Tu billetera',
+            sub: isUser ? 'Ese BLUE cancela tu compromiso RED' : 'Llega BLUE a tu RED',
+            tone: 'amber',
+            connector: {
+              label: isUser ? 'CANCELA RED' : 'QUEMA RED',
+              tone: 'green',
+              blocked: false,
+            },
+          },
+          {
+            title: isUser ? '4. ✓ Cancelado' : '4. ✓ Quemados',
+            sub: '0 RED · 0 BLUE',
+            tone: 'green',
+          },
+        ],
+        branches: [],
+      };
+
   return (
     <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${tone}`}>
       <div className="econ-diag-head">
         <span className={`econ-state-pill is-${tone}`}>
           {isTransfer
             ? isUser
-              ? 'PERSONAL · SIEMPRE QUEDA EN TU CUENTA'
+              ? 'Personal · Siempre queda en tu cuenta'
               : 'INTRANSFERIBLE · ANCLADO A TU BILLETERA'
             : isWork
             ? isUser
-              ? 'CANCELACIÓN CON BLUE · 1 BLUE CANCELA 1 RED'
+              ? 'Con BLUE · 1 BLUE cancela 1 RED'
               : 'QUEMA CON BLUE · 1 BLUE + 1 RED = 0'
+            : isUser
+            ? 'Con dólares (USDT) · Compra BLUE para cancelar tu RED'
             : 'USDT COMPRA BLUE · RED NUNCA SALE'}
         </span>
         <div className="econ-title-bar">
@@ -215,7 +419,7 @@ function RedIntransferibleDiagram({ isUser = false }) {
               className={isTransfer ? 'active' : ''}
               onClick={() => setTab('transfer')}
             >
-              {isUser ? 'Intentar enviar' : 'Intentar transferir'}
+              {isUser ? 'No se envía' : 'Intentar transferir'}
             </button>
             <button
               type="button"
@@ -224,7 +428,7 @@ function RedIntransferibleDiagram({ isUser = false }) {
               className={isWork ? 'active' : ''}
               onClick={() => setTab('work')}
             >
-              {isUser ? 'Cancelar con BLUE' : 'Quemar con BLUE'}
+              {isUser ? 'Con BLUE' : 'Quemar con BLUE'}
             </button>
             <button
               type="button"
@@ -233,7 +437,7 @@ function RedIntransferibleDiagram({ isUser = false }) {
               className={isUsdt ? 'active' : ''}
               onClick={() => setTab('usdt')}
             >
-              {isUser ? 'Cancelar con USDT' : 'Quemar con USDT'}
+              {isUser ? 'Con USDT' : 'Quemar con USDT'}
             </button>
           </div>
         </div>
@@ -242,8 +446,8 @@ function RedIntransferibleDiagram({ isUser = false }) {
             ? isTransfer
               ? 'Un compromiso RED nunca puede enviarse a otra persona ni ponerse a la venta. Permanece en tu cuenta hasta que lo canceles.'
               : isWork
-              ? 'La forma principal de cancelar tu compromiso RED: realizas una tarea o venta, recibes BLUE (incluso si aún está en espera) y se cancelan en pareja dentro de tu billetera.'
-              : 'Si no tienes BLUE, depositas dólares digitales (USDT) en tu bóveda de respaldo. Ese USDT compra BLUE en el intercambio y ese BLUE vuelve a cancelar tu compromiso RED.'
+              ? 'La forma principal de cancelar tu compromiso RED: haces una tarea o venta, recibes BLUE (incluso si aún está en espera) y ambos se cancelan 1 a 1 dentro de tu billetera.'
+              : 'Si no tienes BLUE, puedes depositar dólares digitales (USDT, 1 USDT equivale a 1 dólar) en tu espacio de respaldo. Esos dólares compran BLUE automáticamente para cancelar tu compromiso RED.'
             : isTransfer
             ? 'Un compromiso RED nunca puede enviarse a otra persona ni trasladarse al Exchange FIFO. Solo existe en tu cuenta hasta que lo quemas.'
             : isWork
@@ -253,12 +457,18 @@ function RedIntransferibleDiagram({ isUser = false }) {
       </div>
 
       <div className="econ-arc-stage">
+        <MobileFlowSteps
+          steps={mobileConfig.steps}
+          branches={mobileConfig.branches}
+          ariaLabel="Flujo del compromiso RED en formato vertical para móvil"
+        />
+
         {isTransfer && (
           <svg
             viewBox="0 0 780 215"
             className="econ-arc-svg"
             role="img"
-            aria-label="Intentar enviar compromiso RED: bloqueado hacia otra billetera y bloqueado hacia el intercambio."
+            aria-label="Intentar enviar compromiso RED: bloqueado hacia otra billetera y bloqueado hacia el mercado de cambio."
           >
             <path d="M 300 96 Q 430 34 560 62" className="econ-arc-path econ-arc-path--blocked" />
             <path d="M 300 118 Q 430 180 560 152" className="econ-arc-path econ-arc-path--blocked" />
@@ -278,12 +488,12 @@ function RedIntransferibleDiagram({ isUser = false }) {
             </g>
             <g transform="translate(642, 62)">
               <rect x="-82" y="-28" width="164" height="56" rx="12" className="econ-svg-node econ-svg-node--red" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">OTRA BILLETERA</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'OTRA PERSONA' : 'OTRA BILLETERA'}</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">No se puede enviar</text>
             </g>
             <g transform="translate(642, 152)">
               <rect x="-82" y="-28" width="164" height="56" rx="12" className="econ-svg-node econ-svg-node--red" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'INTERCAMBIO' : 'EXCHANGE FIFO'}</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'MERCADO DE CAMBIO' : 'EXCHANGE FIFO'}</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">Nunca recibe RED</text>
             </g>
           </svg>
@@ -309,9 +519,9 @@ function RedIntransferibleDiagram({ isUser = false }) {
             <rect x="218" y="38" width="100" height="20" rx="5" className="econ-arc-badge-bg" />
             <text x="268" y="52" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">+100 BLUE</text>
 
-            <rect x="462" y="38" width="100" height="20" rx="5" className="econ-arc-badge-bg" />
+            <rect x="456" y="38" width="112" height="20" rx="5" className="econ-arc-badge-bg" />
             <text x="512" y="52" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">
-              {isUser ? 'CANCELA 1:1' : 'QUEMA 1:1'}
+              {isUser ? '1 BLUE = 1 RED' : 'QUEMA 1:1'}
             </text>
 
             <g transform="translate(145, 112)">
@@ -322,11 +532,13 @@ function RedIntransferibleDiagram({ isUser = false }) {
             <g transform="translate(390, 112)">
               <rect x="-92" y="-30" width="184" height="60" rx="12" className="econ-svg-node econ-svg-node--amber" />
               <text y="-4" textAnchor="middle" className="econ-svg-title">TU BILLETERA</text>
-              <text y="13" textAnchor="middle" className="econ-svg-sub">100 BLUE + 100 RED</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">
+                {isUser ? '100 BLUE cancelan 100 RED' : '100 BLUE + 100 RED'}
+              </text>
             </g>
             <g transform="translate(635, 112)">
               <rect x="-86" y="-28" width="172" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">✓ SALDO EN CERO</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">✓ QUEDAS EN CERO</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">0 RED · 0 BLUE</text>
             </g>
           </svg>
@@ -337,7 +549,7 @@ function RedIntransferibleDiagram({ isUser = false }) {
             viewBox="0 0 820 190"
             className="econ-arc-svg"
             role="img"
-            aria-label="Cancelar RED con USDT: tu USDT entra a tu bóveda, compra BLUE en el intercambio, ese BLUE vuelve a tu billetera y cancela tu RED."
+            aria-label="Cancelar RED con USDT: tu USDT entra a tu respaldo, compra BLUE en el mercado de cambio, ese BLUE vuelve a tu billetera y cancela tu RED."
           >
             <path d="M 105 110 Q 202 32 300 110" className="econ-arc-path econ-arc-path--green" />
             <circle r="5" className="econ-arc-dot econ-arc-dot--green">
@@ -367,18 +579,18 @@ function RedIntransferibleDiagram({ isUser = false }) {
 
             <g transform="translate(105, 116)">
               <rect x="-68" y="-28" width="136" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">BÓVEDA USDT</text>
-              <text y="13" textAnchor="middle" className="econ-svg-sub">{isUser ? 'Tu respaldo' : 'CollateralVault'}</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'RESPALDO USDT' : 'BÓVEDA USDT'}</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">{isUser ? 'Tus dólares digitales' : 'CollateralVault'}</text>
             </g>
             <g transform="translate(300, 116)">
               <rect x="-72" y="-28" width="144" height="56" rx="12" className="econ-svg-node econ-svg-node--blue" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'INTERCAMBIO' : 'EXCHANGE FIFO'}</text>
-              <text y="13" textAnchor="middle" className="econ-svg-sub">USDT → BLUE (sin RED)</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'MERCADO CAMBIO' : 'EXCHANGE FIFO'}</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">{isUser ? 'Cambia USDT por BLUE' : 'USDT → BLUE (sin RED)'}</text>
             </g>
             <g transform="translate(510, 116)">
               <rect x="-78" y="-28" width="156" height="56" rx="12" className="econ-svg-node econ-svg-node--amber" />
               <text y="-4" textAnchor="middle" className="econ-svg-title">🔒 TU BILLETERA</text>
-              <text y="13" textAnchor="middle" className="econ-svg-sub">Llega BLUE a tu RED</text>
+              <text y="13" textAnchor="middle" className="econ-svg-sub">{isUser ? 'BLUE cancela tu RED' : 'Llega BLUE a tu RED'}</text>
             </g>
             <g transform="translate(715, 116)">
               <rect x="-72" y="-28" width="144" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
@@ -392,11 +604,15 @@ function RedIntransferibleDiagram({ isUser = false }) {
       <div className="econ-arc-hero">
         <div className={`econ-arc-big is-${tone}`}>
           {isTransfer
-            ? 'NUNCA SALEN DE TU BILLETERA'
+            ? isUser
+              ? 'NUNCA SALE DE TU CUENTA'
+              : 'NUNCA SALEN DE TU BILLETERA'
             : isWork
-            ? '100 BLUE + 100 RED = 0'
+            ? isUser
+              ? '100 BLUE CANCELAN 100 RED'
+              : '100 BLUE + 100 RED = 0'
             : isUser
-            ? 'USDT COMPRA BLUE → CANCELA RED'
+            ? 'USDT COMPRA BLUE → CANCELA TU RED'
             : 'USDT COMPRA BLUE → QUEMA RED'}
         </div>
         <p className="econ-arc-sub">
@@ -404,8 +620,8 @@ function RedIntransferibleDiagram({ isUser = false }) {
             ? isTransfer
               ? 'Tu compromiso RED es personal y no se puede pasar a otra cuenta. La única manera de eliminarlo es cancelándolo 1 a 1 con BLUE dentro de tu propia billetera.'
               : isWork
-              ? 'El compromiso RED desaparece dentro de tu propia cuenta al juntarse con el BLUE ganado. Incluso el BLUE que aún está en espera sirve para cancelarlo.'
-              : 'Al intercambio solo entra tu USDT para comprar BLUE a otros usuarios por orden de llegada. Tu RED jamás sale de tu billetera; se cancela cuando llega el BLUE.'
+              ? 'Cada 1 BLUE cancela 1 compromiso RED hasta dejarlo en cero. Incluso el BLUE que aún está en espera sirve para cancelarlo.'
+              : 'Al mercado de cambio solo entra tu USDT para comprar BLUE a la persona que lleva más tiempo en fila. Tu RED jamás sale de tu billetera.'
             : isTransfer
             ? 'El RED no es transferible ni negociable. La única manera de eliminarlo es quemándolo 1:1 con tokens BLUE dentro de tu propia cuenta.'
             : isWork
@@ -415,8 +631,8 @@ function RedIntransferibleDiagram({ isUser = false }) {
         <span className="econ-arc-rule">
           {isUser
             ? isTransfer
-              ? 'REGLA PERMANENTE: TU COMPROMISO RED NUNCA PUEDE TRANSFERIRSE A OTRA PERSONA'
-              : 'EQUILIBRIO EXACTO: CADA BLUE Y CADA COMPROMISO RED SE CANCELAN EN PAREJA'
+              ? 'Regla permanente: tu compromiso RED nunca puede transferirse a otra persona.'
+              : 'Equilibrio exacto: cada BLUE y cada compromiso RED se cancelan 1 a 1.'
             : isTransfer
             ? 'REDTOKEN.SOL: TRANSFERENCIAS DESHABILITADAS PERMANENTEMENTE'
             : 'EXTINCIÓN PAREADA: TOTALSUPPLY(BLUE) Y TOTALSUPPLY(RED) BAJAN IGUAL'}
@@ -432,14 +648,69 @@ function CommissionsArcDiagram({ isUser = false }) {
   const isSolicitud = mode === 'solicitud';
   const tone = isSolicitud ? 'blue' : 'amber';
 
+  const mobileSteps = [
+    {
+      title: isSolicitud ? 'Quien pide la tarea' : 'Quien compra',
+      sub: 'Asume 105 RED (100 + 5% de comisión)',
+      tone: 'red',
+    },
+  ];
+
+  const mobileBranches = isSolicitud
+    ? [
+        {
+          badge: isUser ? 'RECIBE 100%' : 'ÍNTEGRO 100%',
+          badgeTone: 'blue',
+          tone: 'blue',
+          title: 'Trabajador',
+          sub: isUser ? '+100 BLUE completos (30 días en espera)' : '+100 BLUE (Parking)',
+        },
+        {
+          badge: 'COMISIÓN 5%',
+          badgeTone: 'green',
+          tone: 'green',
+          title: isUser ? 'Plataforma (WintonCoin)' : 'Tesorería',
+          sub: isUser ? '+5 BLUE (mantenimiento de la app)' : '+5 BLUE (Parking)',
+        },
+      ]
+    : [
+        {
+          badge: isUser ? 'RECIBE 96%' : 'NETO 96%',
+          badgeTone: 'blue',
+          tone: 'blue',
+          title: 'Vendedor',
+          sub: '+96 BLUE (100 menos 4%)',
+        },
+        {
+          badge: 'COMISIÓN 5%',
+          badgeTone: 'green',
+          tone: 'green',
+          title: isUser ? 'Plataforma (WintonCoin)' : 'Tesorería',
+          sub: '+5 BLUE (5%)',
+        },
+        {
+          badge: isUser ? 'PROTECCIÓN 4%' : 'RESERVA 4%',
+          badgeTone: 'amber',
+          tone: 'amber',
+          title: isUser ? 'Fondo de protección' : 'Reserva',
+          sub: isUser ? '+4 BLUE (protege a la comunidad)' : '+4 BLUE (4%)',
+        },
+      ];
+
   return (
     <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${tone}`}>
       <div className="econ-diag-head">
         <span className={`econ-state-pill is-${tone}`}>
-          {isSolicitud ? 'SOLICITUD · COMISIÓN 5% PAGADOR' : 'VENTA · 5% COMPRADOR + 4% VENDEDOR'}
+          {isSolicitud
+            ? isUser
+              ? 'Pedir tarea · Quien pide asume 5%'
+              : 'SOLICITUD · COMISIÓN 5% PAGADOR'
+            : isUser
+            ? 'Venta · 5% comprador + 4% vendedor'
+            : 'VENTA · 5% COMPRADOR + 4% VENDEDOR'}
         </span>
         <div className="econ-title-bar">
-          <h3>{isUser ? 'Comisiones claras: Solicitud vs Venta' : 'Comisiones V6.1: Solicitud vs Venta'}</h3>
+          <h3>{isUser ? 'Comisiones claras: Pedir tarea vs Vender' : 'Comisiones V6.1: Solicitud vs Venta'}</h3>
           <div className="econ-toggle" role="tablist" aria-label="Tipo de publicación">
             <button
               type="button"
@@ -448,7 +719,7 @@ function CommissionsArcDiagram({ isUser = false }) {
               className={isSolicitud ? 'active' : ''}
               onClick={() => setMode('solicitud')}
             >
-              Solicitud (100)
+              {isUser ? 'Pedir tarea (100)' : 'Solicitud (100)'}
             </button>
             <button
               type="button"
@@ -457,24 +728,38 @@ function CommissionsArcDiagram({ isUser = false }) {
               className={!isSolicitud ? 'active' : ''}
               onClick={() => setMode('venta')}
             >
-              Venta (100)
+              {isUser ? 'Vender (100)' : 'Venta (100)'}
             </button>
           </div>
         </div>
         <p>
           {isSolicitud
-            ? 'En una solicitud de 100: quien solicita asume el 5% de comisión y quien realiza el trabajo recibe íntegros los 100 BLUE.'
+            ? isUser
+              ? 'En una tarea de 100: quien la pide asume el 5% de comisión y quien realiza el trabajo recibe los 100 BLUE completos (sin descuentos).'
+              : 'En una solicitud de 100: quien solicita asume el 5% de comisión y quien realiza el trabajo recibe íntegros los 100 BLUE.'
+            : isUser
+            ? 'En una venta de 100: el comprador suma 5% de comisión y al vendedor se le descuenta 4% que va al fondo de protección de la comunidad.'
             : 'En una venta normal de 100: el comprador suma 5% de comisión y al vendedor se le descuenta 4% que respalda el ecosistema.'}
         </p>
       </div>
 
       <div className="econ-arc-stage">
+        <MobileFlowSteps
+          steps={mobileSteps}
+          branches={mobileBranches}
+          ariaLabel={
+            isSolicitud
+              ? 'Comisiones al pedir una tarea de 100: solicitante asume 105 RED; trabajador recibe 100 BLUE y plataforma 5 BLUE.'
+              : 'Comisiones en una venta de 100: comprador asume 105 RED; vendedor recibe 96 BLUE, plataforma 5 BLUE y fondo de protección 4 BLUE.'
+          }
+        />
+
         {isSolicitud ? (
           <svg
             viewBox="0 0 780 210"
             className="econ-arc-svg"
             role="img"
-            aria-label="Comisiones en Solicitud de 100: Solicitante asume +105 RED; Trabajador recibe +100 BLUE y Tesorería recibe +5 BLUE."
+            aria-label="Comisiones en Solicitud de 100: Solicitante asume +105 RED; Trabajador recibe +100 BLUE y Plataforma recibe +5 BLUE."
           >
             <path d="M 270 96 Q 415 34 560 60" className="econ-arc-path econ-arc-path--blue" />
             <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
@@ -487,14 +772,16 @@ function CommissionsArcDiagram({ isUser = false }) {
             </circle>
 
             <rect x="360" y="34" width="110" height="20" rx="5" className="econ-arc-badge-bg" />
-            <text x="415" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">ÍNTEGRO 100%</text>
+            <text x="415" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">
+              {isUser ? 'RECIBE 100%' : 'ÍNTEGRO 100%'}
+            </text>
 
             <rect x="366" y="158" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
             <text x="415" y="172" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">COMISIÓN 5%</text>
 
             <g transform="translate(170, 106)">
               <rect x="-100" y="-32" width="200" height="64" rx="14" className="econ-svg-node econ-svg-node--red" />
-              <text y="-6" textAnchor="middle" className="econ-svg-title">SOLICITANTE</text>
+              <text y="-6" textAnchor="middle" className="econ-svg-title">{isUser ? 'QUIEN PIDE' : 'SOLICITANTE'}</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">+105 RED (100 + 5%)</text>
             </g>
             <g transform="translate(646, 60)">
@@ -506,7 +793,7 @@ function CommissionsArcDiagram({ isUser = false }) {
             </g>
             <g transform="translate(646, 152)">
               <rect x="-86" y="-28" width="172" height="56" rx="12" className="econ-svg-node econ-svg-node--green" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">TESORERÍA</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'PLATAFORMA' : 'TESORERÍA'}</text>
               <text y="13" textAnchor="middle" className="econ-svg-sub">
                 {isUser ? '+5 BLUE (30d espera)' : '+5 BLUE (Parking)'}
               </text>
@@ -517,7 +804,7 @@ function CommissionsArcDiagram({ isUser = false }) {
             viewBox="0 0 780 245"
             className="econ-arc-svg"
             role="img"
-            aria-label="Comisiones en Venta de 100: Comprador asume +105 RED; Vendedor recibe +96 BLUE, Tesorería +5 BLUE y Reserva +4 BLUE."
+            aria-label="Comisiones en Venta de 100: Comprador asume +105 RED; Vendedor recibe +96 BLUE, Plataforma +5 BLUE y Fondo de protección +4 BLUE."
           >
             <path d="M 270 108 Q 415 34 560 44" className="econ-arc-path econ-arc-path--blue" />
             <circle r="5" className="econ-arc-dot econ-arc-dot--blue">
@@ -535,13 +822,17 @@ function CommissionsArcDiagram({ isUser = false }) {
             </circle>
 
             <rect x="366" y="34" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
-            <text x="415" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">NETO 96%</text>
+            <text x="415" y="48" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">
+              {isUser ? 'RECIBE 96%' : 'NETO 96%'}
+            </text>
 
             <rect x="366" y="112" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
             <text x="415" y="126" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--green">COMISIÓN 5%</text>
 
-            <rect x="366" y="190" width="98" height="20" rx="5" className="econ-arc-badge-bg" />
-            <text x="415" y="204" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">RESERVA 4%</text>
+            <rect x="360" y="190" width="110" height="20" rx="5" className="econ-arc-badge-bg" />
+            <text x="415" y="204" textAnchor="middle" className="econ-arc-badge-txt econ-arc-txt--blue">
+              {isUser ? 'PROTECCIÓN 4%' : 'RESERVA 4%'}
+            </text>
 
             <g transform="translate(170, 122)">
               <rect x="-100" y="-32" width="200" height="64" rx="14" className="econ-svg-node econ-svg-node--red" />
@@ -555,12 +846,12 @@ function CommissionsArcDiagram({ isUser = false }) {
             </g>
             <g transform="translate(646, 122)">
               <rect x="-86" y="-26" width="172" height="52" rx="12" className="econ-svg-node econ-svg-node--green" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">TESORERÍA</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'PLATAFORMA' : 'TESORERÍA'}</text>
               <text y="12" textAnchor="middle" className="econ-svg-sub">+5 BLUE (5%)</text>
             </g>
             <g transform="translate(646, 200)">
               <rect x="-86" y="-26" width="172" height="52" rx="12" className="econ-svg-node econ-svg-node--amber" />
-              <text y="-4" textAnchor="middle" className="econ-svg-title">RESERVA</text>
+              <text y="-4" textAnchor="middle" className="econ-svg-title">{isUser ? 'PROTECCIÓN' : 'RESERVA'}</text>
               <text y="12" textAnchor="middle" className="econ-svg-sub">+4 BLUE (4%)</text>
             </g>
           </svg>
@@ -584,7 +875,7 @@ function CommissionsArcDiagram({ isUser = false }) {
         </p>
         <span className="econ-arc-rule">
           {isUser
-            ? 'EQUILIBRIO EXACTO EN CADA PAGO · PLAZO NORMAL DE 30 DÍAS'
+            ? 'Equilibrio exacto en cada pago · Plazo normal de 30 días.'
             : 'PARIDAD EXACTA EN CADA LIQUIDACIÓN · PLAZO ORDINARIO 30 DÍAS'}
         </span>
       </div>
@@ -640,44 +931,44 @@ const RED_STATES = {
 
 const RED_STATES_USER = {
   aldia: {
-    pill: 'AL DÍA · DÍA 0 A DÍA 30',
+    pill: 'Al día · Día 0 a Día 30',
     tone: 'green',
     hero: 'LÍMITE AL 100%',
-    sub: 'Si tienes BLUE al llegar el día 30 (incluso si está en espera), tu compromiso RED se cancela en pareja sin penalización.',
-    rule: 'SIN PRÓRROGA AUTOMÁTICA · 1 BLUE CANCELA 1 RED',
-    desc: 'Cada compromiso RED vence en su fecha acordada. Puedes cancelarlo antes cuando quieras.',
-    midTitle: '✓ AL DÍA',
+    sub: 'Si tienes BLUE al llegar el día 30 (incluso si está en espera), tu compromiso RED se cancela automáticamente 1 a 1 sin multas.',
+    rule: 'Sin días extra automáticos · 1 BLUE cancela 1 compromiso RED.',
+    desc: 'Cada cuenta tiene un límite máximo para pedir con RED. Cada compromiso vence a los 30 días y puedes cancelarlo antes cuando quieras.',
+    midTitle: '✓ Al día',
     midSub: 'Compromiso vigente',
-    endTitle: 'CANCELA 1:1',
-    endSub: '1 BLUE + 1 RED = 0',
+    endTitle: 'Cancelado 1 a 1',
+    endSub: '1 BLUE cancela 1 RED',
     arc2Label: 'CANCELA ✓',
     arc2Blocked: false,
   },
   mora: {
-    pill: 'CON ATRASO · DÍA 31+ SIN SALDO',
+    pill: 'Con atraso · Día 31+ sin saldo',
     tone: 'red',
-    hero: 'LÍMITE AL 50%',
-    sub: 'Si llega la fecha sin BLUE suficiente, tu límite disponible baja a la mitad y se pausan nuevos compromisos RED hasta ponerte al día.',
-    rule: 'TU LÍMITE BAJA A LA MITAD POR ATRASO · NUNCA PIERDES TU CUENTA',
+    hero: 'LÍMITE A LA MITAD (50%)',
+    sub: 'Nunca pierdes tu cuenta ni tu saldo. Si llega el día 30 sin BLUE suficiente, tu límite máximo para pedir baja a la mitad (ej.: de 100 a 50) y se pausan nuevos compromisos RED hasta ponerte al día.',
+    rule: 'Nunca pierdes tu cuenta · Siempre puedes trabajar o vender para ganar BLUE.',
     desc: 'Mientras tengas un compromiso vencido no puedes asumir uno nuevo, pero siempre puedes seguir trabajando o vendiendo para ganar BLUE y saldarlo.',
-    midTitle: '⚠ VENCIDO',
+    midTitle: '⚠ Vencido',
     midSub: 'Falta BLUE',
-    endTitle: 'NUEVOS RED PAUSADOS',
-    endSub: 'Límite a la mitad',
-    arc2Label: 'PENALIZACIÓN ✕',
+    endTitle: 'Pausa temporal',
+    endSub: 'Límite baja a la mitad',
+    arc2Label: 'PAUSA TEMPORAL',
     arc2Blocked: true,
   },
   recuperacion: {
-    pill: 'RECUPERACIÓN · AL SALDAR EL 100%',
+    pill: 'Recuperación · Al ponerte al día',
     tone: 'amber',
     hero: '+10% CADA MES',
-    sub: 'Al cancelar el 100% de tu compromiso RED vencido, recuperas 10% mensual de tu límite hasta volver al 100% en 10 meses.',
-    rule: 'BUEN CUMPLIMIENTO · RECUPERACIÓN GRADUAL EN 10 MESES',
-    desc: 'Una vez saldado el compromiso vencido con BLUE (o con USDT desde tu bóveda de respaldo), tu cuenta recupera su límite mes a mes.',
-    midTitle: '↻ RECUPERACIÓN',
-    midSub: 'Vencido = 0',
-    endTitle: 'LÍMITE 100%',
-    endSub: '+10% mensual',
+    sub: 'Cuando terminas de cancelar tu compromiso RED vencido, recuperas 10% de tu límite cada mes hasta volver al 100% en 10 meses.',
+    rule: 'Buen cumplimiento · Recuperación gradual mes a mes.',
+    desc: 'Una vez saldado el compromiso vencido con BLUE (o con USDT desde tu espacio de respaldo), tu cuenta recupera su límite poco a poco.',
+    midTitle: '↻ Recuperación',
+    midSub: 'Saldo vencido en 0',
+    endTitle: 'Límite al 100%',
+    endSub: '+10% cada mes',
     arc2Label: 'RECUPERA ↑',
     arc2Blocked: false,
   },
@@ -687,6 +978,30 @@ function RedCycleArcDiagram({ isUser = false }) {
   const [mode, setMode] = useState('aldia');
   const st = (isUser ? RED_STATES_USER : RED_STATES)[mode];
 
+  const mobileSteps = [
+    {
+      title: isUser ? '1. Inicio del compromiso RED' : '1. Emisión RED',
+      sub: 'Día 0 · Tienes 30 días para cancelarlo',
+      tone: 'blue',
+      connector: { label: 'DÍA 30', tone: 'blue', blocked: false },
+    },
+    {
+      title: `2. ${st.midTitle}`,
+      sub: st.midSub,
+      tone: st.tone,
+      connector: {
+        label: st.arc2Label,
+        tone: st.arc2Blocked ? 'red' : 'green',
+        blocked: st.arc2Blocked,
+      },
+    },
+    {
+      title: `3. ${st.endTitle}`,
+      sub: st.endSub,
+      tone: st.tone,
+    },
+  ];
+
   return (
     <article className={`econ-diag-card econ-diag-card--wide econ-arc-card econ-arc-card--${st.tone}`}>
       <div className="econ-diag-head">
@@ -694,7 +1009,7 @@ function RedCycleArcDiagram({ isUser = false }) {
         <div className="econ-title-bar">
           <h3>
             {isUser
-              ? 'Ciclo de Compromiso RED: Al día, Con atraso y Recuperación'
+              ? '¿Qué pasa si pagas a tiempo o te atrasas con tu RED?'
               : 'Ciclo de Compromiso RED: Al día, Mora y Recuperación'}
           </h3>
           <div className="econ-toggle" role="tablist" aria-label="Estado de compromiso RED">
@@ -731,6 +1046,11 @@ function RedCycleArcDiagram({ isUser = false }) {
       </div>
 
       <div className="econ-arc-stage">
+        <MobileFlowSteps
+          steps={mobileSteps}
+          ariaLabel={`Estado de compromiso RED (${mode}): ${st.hero}`}
+        />
+
         <svg
           viewBox="0 0 760 175"
           className="econ-arc-svg"

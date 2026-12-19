@@ -21,13 +21,15 @@ Aplica esta skill **siempre** que diseñes, migres o corrijas una vista o compon
 ---
 
 ## 2. Diagramas SVG y Componentes Visuales Fluidos en Móvil
-1. **Escalado proporcional con `viewBox`:**
+1. **Escalado proporcional con `viewBox` vs. Legibilidad Real (Regla Obligatoria):**
    - En pantallas `<= 768px`, **prohibido** fijar `min-width: 580px` o anchos fijos en píxeles sobre `<svg>`.
-   - Aplica `width: 100%; min-width: 0; max-width: 100%; height: auto; display: block;` para que el SVG escale nítidamente al ancho exacto del teléfono.
-2. **Cabeceras de tarjetas en móvil:**
-   - En `<= 640px`, apila título + selector (`flex-direction: column; align-items: stretch;`) y haz que los controles de pestañas/modos envuelvan (`flex-wrap: wrap`) o ocupen ancho completo sin salirse del borde.
+   - Aplica `width: 100%; min-width: 0; max-width: 100%; height: auto; display: block;` para que el SVG nunca desborde el contenedor.
+   - **Prohibido texto microscópico en celular:** si un SVG horizontal tiene `viewBox` ancho (`>= 600px`) y texto interno `<= 12px`, al encogerse a `~300px` en un teléfono de `360px` la letra cae a `3.5px–4.5px` (ilegible). En ese caso, en `<= 640px` **oculta el SVG horizontal** y renderiza un **flujo vertical nativo en HTML/CSS** (tarjetas apiladas de arriba hacia abajo con conectores/puntos animados y letra nítida de `14px–16px`).
+2. **Cabeceras de tarjetas y selectores en móvil:**
+   - En `<= 640px`, apila título + selector (`flex-direction: column; align-items: stretch;`).
+   - Usa CSS Grid simétrico (`grid-template-columns: repeat(auto-fit, minmax(92px, 1fr))` o `repeat(3, minmax(0, 1fr))`) y etiquetas cortas para que las pestañas y botones segmentados quepan en **1 sola fila ordenada** sin botones huérfanos colgados abajo.
 3. **Colisión con ribbon `DEMO MODE`:**
-   - Reserva margen superior/derecho o ajusta la barra superior en móvil (`padding-right` o disposición vertical limpia) para que ningún botón o píldora informativa quede oculto debajo del ribbon diagonal `DEMO MODE`.
+   - En pantallas `<= 768px`, reserva `padding-right` suficiente (`>= 5rem`) u oculta píldoras informativas secundarias a la derecha de la barra superior para que el listón diagonal `DEMO MODE` nunca tape texto ni botones.
 
 ---
 
@@ -47,3 +49,14 @@ Aplica esta skill **siempre** que diseñes, migres o corrijas una vista o compon
    - Valida todo ID externo con allowlist estricta (ej. `/^[a-zA-Z0-9_-]{6,20}$/` para YouTube) antes de construir URLs de miniaturas o `<iframe>`.
    - Todo enlace externo con `target="_blank"` debe incluir `rel="noopener noreferrer"`.
 3. **Terminología canónica:** En texto visible para usuarios, usar siempre **compromiso RED** (nunca la palabra prohibida) y lenguaje claro sin tecnicismos ni nombres internos.
+
+---
+
+## 5. Legibilidad Universal y Lenguaje Cotidiano (Edades 12 a 70 años)
+1. **Tamaño y contraste aptos para vista cansada:**
+   - Párrafos principales en móvil `>= 0.94rem–1rem` (`15px–16px`) con `line-height: 1.55–1.6` y contraste alto (`#e2e8f0` / `#f8fafc` sobre fondos oscuros; evita `#94a3b8` en texto explicativo largo).
+   - Evita párrafos largos en `TODO MAYÚSCULAS` y letras menores a `12.5px` (`0.78rem`).
+2. **Claridad desde los primeros 15 segundos:**
+   - Explica conceptos propios (ej. **BLUE** y **compromiso RED**) en 1–2 frases simples antes de mostrar reglas, porcentajes o flujos.
+   - Prefiere palabras cotidianas (*Plataforma*, *Fondo de protección*, *Confirmar entrega*, *Pausa temporal*, *clave secreta de recuperación*) sobre jerga bancaria o cripto (*tesorería, íntegros, neto, bóveda, penalización, tokens*).
+   - En flujos de atraso o guías interactivas, comunica primero la tranquilidad al usuario (ej. *"Nunca pierdes tu cuenta ni tu saldo"*, *"Solo muestra ayuda en pantalla, no realiza pagos"*).

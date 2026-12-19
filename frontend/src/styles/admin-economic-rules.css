@@ -594,6 +594,174 @@
   display: block;
 }
 
+/* --- Flujo vertical nativo para móviles (<= 640px) ---
+ * Evita encoger SVGs de 760–820px a textos ilegibles de 4px en celular.
+ * En escritorio/tablet (> 640px) se oculta y se muestra el arco SVG horizontal. */
+.admin-econ-page .econ-mobile-flow {
+  display: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.admin-econ-page .econ-mflow-node {
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  text-align: center;
+}
+
+.admin-econ-page .econ-mflow-node--blue { border-color: #38bdf8; }
+.admin-econ-page .econ-mflow-node--amber { border-color: #fbbf24; }
+.admin-econ-page .econ-mflow-node--green { border-color: #34d399; }
+.admin-econ-page .econ-mflow-node--red { border-color: rgba(248, 113, 113, 0.78); }
+
+.admin-econ-page .econ-mflow-title {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.3;
+}
+
+.admin-econ-page .econ-mflow-sub {
+  font-size: 0.88rem;
+  color: #e2e8f0;
+  line-height: 1.45;
+}
+
+.admin-econ-page .econ-mflow-connector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 0.2rem 0;
+}
+
+.admin-econ-page .econ-mflow-line {
+  position: relative;
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.45);
+  flex-shrink: 0;
+}
+
+.admin-econ-page .econ-mflow-line--green { background: rgba(52, 211, 153, 0.5); }
+.admin-econ-page .econ-mflow-line--amber { background: rgba(251, 191, 36, 0.5); }
+.admin-econ-page .econ-mflow-line--red { background: rgba(248, 113, 113, 0.5); }
+
+.admin-econ-page .econ-mflow-connector.is-blocked .econ-mflow-line {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(248, 113, 113, 0.75) 0 5px,
+    transparent 5px 10px
+  );
+}
+
+.admin-econ-page .econ-mflow-dot {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #7dd3fc;
+  box-shadow: 0 0 8px #38bdf8;
+  animation: econDropMobile 1.8s linear infinite;
+}
+
+.admin-econ-page .econ-mflow-dot--green {
+  background: #6ee7b7;
+  box-shadow: 0 0 8px #34d399;
+}
+
+.admin-econ-page .econ-mflow-dot--amber {
+  background: #fde68a;
+  box-shadow: 0 0 8px #fbbf24;
+}
+
+.admin-econ-page .econ-mflow-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: #020617;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #38bdf8;
+}
+
+.admin-econ-page .econ-mflow-badge--green {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.48);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.admin-econ-page .econ-mflow-badge--red {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.48);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.admin-econ-page .econ-mflow-badge--amber {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.48);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.admin-econ-page .econ-mflow-badge--blue {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.48);
+  background: rgba(14, 165, 233, 0.14);
+}
+
+.admin-econ-page .econ-mflow-branches {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+  margin-top: 0.55rem;
+}
+
+.admin-econ-page .econ-mflow-branch {
+  padding: 0.85rem 0.95rem;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  text-align: left;
+}
+
+.admin-econ-page .econ-mflow-branch--green { border-color: rgba(52, 211, 153, 0.62); }
+.admin-econ-page .econ-mflow-branch--blue { border-color: rgba(56, 189, 248, 0.62); }
+.admin-econ-page .econ-mflow-branch--amber { border-color: rgba(251, 191, 36, 0.62); }
+.admin-econ-page .econ-mflow-branch--red { border-color: rgba(248, 113, 113, 0.62); }
+
+.admin-econ-page .econ-mflow-branch.is-blocked {
+  border-style: dashed;
+  background: rgba(127, 29, 29, 0.16);
+}
+
+@keyframes econDropMobile {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(27px); opacity: 0; }
+}
+
 .admin-econ-page .econ-arc-path {
   fill: none;
   stroke-width: 2.5;
@@ -1076,6 +1244,12 @@
   color: #ffffff;
 }
 
+.admin-econ-page .econ-toggle button:focus-visible,
+.admin-econ-page .econ-back-link:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
 .admin-econ-page .econ-flow-row {
   display: flex;
   align-items: center;
@@ -1247,6 +1421,19 @@
   }
 }
 
+@media (max-width: 640px) {
+  .admin-econ-page .econ-arc-svg {
+    display: none;
+  }
+  .admin-econ-page .econ-mobile-flow {
+    display: flex;
+  }
+  .admin-econ-page .econ-toggle button {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}
+
 @media (max-width: 600px) {
   .admin-econ-page .econ-shell {
     padding: 1.1rem 0.85rem 0;
@@ -1255,8 +1442,17 @@
     padding: 1.2rem 1rem;
   }
   .admin-econ-page .econ-diag-card {
-    padding: 1.05rem 0.9rem;
-    gap: 0.9rem;
+    padding: 1.1rem 0.95rem;
+    gap: 0.95rem;
+  }
+  .admin-econ-page .econ-state-pill {
+    font-size: 0.78rem;
+    letter-spacing: 0.03em;
+  }
+  .admin-econ-page .econ-diag-head p {
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: #e2e8f0;
   }
   .admin-econ-page .econ-title-bar {
     flex-direction: column;
@@ -1264,29 +1460,37 @@
     gap: 0.65rem;
   }
   .admin-econ-page .econ-title-bar h3 {
-    font-size: 1.06rem;
-    line-height: 1.3;
+    font-size: 1.14rem;
+    line-height: 1.32;
   }
   .admin-econ-page .econ-toggle {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
     width: 100%;
+    gap: 4px;
+    padding: 4px;
   }
   .admin-econ-page .econ-toggle button {
-    flex: 1 1 auto;
     min-height: 44px;
-    padding: 0.42rem 0.55rem;
-    font-size: 0.78rem;
+    padding: 0.45rem 0.4rem;
+    font-size: 0.82rem;
+    white-space: normal;
+    line-height: 1.2;
+    touch-action: manipulation;
   }
   .admin-econ-page .econ-arc-big {
-    font-size: clamp(1.3rem, 6vw, 1.8rem);
+    font-size: clamp(1.32rem, 5.6vw, 1.8rem);
   }
   .admin-econ-page .econ-arc-sub {
-    font-size: 0.86rem;
+    font-size: 0.95rem;
+    line-height: 1.58;
+    color: #e2e8f0;
   }
   .admin-econ-page .econ-arc-rule {
-    font-size: 0.7rem;
-    line-height: 1.4;
+    font-size: 0.82rem;
+    line-height: 1.48;
+    letter-spacing: 0.01em;
+    color: #cbd5e1;
   }
   .admin-econ-page .econ-timeline {
     grid-template-columns: minmax(0, 1fr);
@@ -1302,7 +1506,8 @@
     animation: none !important;
   }
   .admin-econ-page .econ-arc-dot,
-  .admin-econ-page .econ-lane-packet {
+  .admin-econ-page .econ-lane-packet,
+  .admin-econ-page .econ-mflow-dot {
     display: none;
   }
 }
