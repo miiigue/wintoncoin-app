@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import EconomicDiagrams from '../components/admin/EconomicDiagrams.jsx';
 import { getApiUrl } from '../modules/index.js';
 import '../styles/admin-economic-rules.css';
@@ -14,8 +14,8 @@ import '../styles/how-it-works.css';
 // 1. Economía visual (por defecto): 4 diagramas animados en español claro +
 //    tarjeta compacta de seguridad.
 // 2. Guías interactivas: 5 recorridos guiados + pasos "Si publicas" y "Si aceptas".
-// 3. Videos (Winton Academy): listado dinámico desde /api/academy/public con
-//    validación estricta de ID de YouTube (Zero-Trust / Anti-XSS) y modal React.
+// 3. Videos: listado dinámico desde /api/academy/public con validación estricta
+//    de ID de YouTube (Zero-Trust / Anti-XSS) y modal React accesible.
 // ============================================================================
 
 // Allowlist estricta para IDs de YouTube (previene inyección en URLs de iframe e imágenes)
@@ -126,9 +126,10 @@ function sanitizeAcademyVideos(payload) {
     if (!YOUTUBE_ID_PATTERN.test(candidateId)) continue;
 
     const rawTitle = typeof item?.title === 'string' ? item.title.trim() : '';
+    const normalizedTitle = rawTitle.replace(/\bdeuda\s+RED\b/gi, 'compromiso RED');
     cleanVideos.push({
       id: candidateId,
-      title: rawTitle || 'Video de Winton Academy',
+      title: normalizedTitle || 'Video tutorial de WintonCoin',
     });
   }
 
@@ -139,16 +140,19 @@ export default function ComoFunciona() {
   const [activeTab, setActiveTab] = useState('economy');
   const [videos, setVideos] = useState([]);
   const [videosStatus, setVideosStatus] = useState('idle'); // idle | loading | ready | error
+  const [reloadCount, setReloadCount] = useState(0);
   const [selectedVideo, setSelectedVideo] = useState(null);
+  const loadedReloadRef = useRef(-1);
 
   // Actualizar el título del documento al montar
   useEffect(() => {
     document.title = 'Cómo funciona — WintonCoin';
   }, []);
 
-  // Carga diferida de Winton Academy solo cuando el usuario abre la pestaña Videos
+  // Carga diferida al abrir la pestaña Videos (sin poner videosStatus en deps para evitar auto-abort)
   useEffect(() => {
-    if (activeTab !== 'videos' || videosStatus !== 'idle') return;
+    if (activeTab !== 'videos') return;
+    if (loadedReloadRef.current === reloadCount) return;
 
     const controller = new AbortController();
     let active = true;
@@ -167,6 +171,7 @@ export default function ComoFunciona() {
         const data = await response.json();
         if (!active) return;
         setVideos(sanitizeAcademyVideos(data));
+        loadedReloadRef.current = reloadCount;
         setVideosStatus('ready');
       } catch (err) {
         if (!active || err?.name === 'AbortError') return;
@@ -180,7 +185,7 @@ export default function ComoFunciona() {
       active = false;
       controller.abort();
     };
-  }, [activeTab, videosStatus]);
+  }, [activeTab, reloadCount]);
 
   // Cierre del modal con tecla Escape y bloqueo de scroll mientras está abierto
   useEffect(() => {
@@ -271,7 +276,7 @@ export default function ComoFunciona() {
             onClick={() => setActiveTab('videos')}
           >
             <span aria-hidden="true">🎬</span>
-            <span>Videos (Winton Academy)</span>
+            <span>Videos</span>
           </button>
         </div>
 
@@ -387,18 +392,18 @@ export default function ComoFunciona() {
           </section>
         )}
 
-        {/* PESTAÑA 3: Videos de Winton Academy */}
+        {/* PESTAÑA 3: Videos */}
         {activeTab === 'videos' && (
           <section id="panel-videos" role="tabpanel" aria-labelledby="tab-videos">
             <div className="hiw-section-block">
-              <h2 className="hiw-section-title">Winton Academy</h2>
+              <h2 className="hiw-section-title">Videos</h2>
               <p className="hiw-section-subtitle">
-                Videos breves para aprender a aprovechar al máximo la economía colaborativa.
+                Videos breves para aprender paso a paso cómo aprovechar al máximo la plataforma.
               </p>
 
               {videosStatus === 'loading' && (
                 <div className="hiw-status-box" role="status">
-                  Cargando videos de Winton Academy...
+                  Cargando videos...
                 </div>
               )}
 
@@ -410,7 +415,7 @@ export default function ComoFunciona() {
                   <button
                     type="button"
                     className="hiw-retry-btn"
-                    onClick={() => setVideosStatus('idle')}
+                    onClick={() => setReloadCount((prev) => prev + 1)}
                   >
                     Reintentar
                   </button>
@@ -419,7 +424,7 @@ export default function ComoFunciona() {
 
               {videosStatus === 'ready' && videos.length === 0 && (
                 <div className="hiw-status-box">
-                  Actualmente la academia está siendo actualizada. Vuelve pronto.
+                  Actualmente los videos se están actualizando. Vuelve pronto.
                 </div>
               )}
 
