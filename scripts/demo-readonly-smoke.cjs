@@ -319,9 +319,9 @@ function hasDemoHtmlMarker(html) {
  * @param {Function} options.fetchImpl - Implementación de fetch (global o mock en tests).
  * @returns {Promise<{ ok: boolean, status: number|null, latencyMs: number, bodyText: string|null, redirectLocation: string|null, errorCode: string|null, errorMessage: string|null }>}
  */
-async function performReadonlyGet(url, { timeoutMs, fetchImpl }) {
+async function performReadonlyGet(url, { timeoutMs, fetchImpl, nowFn = Date.now }) {
     const controller = new AbortController();
-    const startedAt = Date.now();
+    const startedAt = nowFn();
     let timedOut = false;
 
     // Temporizador estricto que aborta la solicitud al vencer timeoutMs
@@ -347,7 +347,7 @@ async function performReadonlyGet(url, { timeoutMs, fetchImpl }) {
             signal: controller.signal
         });
 
-        const latencyMs = Date.now() - startedAt;
+        const latencyMs = Math.max(0, nowFn() - startedAt);
         const status = Number(response.status);
         const redirectLocation =
             status >= 300 && status < 400 && response.headers && typeof response.headers.get === 'function'
@@ -365,7 +365,7 @@ async function performReadonlyGet(url, { timeoutMs, fetchImpl }) {
             errorMessage: null
         };
     } catch (error) {
-        const latencyMs = Date.now() - startedAt;
+        const latencyMs = Math.max(0, nowFn() - startedAt);
         const isTimeout =
             timedOut ||
             (error && (error.name === 'AbortError' || error.name === 'TimeoutError'));
@@ -457,7 +457,7 @@ async function performBackendReadonlyGetWithColdStart(
     url,
     { timeoutMs, fetchImpl, coldStartState, coldStartIntervalMs, sleepImpl, nowFn }
 ) {
-    let res = await performReadonlyGet(url, { timeoutMs, fetchImpl });
+    let res = await performReadonlyGet(url, { timeoutMs, fetchImpl, nowFn });
     let checkRetries = 0;
 
     if (coldStartState.budgetMs <= 0 || !isRenderColdStartResponse(res)) {
@@ -510,11 +510,18 @@ async function performBackendReadonlyGetWithColdStart(
         checkRetries += 1;
 
         const beforeAttemptMs = nowFn();
-        res = await performReadonlyGet(url, { timeoutMs: attemptTimeoutMs, fetchImpl });
+        res = await performReadonlyGet(url, { timeoutMs: attemptTimeoutMs, fetchImpl, nowFn });
         const attemptWallDelta = Math.max(0, nowFn() - beforeAttemptMs);
 
-        // Acumulamos también el tiempo consumido por el intento HTTP en el presupuesto compartido
-        coldStartState.budgetConsumedMs += Math.max(attemptWallDelta, res.latencyMs || 0);
+        // Acumulamos también el tiempo consumido por el intento HTTP en el presupuesto compartido.
+        // Si el intento expiró por REQUEST_TIMEOUT (ej. timer de Node disparado 1 ms antes),
+        // contabilizamos al menos attemptTimeoutMs para no dejar 1 ms residual ni disparar un sleep extra.
+        const attemptConsumedMs = Math.max(
+            attemptWallDelta,
+            res.latencyMs || 0,
+            res.errorCode === 'REQUEST_TIMEOUT' ? attemptTimeoutMs : 0
+        );
+        coldStartState.budgetConsumedMs += attemptConsumedMs;
 
         const afterAttemptElapsed = Math.max(
             Math.max(0, nowFn() - coldStartState.startedAtMs),

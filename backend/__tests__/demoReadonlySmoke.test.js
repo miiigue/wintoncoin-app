@@ -22,6 +22,21 @@ const {
 } = require('../../scripts/demo-readonly-smoke.cjs');
 
 /**
+ * Reloj determinista controlado para pruebas de presupuesto cold-start (CODEX-268).
+ * Evita deriva de wall-clock bajo carga de CI sin debilitar límites ni aserciones.
+ */
+function createControlledClock(startMs = 1_700_000_000_000) {
+    let currentMs = startMs;
+    const sleepCalls = [];
+    const nowFn = () => currentMs;
+    const sleepImpl = jest.fn(async (ms) => {
+        sleepCalls.push(ms);
+        currentMs += ms;
+    });
+    return { nowFn, sleepImpl, sleepCalls };
+}
+
+/**
  * Crea una respuesta HTTP mock compatible con la interfaz Fetch consumida por el script.
  */
 function buildMockResponse({ status = 200, body = '', headers = {} }) {
@@ -685,7 +700,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
 
         test('falla cerrado (P1 / exitCode 1) si 503 HTML persiste hasta agotar coldStartBudgetMs sin lanzar petición extra tras agotar presupuesto', async () => {
             const validResponses = buildValidDemoResponses();
-            const sleepImpl = jest.fn(async () => {});
+            const { nowFn, sleepImpl } = createControlledClock();
             let deploymentCalls = 0;
 
             const mockFetch = jest.fn(async (url) => {
@@ -701,6 +716,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
 
             const report = await runDemoReadonlySmoke({
                 fetchImpl: mockFetch,
+                nowFn,
                 sleepImpl,
                 coldStartBudgetMs: 30000,
                 coldStartIntervalMs: 15000
@@ -725,7 +741,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
 
         test('límite exacto del presupuesto: si el primer sleep agota remaining <= 0, NO se lanza ninguna petición extra', async () => {
             const validResponses = buildValidDemoResponses();
-            const sleepImpl = jest.fn(async () => {});
+            const { nowFn, sleepImpl } = createControlledClock();
             let deploymentCalls = 0;
 
             const mockFetch = jest.fn(async (url) => {
@@ -741,6 +757,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
 
             const report = await runDemoReadonlySmoke({
                 fetchImpl: mockFetch,
+                nowFn,
                 sleepImpl,
                 coldStartBudgetMs: 15000,
                 coldStartIntervalMs: 15000
@@ -762,7 +779,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
 
         test('timeout lento acotado al tiempo restante: el reintento usa Math.min(timeoutMs, remainingAfterSleep) sin exceder coldStartBudgetMs', async () => {
             const validResponses = buildValidDemoResponses();
-            const sleepImpl = jest.fn(async () => {});
+            const { nowFn, sleepImpl } = createControlledClock();
             let deploymentCalls = 0;
 
             const mockFetch = jest.fn((url, init) => {
@@ -791,6 +808,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
             const started = Date.now();
             const report = await runDemoReadonlySmoke({
                 fetchImpl: mockFetch,
+                nowFn,
                 sleepImpl,
                 timeoutMs: 10000,
                 coldStartBudgetMs: 1060,
@@ -814,10 +832,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
 
         test('dos checks (deployment y exchange-queue) comparten el mismo presupuesto coldStartState y el segundo respeta lo ya consumido', async () => {
             const validResponses = buildValidDemoResponses();
-            const sleepCalls = [];
-            const sleepImpl = jest.fn(async (ms) => {
-                sleepCalls.push(ms);
-            });
+            const { nowFn, sleepImpl, sleepCalls } = createControlledClock();
             let deploymentCalls = 0;
             let queueCalls = 0;
 
@@ -844,6 +859,7 @@ describe('demo-readonly-smoke (AG-07 / D06)', () => {
 
             const report = await runDemoReadonlySmoke({
                 fetchImpl: mockFetch,
+                nowFn,
                 sleepImpl,
                 coldStartBudgetMs: 20000,
                 coldStartIntervalMs: 15000
