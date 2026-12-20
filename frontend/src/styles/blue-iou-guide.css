@@ -7,9 +7,10 @@
  * ============================================================================ */
 
 .blue-iou-guide-page {
-  width: 100vw;
+  width: 100%;
   max-width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
   background: radial-gradient(circle at 18% 12%, rgba(59, 130, 246, 0.16), transparent 42%),
     radial-gradient(circle at 84% 28%, rgba(16, 185, 129, 0.12), transparent 40%),
     linear-gradient(180deg, #050816 0%, #090f24 55%, #050816 100%);
@@ -44,14 +45,16 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  color: #cbd5e1;
+  min-height: 44px;
+  color: #e2e8f0;
   text-decoration: none;
-  font-size: 0.92rem;
+  font-size: 0.95rem;
   font-weight: 600;
-  padding: 0.45rem 0.9rem;
+  padding: 0.55rem 1.05rem;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.78);
+  touch-action: manipulation;
   transition: transform 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
@@ -447,13 +450,15 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
+  min-height: 44px;
   padding: 0.78rem 1.35rem;
   border-radius: 999px;
   background: linear-gradient(90deg, #2563eb 0%, #0ea5e9 100%);
   color: #ffffff;
   text-decoration: none;
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.94rem;
+  touch-action: manipulation;
   box-shadow: 0 8px 22px rgba(37, 99, 235, 0.35);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
@@ -468,6 +473,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
+  min-height: 44px;
   padding: 0.78rem 1.25rem;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.85);
@@ -475,7 +481,8 @@
   color: #e2e8f0;
   text-decoration: none;
   font-weight: 600;
-  font-size: 0.92rem;
+  font-size: 0.94rem;
+  touch-action: manipulation;
   transition: border-color 0.2s ease, color 0.2s ease;
 }
 
@@ -484,16 +491,24 @@
   color: #ffffff;
 }
 
+.blue-iou-guide-page .iou-back-btn:focus-visible,
+.blue-iou-guide-page .iou-btn-primary:focus-visible,
+.blue-iou-guide-page .iou-btn-secondary:focus-visible,
+.blue-iou-guide-page .iou-legal-box a:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
 /* --- Aviso legal --- */
 .blue-iou-guide-page .iou-legal-box {
   margin-top: 2rem;
   padding: 1.15rem 1.35rem;
   border-radius: 16px;
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  color: #94a3b8;
-  font-size: 0.83rem;
-  line-height: 1.6;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  font-size: 0.9rem;
+  line-height: 1.62;
 }
 
 .blue-iou-guide-page .iou-legal-box strong {
