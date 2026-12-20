@@ -141,6 +141,42 @@ body.momentum-landing {
     /* Deprecated */
 }
 
+.mm-hero__iou-wrap {
+    margin-top: 18px;
+    display: flex;
+    justify-content: center;
+}
+
+.mm-hero__iou-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 18px;
+    border-radius: 999px;
+    background: rgba(0, 212, 255, 0.1);
+    border: 1px solid rgba(0, 212, 255, 0.38);
+    color: var(--mm-blue);
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-decoration: none;
+    touch-action: manipulation;
+    transition: var(--mm-transition);
+}
+
+.mm-hero__iou-link:hover {
+    background: rgba(0, 212, 255, 0.18);
+    border-color: var(--mm-blue);
+    color: #ffffff;
+    transform: translateY(-1px);
+}
+
+.mm-hero__iou-link:focus-visible {
+    outline: 2px solid var(--mm-blue);
+    outline-offset: 2px;
+}
+
 /* --- Hero Social Icons Animation --- */
 .mm-hero__social-anim {
     display: flex;

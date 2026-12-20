@@ -17,6 +17,7 @@ function Footer() {
             <Link to="/register">Registrarse</Link>
             <Link to="/login">Ingresar</Link>
             <a href="#como-funciona">Cómo funciona</a>
+            <Link to="/blue-iou">¿Qué son los BLUE IOU?</Link>
             <a href="trabaja-con-nosotros.html">Trabaja con nosotros</a>
           </div>
           <div className="footer-col">

@@ -50,6 +50,35 @@
   color: #e2e8f0;
 }
 
+.how-it-works-page .hiw-iou-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 0.72rem 1rem;
+  margin-bottom: 1.25rem;
+  border-radius: 14px;
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  color: #e0f2fe;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  text-decoration: none;
+  touch-action: manipulation;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.how-it-works-page .hiw-iou-banner strong {
+  color: #38bdf8;
+}
+
+.how-it-works-page .hiw-iou-banner:hover {
+  background: rgba(14, 165, 233, 0.2);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #ffffff;
+}
+
 .how-it-works-page .hiw-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -99,6 +128,7 @@
 .how-it-works-page .hiw-modal-close:focus-visible,
 .how-it-works-page .hiw-whatsapp-link:focus-visible,
 .how-it-works-page .hiw-retry-btn:focus-visible,
+.how-it-works-page .hiw-iou-banner:focus-visible,
 .how-it-works-page .econ-back-link:focus-visible {
   outline: 2px solid #38bdf8;
   outline-offset: 2px;

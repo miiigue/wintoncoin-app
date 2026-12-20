@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import EconomicDiagrams from '../components/admin/EconomicDiagrams.jsx';
 import { getApiUrl } from '../modules/index.js';
 import '../styles/admin-economic-rules.css';
@@ -274,6 +275,14 @@ export default function ComoFunciona() {
             </p>
           </div>
         </section>
+
+        {/* Acceso directo SPA a la guía de BLUE IOU de pre-lanzamiento */}
+        <Link to="/blue-iou" className="hiw-iou-banner">
+          <span>
+            🎁 ¿Participas en el pre-lanzamiento? <strong>¿Qué son los BLUE IOU?</strong>
+          </span>
+          <span aria-hidden="true">→</span>
+        </Link>
 
         {/* Selector de 3 pestañas en 1 sola fila compacta */}
         <div className="hiw-tabs" role="tablist" aria-label="Secciones de Cómo funciona">

@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import '../styles/blue-iou-guide.css';
 
 /**
@@ -17,19 +17,78 @@ import '../styles/blue-iou-guide.css';
  *   "compromiso" / "recompensa".
  * ============================================================================
  */
+/**
+ * Comprueba de forma resiliente si existe sesión local sin romper en Safari privado
+ * o WebViews donde el acceso a `localStorage` puede lanzar `SecurityError`.
+ */
+function hasLocalSession() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(
+      window.localStorage.getItem('token') || window.localStorage.getItem('username')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifica de forma estricta (Zero-Trust anti Open-Redirect) si el usuario
+ * llegó desde otra página del mismo origen (MPA) para poder usar `history.back()`.
+ */
+function hasSameOriginReferrer() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  try {
+    if (!document.referrer || window.history.length <= 1) return false;
+    return new URL(document.referrer).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 function BlueIouGuide() {
+  const navigate = useNavigate();
+
   useEffect(() => {
     document.title = '¿Qué son los BLUE IOU? - WintonCoin';
     window.scrollTo(0, 0);
   }, []);
+
+  // Destino de respaldo seguro según estado de sesión local (evita mandar a login a un visitante)
+  const hasActiveSession = hasLocalSession();
+  const fallbackHref = hasActiveSession ? '/dashboard' : '/';
+  const hasSpaHistory =
+    typeof window !== 'undefined' &&
+    typeof window.history.state?.idx === 'number' &&
+    window.history.state.idx > 0;
+  const hasMpaHistory = hasSameOriginReferrer();
+  const canGoBack = hasSpaHistory || hasMpaHistory;
+  const backLabel = canGoBack ? 'Volver' : hasActiveSession ? 'Ir al panel' : 'Ir al inicio';
+
+  // Prioriza historial interno SPA (siempre mismo origen) y cae a referrer mismo origen (MPA)
+  const handleBack = (event) => {
+    try {
+      if (hasSpaHistory) {
+        event.preventDefault();
+        navigate(-1);
+        return;
+      }
+      if (hasMpaHistory) {
+        event.preventDefault();
+        window.history.back();
+      }
+    } catch {
+      // Fallback seguro al enlace declarado en `to={fallbackHref}`
+    }
+  };
 
   return (
     <div className="blue-iou-guide-page">
       {/* Barra superior de navegación */}
       <header className="iou-topbar">
         <div className="iou-topbar-inner">
-          <Link to="/dashboard" className="iou-back-btn">
-            <span aria-hidden="true">←</span> Volver
+          <Link to={fallbackHref} className="iou-back-btn" onClick={handleBack}>
+            <span aria-hidden="true">←</span> {backLabel}
           </Link>
         </div>
       </header>
@@ -166,9 +225,15 @@ function BlueIouGuide() {
             </p>
           </div>
           <div className="iou-boosters-actions">
-            <a href="booster-profile.html" className="iou-btn-primary">
-              Ver mi Perfil de Impulsor
-            </a>
+            {hasActiveSession ? (
+              <a href="/booster-profile.html" className="iou-btn-primary">
+                Ver mi Perfil de Impulsor
+              </a>
+            ) : (
+              <Link to="/register" className="iou-btn-primary">
+                Crear mi cuenta gratis
+              </Link>
+            )}
             <a
               href="https://boosters.wintoncoin.com/"
               target="_blank"
@@ -187,7 +252,7 @@ function BlueIouGuide() {
           BLUE IOU son unidades utilitarias contables no transferibles, no representan dinero,
           depósitos bancarios ni instrumentos de inversión, y no garantizan cotización fiat. Su
           canje por tokens BLUE está sujeto a los{' '}
-          <a href="terms.html">Términos y Condiciones</a> vigentes, requisitos de verificación de
+          <a href="/terms.html">Términos y Condiciones</a> vigentes, requisitos de verificación de
           identidad y reglas operativas de la plataforma.
         </aside>
       </main>

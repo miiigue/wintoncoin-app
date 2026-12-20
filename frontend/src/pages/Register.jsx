@@ -928,7 +928,7 @@ function Register() {
                   checked={agreements.termsGeneral}
                   onChange={(e) => setAgreements(a => ({ ...a, termsGeneral: e.target.checked }))}
                 />
-                <span>He leído y acepto los <a href="terms.html" target="_blank" rel="noreferrer">Términos y Condiciones</a> de WintonCoin.</span>
+                <span>He leído y acepto los <a href="terms.html" target="_blank" rel="noopener noreferrer">Términos y Condiciones</a> de WintonCoin.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -937,7 +937,7 @@ function Register() {
                   checked={agreements.privacyPolicy}
                   onChange={(e) => setAgreements(a => ({ ...a, privacyPolicy: e.target.checked }))}
                 />
-                <span>He leído y acepto la <a href="privacy.html" target="_blank" rel="noreferrer">Política de Privacidad</a> de WintonCoin.</span>
+                <span>He leído y acepto la <a href="privacy.html" target="_blank" rel="noopener noreferrer">Política de Privacidad</a> de WintonCoin.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -946,7 +946,7 @@ function Register() {
                   checked={agreements.termsPreLaunch}
                   onChange={(e) => setAgreements(a => ({ ...a, termsPreLaunch: e.target.checked }))}
                 />
-                <span>Acepto que las recompensas en pre-lanzamiento se acumulan en mi Perfil de Impulsor según el <a href="https://boosters.wintoncoin.com/" target="_blank" rel="noreferrer">programa de impulsores</a>.</span>
+                <span>Acepto que las recompensas en pre-lanzamiento se acumulan en mi Perfil de Impulsor según el <a href="https://boosters.wintoncoin.com/" target="_blank" rel="noopener noreferrer">programa de impulsores</a>.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -995,7 +995,25 @@ function Register() {
                   }
                 }}
               />
-              <small className={styles.hintText}>Ingrésalo para recibir bonos de bienvenida en tokens BLUE IOU.</small>
+              <small className={styles.hintText}>
+                Ingrésalo para recibir bonos de bienvenida en BLUE IOU.{' '}
+                <a
+                  href="/blue-iou.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    minHeight: '44px',
+                    padding: '4px 4px',
+                    color: '#0284c7',
+                    fontWeight: 600,
+                    textDecoration: 'underline',
+                  }}
+                >
+                  ¿Qué son los BLUE IOU? (abre en otra pestaña)
+                </a>
+              </small>
             </div>
 
             <div className={styles.wizardButtons}>
@@ -1126,6 +1144,26 @@ function Register() {
                 </div>
               </>
             )}
+            <div style={{ marginTop: '10px' }}>
+              <a
+                href="/blue-iou.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: '44px',
+                  padding: '6px 12px',
+                  color: '#38bdf8',
+                  fontSize: '0.92rem',
+                  fontWeight: 600,
+                  textDecoration: 'underline',
+                }}
+              >
+                ¿Qué son los BLUE IOU? (abre en otra pestaña)
+              </a>
+            </div>
           </div>
         </div>
       )}
