@@ -607,6 +607,12 @@ export default function AdminWeb3Panel() {
         Referencia: <code>{lastOwnerOperation.operationId}</code>
         {lastOwnerOperation.txHash&&<> · Transacción: <code>{lastOwnerOperation.txHash}</code></>}
       </p>}
+      {lastOwnerOperation?.operationId && !statusData && (
+        <div role='status' style={{margin:'0.5rem 0 0.75rem',padding:'0.75rem 1rem',borderRadius:'0.5rem',border:'1px solid #f59e0b',backgroundColor:'rgba(245,158,11,0.12)',color:'#fef3c7',fontSize:'0.875rem',display:'flex',flexWrap:'wrap',alignItems:'center',gap:'0.75rem'}}>
+          <span>No vuelvas a firmar. No se pudo actualizar el estado del panel automáticamente.</span>
+          <button type='button' onClick={fetchStatus} disabled={loadingStatus} style={{minHeight:36,padding:'0.35rem 0.75rem',cursor:'pointer'}}>{loadingStatus?'Consultando...':'Reintentar lectura'}</button>
+        </div>
+      )}
       <details>
         <summary>Verificar una firma administrativa ya enviada</summary>
         <p>Si la billetera envió una transacción y se perdió la respuesta, introduce la referencia y el identificador de la transacción. No vuelvas a firmar.</p>

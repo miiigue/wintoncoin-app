@@ -11,7 +11,9 @@ const termAbi=[
 const baseAbi=['function owner() view returns(address)',
     'function activeConfig() view returns(uint128 maximum,uint48 duration,uint16 fee)',
     'function pendingConfig() view returns(uint128 maximum,uint48 duration,uint16 fee)',
-    'function proposeConfig(uint128,uint48,uint16)','function executeConfig()'];
+    'function pendingUnlockAt() view returns(uint48)',
+    'function proposeConfig(uint128,uint48,uint16)','function executeConfig()','function cancelConfig()'];
+const ACTIVATION_WINDOW_SECONDS=7*24*60*60;
 function bps(raw,max) {
     const value=String(raw).replace(',','.');
     if(!/^\d{1,3}(?:\.\d{1,2})?$/.test(value))throw Error('Porcentaje inválido');
@@ -31,23 +33,71 @@ async function pinned(provider,config,name) {
 async function readPolicy(provider,config) {
     if(!config.contracts.SaleTermsV61)return null;
     const contract=new Contract(await pinned(provider,config,'SaleTermsV61'),termAbi,provider);
+    const cfgContract=config.contracts.ProtocolConfig
+        ? new Contract(await pinned(provider,config,'ProtocolConfig'),baseAbi,provider)
+        : null;
     const blockTag=await provider.getBlockNumber();
+    const block=await provider.getBlock(blockTag);
+    if(!block||block.timestamp===undefined||block.timestamp===null)throw Error('No se pudo leer la marca temporal del bloque');
+    const blockTimestamp=Number(block.timestamp);
     const fields=['sellerFeeBps','stepBps','ceilingBps','capBps','routeToReserve','reserve'];
-    const values=await Promise.all(fields.map(k=>contract[k]({blockTag})));
-    return Object.fromEntries(fields.map((k,i)=>[k,i<4?Number(values[i])/100:values[i]]));
+    const [values,pendingRaw,baseActive,basePending,baseUnlockAt]=await Promise.all([
+        Promise.all(fields.map(k=>contract[k]({blockTag}))),
+        contract.pending({blockTag}),
+        cfgContract?cfgContract.activeConfig({blockTag}):Promise.resolve(null),
+        cfgContract?cfgContract.pendingConfig({blockTag}):Promise.resolve(null),
+        cfgContract?cfgContract.pendingUnlockAt({blockTag}):Promise.resolve(0n)
+    ]);
+    const result=Object.fromEntries(fields.map((k,i)=>[k,i<4?Number(values[i])/100:values[i]]));
+    result.blockTimestamp=blockTimestamp;
+    const saleEta=pendingRaw?Number(pendingRaw.eta):0;
+    result.pending=saleEta>0?{
+        settler:pendingRaw.settler,
+        sellerFeeBps:Number(pendingRaw.fee)/100,
+        capBps:Number(pendingRaw.cap)/100,
+        stepBps:Number(pendingRaw.step)/100,
+        ceilingBps:Number(pendingRaw.ceiling)/100,
+        reserve:pendingRaw.reserve,
+        routeToReserve:Boolean(pendingRaw.route),
+        eta:saleEta,
+        expiresAt:saleEta+ACTIVATION_WINDOW_SECONDS
+    }:null;
+    const commEta=Number(baseUnlockAt||0);
+    result.pendingCommission=cfgContract&&commEta>0&&baseActive&&basePending?{
+        feePct:Number(basePending.fee)/100,
+        maximum:String(basePending.maximum),
+        duration:Number(basePending.duration),
+        matchesActiveShape:basePending.maximum===baseActive.maximum&&basePending.duration===baseActive.duration,
+        eta:commEta,
+        expiresAt:commEta+ACTIVATION_WINDOW_SECONDS
+    }:null;
+    return result;
 }
 async function policyPlan(provider,config,action,input) {
-    const base=action==='commission'||action==='activateCommission';
+    const base=action==='commission'||action==='activateCommission'||action==='cancelCommission';
     const target=await pinned(provider,config,base?'ProtocolConfig':'SaleTermsV61');
     const contract=new Contract(target,base?baseAbi:termAbi,provider);
-    const from=await contract.owner();
+    const [from,latestBlock]=await Promise.all([contract.owner(),provider.getBlock('latest')]);
+    if(!latestBlock||latestBlock.timestamp===undefined||latestBlock.timestamp===null)
+        throw Error('No se pudo leer la marca temporal del bloque');
+    const nowTs=Number(latestBlock.timestamp);
     let method,args=[];
     if(base){
-        const active=await contract.activeConfig();
-        const rate=bps(input.value,1000);
-        if(action==='commission'){
+        const [active,unlockAt]=await Promise.all([contract.activeConfig(),contract.pendingUnlockAt()]);
+        const unlockSec=Number(unlockAt||0);
+        if(action==='cancelCommission'){
+            if(unlockSec<=0)throw Error('No existe una propuesta pendiente para cancelar');
+            if(nowTs<=unlockSec+ACTIVATION_WINDOW_SECONDS)throw Error('Solo se permite cancelar una propuesta vencida (+7 días)');
+            method='cancelConfig';args=[];
+        }else if(action==='commission'){
+            if(unlockSec>0)throw Error('Ya existe una propuesta pendiente de comisión general');
+            const rate=bps(input.value,1000);
             method='proposeConfig';args=[active.maximum,active.duration,rate];
         }else{
+            const rate=bps(input.value,1000);
+            if(unlockSec<=0)throw Error('No existe una propuesta pendiente de comisión general');
+            if(nowTs<unlockSec)throw Error('La propuesta aún no cumple las 48 horas');
+            if(nowTs>unlockSec+ACTIVATION_WINDOW_SECONDS)throw Error('La ventana de activación (+7 días) expiró');
             const next=await contract.pendingConfig();
             if(next.maximum!==active.maximum||next.duration!==active.duration||next.fee!==BigInt(rate))
                 throw Error('La propuesta no coincide con la comisión revisada');
@@ -61,10 +111,15 @@ async function policyPlan(provider,config,action,input) {
         const dest=input.route?await pinned(provider,config,'LiquidityReserve'):ZeroAddress;
         if(input.route)await require('./reserveCouncil').verifyCouncil(provider,dest,config.manifest);
         const values=[settler,bps(input.seller,1000),bps(input.cap,10000),bps(input.step,2000),bps(input.ceiling,2000),dest,input.route];
+        const nextEta=Number(next.eta||0);
         if(action==='proposeSalePolicy'){
-            if(next.eta!==0n)throw Error('Ya existe una propuesta pendiente');
+            const isExpired=nextEta>0&&nowTs>nextEta+ACTIVATION_WINDOW_SECONDS;
+            if(nextEta>0&&!isExpired)throw Error('Ya existe una propuesta pendiente vigente');
             method='proposeTermPolicy';args=values;
         }else if(action==='activateSalePolicy'){
+            if(nextEta<=0)throw Error('No existe una propuesta pendiente');
+            if(nowTs<nextEta)throw Error('La propuesta aún no cumple las 48 horas');
+            if(nowTs>nextEta+ACTIVATION_WINDOW_SECONDS)throw Error('La ventana de activación (+7 días) expiró');
             if([next.settler,next.fee,next.cap,next.step,next.ceiling,next.reserve,next.route]
                 .some((v,i)=>String(v)!==String(values[i])))throw Error('La propuesta cambió');
             method='activatePolicy';

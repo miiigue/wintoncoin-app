@@ -99,22 +99,30 @@ export default function V6ModeActivation({ candidate, onVerified }) {
   }
   async function activate() {
     if (!ready || busy || pending || confirmation !== 'ACTIVAR PROTOCOLO DEMO') return;
-    setBusy(true); setMessage('Verificando las condiciones de Demo…');
+    setBusy(true); setMessage('Esperando respuesta de MetaMask (verifica que esté desbloqueado y en Optimism Sepolia)…');
     let sentHash;
+    // Timeout defensivo con limpieza garantizada para evitar colgados si MetaMask está bloqueado.
+    const withWalletTimeout = (promise, ms = 30000) => {
+      let timerId;
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error('MetaMask no respondió a tiempo. Abre la extensión, desbloquéala y vuelve a intentarlo.')), ms);
+      });
+      return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
+    };
     try {
       const expectedData = new Interface(['function setMode(uint8)']).encodeFunctionData('setMode', [0]);
       const walletClient = window.ethereum ? (() => {
         const provider = new BrowserProvider(window.ethereum);
         let cachedSigner = null;
         const getSigner = async () => {
-          if (!cachedSigner) cachedSigner = await provider.getSigner();
+          if (!cachedSigner) cachedSigner = await withWalletTimeout(provider.getSigner());
           return cachedSigner;
         };
         return {
-          getChainId: async () => (await provider.getNetwork()).chainId,
+          getChainId: async () => (await withWalletTimeout(provider.getNetwork())).chainId,
           getSignerAddress: async () => (await getSigner()).getAddress(),
-          getControllerOwner: async (addr) => new Contract(addr, ['function owner() view returns(address)'], provider).owner(),
-          getControllerMode: async (addr) => new Contract(addr, ['function mode() view returns(uint8)'], provider).mode(),
+          getControllerOwner: async (addr) => withWalletTimeout(new Contract(addr, ['function owner() view returns(address)'], provider).owner()),
+          getControllerMode: async (addr) => withWalletTimeout(new Contract(addr, ['function mode() view returns(uint8)'], provider).mode()),
           sendTransaction: async (txReq) => (await getSigner()).sendTransaction(txReq)
         };
       })() : null;

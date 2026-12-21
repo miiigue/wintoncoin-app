@@ -433,7 +433,7 @@ async function buildV6OwnerActionPlan(provider, config, action, input, {
 } = {}) {
   const { error } = require('./chainOperationStore');
 
-  if (config.contracts.SaleTermsV61 && ['commission','activateCommission','proposeSalePolicy','activateSalePolicy'].includes(action))
+  if (config.contracts.SaleTermsV61 && ['commission','activateCommission','cancelCommission','proposeSalePolicy','activateSalePolicy'].includes(action))
     return require('./salePolicy').policyPlan(provider,config,action,input);
 
   // --- Rama 1: Control de Modos y Parada de Emergencia en ProtocolModeController V6 ---
