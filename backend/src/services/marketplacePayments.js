@@ -240,7 +240,7 @@ class MarketplacePayments {
    if(canRenewUnsentPayment(row,block?.timestamp,settled))return expiredPayment(row);
   }
   if(row.state==='prepared'&&row.payload.authorization)await assertTreasuryReady(new Contract(row.payload.core,abi,this.rpc),row.payload.authorization.amount,row.payload.authorization.feeBps);
-  return {...publicResult(row),authorization:row.state==='prepared'?{domain:{name:'WintonCore',version:'5',chainId:this.config.chainId,verifyingContract:row.payload.core},types:mixedTypes,primaryType:'MixedPayment',message:row.payload.authorization}:null,success:settled,settled,message:settled?'Pago confirmado y registrado.':row.state==='failed'?'El contrato rechazó este intento. Puedes abrir el resumen y autorizar otro intento en tu dispositivo.':row.state==='conflict'?'El pago necesita revisión. Conserva esta referencia; no se enviará un pago nuevo automáticamente.':'Pago registrado. Espera la confirmación y actualización de la publicación; no repitas el pago.'};
+  return {...publicResult(row),authorization:row.state==='prepared'?{domain:{name:'WintonCore',version:'5',chainId:this.config.chainId,verifyingContract:row.payload.core},types:mixedTypes,primaryType:'MixedPayment',message:row.payload.authorization}:null,success:settled,settled,message:settled?'Pago confirmado y registrado.':row.state==='failed'?'El contrato rechazó este intento. Puedes abrir el resumen y autorizar otro intento en tu dispositivo.':row.state==='conflict'?'El pago necesita revisión. Conserva esta referencia; no se enviará un pago nuevo automáticamente.':'Pago registrado. Puedes cerrar esta ventana mientras verificamos el resultado. No repitas el pago.'};
  }
  async close(){if(!this.options.journalPool)await this.journalPool.end();}
  async settle(operationId) {
@@ -319,9 +319,22 @@ class MarketplacePayments {
    } catch(err){await client.query('ROLLBACK');throw err;}
   });
  }
- async sweep(limit=20){
+ async sweep(limit=20,parallel=1){
   const rows=await this.pool.query("SELECT o.id FROM chain_operations o LEFT JOIN marketplace_payment_settlements s ON s.operation_id=o.id WHERE o.kind='marketplace' AND o.state='confirmed' AND s.operation_id IS NULL ORDER BY o.updated_at LIMIT $1",[limit]);
-  for(const row of rows.rows)try{await this.settle(row.id);}catch{await this.pool.query('UPDATE chain_operations SET updated_at=NOW(),error_code=$2 WHERE id=$1',[row.id,'SETTLEMENT_REQUIRES_REVIEW']);}
+  const queue=rows.rows.slice();
+  let projected=0;
+  const drain=async()=>{
+   while(queue.length){
+    const row=queue.shift();
+    try{if(await this.settle(row.id))projected++;}
+    catch(err){
+     if(err.status===409 && err.code==='SIGNER_LOCK_BUSY')continue;
+     await this.pool.query('UPDATE chain_operations SET updated_at=NOW(),error_code=$2 WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1)',[row.id,'SETTLEMENT_REQUIRES_REVIEW']);
+    }
+   }
+  };
+  await Promise.all(Array.from({length:parallel===2?2:1},drain));
+  return projected;
  }
 }
 let singleton;

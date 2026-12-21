@@ -35,6 +35,7 @@ const sales=action=>run(req=>require('../services/saleCheckout').handle(pool,act
 router.get('/sales',limit,sales('list'));
 router.get('/sales/:id',limit,sales('review'));
 for(const action of ['quote','sign','resume','withdraw'])router.post('/sales/:id/'+action,limit,sales(action));
+router.get('/incoming-payments',require('../services/incomingPayments').stream);
 router.get('/marketplace/terms',run(async()=>({success:true,...await require('../services/marketplacePayments').service().terms()})));
 router.get('/automatic-collateral-consent',run(async req=>({success:true,...await consent.getStatus(pool,req.user.userId)})));
 router.post('/automatic-collateral-consent/accept',limit,run(async req=>{

@@ -11,6 +11,7 @@
  * ============================================================================
  */
 
+import IncomingPayments from '../components/IncomingPayments.jsx';
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { web3OnChainService, CONTRACT_ADDRESSES } from '../modules/web3OnChainService.js';
@@ -90,8 +91,20 @@ function Wallet() {
 
   useEffect(()=>{
     if(!['ready','error'].includes(accountAvailability))return;
-    const pollTimer = setInterval(syncOnChain, 4000);
-    return () => clearInterval(pollTimer);
+    let stopped=false, busy=false, timer;
+    async function poll(){
+      if(stopped||busy||document.hidden)return;
+      busy=true;
+      try{await syncOnChain();}
+      finally{
+        busy=false;
+        if(!stopped&&!document.hidden)timer=setTimeout(poll,8000+Math.random()*2000);
+      }
+    }
+    function visibility(){clearTimeout(timer);if(!document.hidden)void poll();}
+    document.addEventListener('visibilitychange',visibility);
+    timer=setTimeout(poll,4000);
+    return ()=>{stopped=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);};
   }, [accountAvailability]);
 
   // Utilidad para mostrar notificaciones toast
@@ -178,6 +191,7 @@ function Wallet() {
   return (
     <div className={styles.walletContainer}>
       <div className={styles.walletWrapper}>
+      <IncomingPayments onChange={syncOnChain} />
         <nav aria-label="Navegación de la billetera" className={styles.walletNav}>
           <Link to="/dashboard" className={styles.backLink}><span aria-hidden="true">←</span> Volver al panel</Link>
           <span className={styles.navTitle}>Mi billetera</span>

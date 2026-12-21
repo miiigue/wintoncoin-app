@@ -1,3 +1,4 @@
+import IncomingPayments from '../components/IncomingPayments.jsx';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import DashboardHeader from '../components/dashboard/DashboardHeader';
@@ -478,6 +479,7 @@ export default function Dashboard() {
 
   return (
     <div className="dashboard-main-content">
+      <IncomingPayments onChange={fetchUserBalances} />
       {loginNotice && (
         <div
           role="status"

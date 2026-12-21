@@ -656,6 +656,11 @@ cron.schedule('*/5 * * * *', async () => {
 if (process.env.NODE_ENV !== 'test') {
     // Guardia anti-solapamiento: impide apilar dos ciclos de reconciliación simultáneos
     // compitiendo por el mismo advisory lock global del relayer.
+    if(process.env.IS_DEMO_ENV==='true' && process.env.WINTON_ENVIRONMENT_ID==='demo' &&
+        process.env.DEMO_PAYMENT_FOLLOW!=='false'){
+        try{require('./src/services/paymentFollow').start(require('./src/services/marketplacePayments').service());}
+        catch{console.warn('[payment-follow] Se conserva la conciliación periódica');}
+    }
     let chainRecoveryRunning = false;
     cron.schedule('*/20 * * * * *', async()=>{
         if (chainRecoveryRunning) return;

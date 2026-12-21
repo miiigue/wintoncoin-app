@@ -14,10 +14,11 @@ function endpoints(env,chainId){
 }
 // Only transports signed bytes. Never signs, changes nonce, or creates a new payment.
 class ChainRpcProvider extends JsonRpcProvider{
- constructor(urls,chainId,timeout=5000,verificationOnly=false){
+ constructor(urls,chainId,timeout=5000,verificationOnly=false,receiptFeed=false){
   const batch=verificationOnly && String(chainId)==='11155420';
   super(urls[0],Number(chainId),{batchMaxCount:batch?10:1,batchStallTime:5,cacheTimeout:-1});
   this.verificationOnly=batch;
+  this.receiptFeed=batch && receiptFeed===true;
   this.urls=urls;this.expectedChain=BigInt(chainId);this.requestTimeout=timeout;
   this.preferred=0;this.checked=new Map();this.retryPrimaryAt=0;
  }
@@ -30,7 +31,9 @@ class ChainRpcProvider extends JsonRpcProvider{
  async _send(payload){
   // Restrict automatic failover to reads and identical raw signed transactions.
   const entries=Array.isArray(payload)?payload:[payload];
-  if(this.verificationOnly && entries.some(p=>!['eth_chainId','eth_blockNumber','eth_getBlockByNumber','eth_getCode','eth_getStorageAt','eth_call'].includes(p.method)))
+  if(this.receiptFeed && entries.some(p=>!['eth_chainId','eth_getBlockByNumber','eth_getTransactionReceipt'].includes(p.method)))
+    throw Error('El canal de avisos solo admite recibos y bloques.');
+  if(this.verificationOnly && !this.receiptFeed && entries.some(p=>!['eth_chainId','eth_blockNumber','eth_getBlockByNumber','eth_getCode','eth_getStorageAt','eth_call'].includes(p.method)))
     throw new Error('El verificador V6 solo admite lecturas.');
   const permitted=entries.every(p=>/^(eth_(chainId|blockNumber|getBalance|getCode|getStorageAt|getTransactionCount|getBlockByNumber|getBlockByHash|getTransactionByHash|getTransactionReceipt|getLogs|call|estimateGas|gasPrice|maxPriorityFeePerGas|feeHistory|sendRawTransaction)|net_version)$/.test(p.method));
   let last;

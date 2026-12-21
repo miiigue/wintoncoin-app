@@ -495,7 +495,7 @@ class ChainOperationStore {
         return {allowed:false,result:await this.quarantine(row,client,
             status.preLaunchActive===true?PRELAUNCH_QUARANTINE:WRITE_GATE_QUARANTINE)};
     }
-    async advanceLocked(row,client) {
+    async advanceLocked(row,client,{receiptOnly=false}={}) {
         if(row.state!=='pending')return publicResult(row);
         await client.query('UPDATE chain_operations SET updated_at=NOW() WHERE id=$1',[row.id]);
         if(String((await this.provider.getNetwork()).chainId)!==row.chain_id)throw error('Red incorrecta.',503);
@@ -504,6 +504,7 @@ class ChainOperationStore {
             const step=steps[i];
             const receipt=await this.provider.getTransactionReceipt(step.hash);
             if(!receipt) {
+                if(receiptOnly)return publicResult(row);
                 // Absence alone can be an incomplete RPC history. Keep the
                 // operation pending and never advance or retransmit this attempt.
                 // A differing saved block hash below remains a reorg conflict.
