@@ -179,6 +179,52 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     let uploadedEvidenceUrls = [];
+    let activePreviewObjectUrls = [];
+    let eventListenersInitialized = false;
+    let isUploadingEvidence = false;
+    let isSubmittingCompletion = false;
+
+    /**
+     * Libera de memoria todos los Object URLs activos y limpia el contenedor de previews.
+     */
+    function clearEvidencePreviews() {
+        activePreviewObjectUrls.forEach((objUrl) => {
+            try { URL.revokeObjectURL(objUrl); } catch { /* noop */ }
+        });
+        activePreviewObjectUrls = [];
+        uploadedEvidenceUrls = [];
+        if (elements.evidencePreviewContainer) {
+            elements.evidencePreviewContainer.textContent = '';
+        }
+    }
+
+    /**
+     * Valida que una URL de imagen/evidencia use únicamente esquemas seguros
+     * (https:// sin credenciales o ruta relativa /uploads/ sin traversal ni control chars).
+     */
+    function isSafeEvidenceUrl(url) {
+        if (typeof url !== 'string') return false;
+        const trimmed = url.trim();
+        if (!trimmed || trimmed.length > 2048) return false;
+        if (/[\u0000-\u001F\u007F\\]/.test(trimmed)) return false;
+        if (trimmed.startsWith('/uploads/')) {
+            const lower = trimmed.toLowerCase();
+            if (lower.includes('..') || lower.includes('//') || lower.includes('%2e') || lower.includes('%5c')) {
+                return false;
+            }
+            return /^\/uploads\/[a-zA-Z0-9._/-]+$/.test(trimmed);
+        }
+        try {
+            const parsed = new URL(trimmed);
+            return (
+                (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && parsed.hostname === 'localhost')) &&
+                !parsed.username &&
+                !parsed.password
+            );
+        } catch {
+            return false;
+        }
+    }
 
     // --- Initialization ---
     if (!publicationId) {
@@ -201,8 +247,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 return response.json();
             });
 
-            const userParam = activeUsername ? `?user=${activeUsername}` : '';
-            const publicationPromise = fetch(`${API_URL}/api/publications/${publicationId}${userParam}`);
+            const userParam = activeUsername ? `?user=${encodeURIComponent(activeUsername)}` : '';
+            const publicationPromise = fetch(`${API_URL}/api/publications/${publicationId}${userParam}`, {
+                credentials: 'include',
+                headers: activeToken ? { 'Authorization': `Bearer ${activeToken}` } : {}
+            });
 
             const [_, platformSettings, publicationResponse] = await Promise.all([settingsPromise, platformSettingsPromise, publicationPromise]);
 
@@ -269,7 +318,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         } catch (error) {
             console.error('Error al inicializar la página de detalle:', error);
-            elements.content.innerHTML = `<p class="error-message">No se pudo cargar la publicación. ${error.message}</p>`;
+            elements.content.innerHTML = `<p class="error-message">No se pudo cargar la publicación. ${escapeHtml(error.message || 'Error inesperado.')}</p>`;
         }
     }
 
@@ -438,20 +487,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
             <hr>
 
-            ${(pub.image_urls && pub.image_urls.length > 0) ? `
+            ${(() => {
+                const safePubImages = Array.isArray(pub.image_urls) ? pub.image_urls.filter(isSafeEvidenceUrl) : [];
+                if (safePubImages.length === 0) return '';
+                return `
                 <div class="cause-carousel-wrapper" style="margin: 20px 0; border-radius: 12px; overflow: hidden; position: relative; background: #000;">
                     <div class="cause-carousel-track" onscroll="const idx = Math.round(this.scrollLeft / this.offsetWidth); this.parentElement.querySelectorAll('.carousel-dot').forEach((d, i) => d.style.background = i === idx ? 'white' : 'rgba(255,255,255,0.4)');" style="display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; -webkit-overflow-scrolling: touch; scrollbar-width: none;">
-                        ${pub.image_urls.map(url => `<img src="${escapeAttr(url)}" alt="Imagen de publicación" loading="lazy" style="flex: 0 0 100%; width: 100%; max-height: 280px; object-fit: cover; scroll-snap-align: center; cursor: pointer;">`).join('')}
+                        ${safePubImages.map(url => `<img src="${escapeAttr(url)}" alt="Imagen de publicación" loading="lazy" style="flex: 0 0 100%; width: 100%; max-height: 280px; object-fit: cover; scroll-snap-align: center; cursor: pointer;">`).join('')}
                     </div>
-                    ${pub.image_urls.length > 1 ? `
+                    ${safePubImages.length > 1 ? `
                         <button class="carousel-arrow carousel-arrow-left" onclick="event.preventDefault(); event.stopPropagation(); this.parentElement.querySelector('.cause-carousel-track').scrollBy({left: -this.parentElement.offsetWidth, behavior: 'smooth'})" aria-label="Imagen anterior" style="position:absolute;left:8px;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.2);color:white;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:0.7;transition:opacity 0.3s; z-index: 2;">❮</button>
                         <button class="carousel-arrow carousel-arrow-right" onclick="event.preventDefault(); event.stopPropagation(); this.parentElement.querySelector('.cause-carousel-track').scrollBy({left: this.parentElement.offsetWidth, behavior: 'smooth'})" aria-label="Imagen siguiente" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.2);color:white;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:0.7;transition:opacity 0.3s; z-index: 2;">❯</button>
                         <div class="carousel-dots" style="position:absolute;bottom:10px;left:50%;transform:translateX(-50%);display:flex;gap:6px;pointer-events: none;">
-                            ${pub.image_urls.map((_, i) => `<span class="carousel-dot" style="width:8px;height:8px;border-radius:50%;background:${i === 0 ? 'white' : 'rgba(255,255,255,0.4)'};transition:background 0.3s;"></span>`).join('')}
+                            ${safePubImages.map((_, i) => `<span class="carousel-dot" style="width:8px;height:8px;border-radius:50%;background:${i === 0 ? 'white' : 'rgba(255,255,255,0.4)'};transition:background 0.3s;"></span>`).join('')}
                         </div>
                     ` : ''}
                 </div>
-            ` : ''}
+                `;
+            })()}
 
             <div class="detail-description">
                 ${linkify(normalizeMultilineText(mainText))}
@@ -677,11 +730,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 : '';
 
             let evidenceHTML = '';
-            if (p.evidence_urls && p.evidence_urls.length > 0) {
-                const encodedUrls = encodeURIComponent(JSON.stringify(p.evidence_urls));
+            const safeEvidenceUrls = Array.isArray(p.evidence_urls)
+                ? p.evidence_urls.filter(isSafeEvidenceUrl)
+                : [];
+            if (safeEvidenceUrls.length > 0) {
+                const encodedUrls = encodeURIComponent(JSON.stringify(safeEvidenceUrls));
                 evidenceHTML = `
                     <div class="participant-evidence" style="margin-top: 10px;">
-                        <button type="button" class="action-button view-evidence-btn" data-evidence="${encodedUrls}" style="font-size: 0.85rem; padding: 6px 12px;">Ver Evidencias</button>
+                        <button type="button" class="action-button view-evidence-btn" data-evidence="${encodedUrls}" style="font-size: 0.88rem; min-height: 44px; padding: 8px 14px; touch-action: manipulation;">📷 Ver Evidencias (${safeEvidenceUrls.length})</button>
                     </div>
                 `;
             }
@@ -871,6 +927,20 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                         break;
                 }
+
+                // DRY: mostrar al participante las evidencias que él mismo envió (en estado completed o confirmed_paid)
+                if (['completed', 'confirmed_paid'].includes(userStatus)) {
+                    const myParticipation = Array.isArray(pub.participants)
+                        ? [...pub.participants].reverse().find(p => p.username === storedUsername)
+                        : null;
+                    const myEvidenceUrls = Array.isArray(myParticipation?.evidence_urls)
+                        ? myParticipation.evidence_urls.filter(isSafeEvidenceUrl)
+                        : [];
+                    if (myEvidenceUrls.length > 0) {
+                        const encodedMine = encodeURIComponent(JSON.stringify(myEvidenceUrls));
+                        actionHTML = `<button type="button" class="action-button view-evidence-btn" data-evidence="${encodedMine}" style="font-size: 0.88rem; min-height: 44px; padding: 8px 14px; touch-action: manipulation;">📷 Ver mis evidencias (${myEvidenceUrls.length})</button>`;
+                    }
+                }
             }
         }
         return { messageHTML, actionHTML, acceptButtonHTML, duplicateCompleteButtonHTML };
@@ -978,6 +1048,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Event Handlers ---
     function setupEventListeners() {
+        // Guarda de idempotencia crítica: initializePage() se ejecuta tras cada acción.
+        // Sin esta guarda se duplicaban los listeners de clic y subida de archivos,
+        // causando que cada foto seleccionada se enviara 2 o más veces al servidor.
+        if (eventListenersInitialized) return;
+        eventListenersInitialized = true;
+
         elements.content.addEventListener('click', handleActionClick);
         elements.ratingForm.addEventListener('submit', handleRatingSubmit);
 
@@ -1048,6 +1124,36 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (e.target === evidenceLightboxModal) evidenceLightboxModal.style.display = 'none';
             });
             
+            // Helper seguro (sin innerHTML) para poblar el Lightbox con URLs validadas
+            const openEvidenceLightbox = (rawUrls, focusUrl = null) => {
+                const safeUrls = (Array.isArray(rawUrls) ? rawUrls : []).filter(isSafeEvidenceUrl);
+                if (safeUrls.length === 0) return;
+                const container = document.getElementById('lightboxImagesContainer');
+                if (!container) return;
+                container.textContent = '';
+                safeUrls.forEach((url, idx) => {
+                    const imgEl = document.createElement('img');
+                    imgEl.src = url;
+                    imgEl.alt = `Evidencia fotográfica ${idx + 1}`;
+                    imgEl.style.maxHeight = '82vh';
+                    imgEl.style.maxWidth = '100%';
+                    imgEl.style.objectFit = 'contain';
+                    imgEl.style.scrollSnapAlign = 'center';
+                    imgEl.style.borderRadius = '8px';
+                    imgEl.style.boxShadow = '0 4px 20px rgba(0,0,0,0.5)';
+                    container.appendChild(imgEl);
+                });
+                evidenceLightboxModal.style.display = 'flex';
+                if (focusUrl) {
+                    const clickedIndex = safeUrls.indexOf(focusUrl);
+                    if (clickedIndex !== -1 && container.children[clickedIndex]) {
+                        setTimeout(() => {
+                            container.children[clickedIndex].scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
+                        }, 50);
+                    }
+                }
+            };
+
             // Listen for clicks on "Ver Evidencias" buttons or main publication images
             elements.content.addEventListener('click', (e) => {
                 const btn = e.target.closest('.view-evidence-btn');
@@ -1056,36 +1162,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (encodedUrls) {
                         try {
                             const urls = JSON.parse(decodeURIComponent(encodedUrls));
-                            const container = document.getElementById('lightboxImagesContainer');
-                            container.innerHTML = urls.map(url => `
-                                <img src="${escapeAttr(url)}" style="max-height: 80vh; max-width: 100%; object-fit: contain; scroll-snap-align: center; border-radius: 8px;">
-                            `).join('');
-                            evidenceLightboxModal.style.display = 'flex';
-                        } catch(err) {
+                            openEvidenceLightbox(urls);
+                        } catch (err) {
                             console.error('Error parsing evidence urls', err);
                         }
                     }
                 }
 
-                // NUEVO: Abrir Lightbox al hacer clic en las imágenes principales de la publicación
+                // Abrir Lightbox al hacer clic en las imágenes principales de la publicación
                 const pubImg = e.target.closest('.cause-carousel-track img, .card-images-container img');
                 if (pubImg) {
                     const imgUrls = window.currentPublication?.image_urls || [];
                     if (imgUrls.length > 0) {
-                        const container = document.getElementById('lightboxImagesContainer');
-                        container.innerHTML = imgUrls.map(url => `
-                            <img src="${escapeAttr(url)}" style="max-height: 85vh; max-width: 100%; object-fit: contain; scroll-snap-align: center; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
-                        `).join('');
-                        
-                        // Centrar la imagen clickeada si es carrusel
-                        const clickedUrl = pubImg.getAttribute('src');
-                        const clickedIndex = imgUrls.indexOf(clickedUrl);
-                        if (clickedIndex !== -1 && container.children[clickedIndex]) {
-                            setTimeout(() => {
-                                container.children[clickedIndex].scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
-                            }, 50);
-                        }
-                        evidenceLightboxModal.style.display = 'flex';
+                        openEvidenceLightbox(imgUrls, pubImg.getAttribute('src'));
                     }
                 }
             });
@@ -1183,15 +1272,34 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 if (window.currentPublication?.requires_evidence) {
-                    // Mostrar modal de evidencias
+                    // Mostrar modal de evidencias con contador actualizado
                     if (elements.completeTaskModal) {
+                        if (elements.evidenceLimitMessage) {
+                            const max = window.maxEvidenceImages || 2;
+                            elements.evidenceLimitMessage.textContent = `Puedes subir hasta ${max} imagen${max !== 1 ? 'es' : ''}.`;
+                        }
                         elements.completeTaskModal.style.display = 'flex';
                         elements.completeTaskConfirmBtn.onclick = async () => {
+                            if (isSubmittingCompletion) return;
+                            if (isUploadingEvidence) {
+                                showCustomAlert('Espera un momento a que terminen de subir tus imágenes de evidencia.');
+                                return;
+                            }
                             if (uploadedEvidenceUrls.length === 0) {
                                 showCustomAlert('El creador de esta publicación exige imágenes como evidencia. Por favor sube al menos una imagen.');
                                 return;
                             }
-                            await submitCompleteTask(publicationId, formResponses, uploadedEvidenceUrls);
+                            isSubmittingCompletion = true;
+                            elements.completeTaskConfirmBtn.disabled = true;
+                            try {
+                                const completedOk = await submitCompleteTask(publicationId, formResponses, [...uploadedEvidenceUrls]);
+                                if (completedOk) {
+                                    clearEvidencePreviews();
+                                }
+                            } finally {
+                                isSubmittingCompletion = false;
+                                elements.completeTaskConfirmBtn.disabled = false;
+                            }
                         };
                     }
                 } else {
@@ -1478,12 +1586,14 @@ Puedes ver los detalles aquí:`;
         const cancellingSale=endpoint===`/publications/${publicationId}/desist`&&window.currentPublication?.is_sell_post;
         try {
             const headers = { 'Content-Type': 'application/json' };
-            if (storedToken) {
-                headers['Authorization'] = 'Bearer ' + storedToken;
+            const currentToken = localStorage.getItem('token') || storedToken;
+            if (currentToken) {
+                headers['Authorization'] = 'Bearer ' + currentToken;
             }
             const options = {
                 method,
                 headers,
+                credentials: 'include',
             };
             if (body) {
                 options.body = JSON.stringify(body);
@@ -1571,6 +1681,9 @@ Puedes ver los detalles aquí:`;
                 showCustomAlert(result.message);
             }
 
+            if (endpoint === `/publications/${publicationId}/complete`) {
+                clearEvidencePreviews();
+            }
             initializePage();
             return result;
 
@@ -1590,15 +1703,25 @@ Puedes ver los detalles aquí:`;
         if (elements.completeTaskModal) {
             elements.completeTaskModal.style.display = 'none';
         }
-        if(['sell','donation'].includes(window.currentPublication?.category))await payWithConsent(endpoint,body,window.currentPublication.blue_cost,window.currentPublication.author_username);
-        else await fetchFromServer(endpoint,'POST',body);
+        if (['sell', 'donation'].includes(window.currentPublication?.category)) {
+            // En ventas/donaciones payWithConsent solo abre el modal de firma:
+            // NO limpiamos evidencias todavía (si cancela el modal, conserva sus fotos).
+            // Se limpiarán en fetchFromServer cuando el pago se confirme realmente.
+            await payWithConsent(endpoint, body, window.currentPublication.blue_cost, window.currentPublication.author_username);
+            return false;
+        }
+        const result = await fetchFromServer(endpoint, 'POST', body);
+        return Boolean(result);
     }
 
     // --- Evidence Upload Helpers ---
     function setupEvidenceUpload() {
         if (!elements.evidenceDropzone || !elements.evidenceFileInput) return;
 
-        elements.evidenceDropzone.addEventListener('click', () => elements.evidenceFileInput.click());
+        elements.evidenceDropzone.addEventListener('click', () => {
+            if (isUploadingEvidence) return;
+            elements.evidenceFileInput.click();
+        });
         elements.evidenceDropzone.addEventListener('dragover', (e) => { e.preventDefault(); elements.evidenceDropzone.classList.add('dragover'); });
         elements.evidenceDropzone.addEventListener('dragleave', () => elements.evidenceDropzone.classList.remove('dragover'));
         elements.evidenceDropzone.addEventListener('drop', (e) => {
@@ -1606,18 +1729,26 @@ Puedes ver los detalles aquí:`;
             elements.evidenceDropzone.classList.remove('dragover');
             handleEvidenceFiles(e.dataTransfer.files);
         });
-        elements.evidenceFileInput.addEventListener('change', (e) => handleEvidenceFiles(e.target.files));
+        elements.evidenceFileInput.addEventListener('change', (e) => {
+            const selectedFiles = e.target.files ? Array.from(e.target.files) : [];
+            // Limpiar el input de inmediato para evitar disparos duplicados o bloqueos al re-seleccionar
+            e.target.value = '';
+            if (selectedFiles.length > 0) {
+                handleEvidenceFiles(selectedFiles);
+            }
+        });
 
         if (elements.evidenceLimitMessage) {
-            // we update it when rendering
-            setInterval(() => {
-                const max = window.maxEvidenceImages || 2;
-                elements.evidenceLimitMessage.textContent = `Puedes subir hasta ${max} imagen${max !== 1 ? 'es' : ''}.`;
-            }, 1000);
+            const max = window.maxEvidenceImages || 2;
+            elements.evidenceLimitMessage.textContent = `Puedes subir hasta ${max} imagen${max !== 1 ? 'es' : ''}.`;
         }
     }
 
     async function handleEvidenceFiles(files) {
+        if (isUploadingEvidence) {
+            showCustomAlert('Ya se está subiendo una imagen. Espera unos segundos antes de agregar otra.');
+            return;
+        }
         const maxImagesAllowed = window.maxEvidenceImages || 2;
         const remainingSlots = maxImagesAllowed - uploadedEvidenceUrls.length;
         if (remainingSlots <= 0) {
@@ -1625,68 +1756,90 @@ Puedes ver los detalles aquí:`;
             return;
         }
 
-        const filesToUpload = Array.from(files).slice(0, remainingSlots);
-        
-        for (const file of filesToUpload) {
-            if (!file.type.startsWith('image/')) continue;
-            
-            const item = document.createElement('div');
-            item.className = 'media-preview-item';
-            
-            const img = document.createElement('img');
-            img.src = URL.createObjectURL(file);
-            
-            const progress = document.createElement('div');
-            progress.className = 'upload-progress';
-            
-            const removeBtn = document.createElement('button');
-            removeBtn.className = 'remove-btn';
-            removeBtn.innerHTML = '&times;';
-            removeBtn.type = 'button';
-            removeBtn.style.display = 'none';
+        const filesToUpload = Array.from(files)
+            .filter(file => file && typeof file.type === 'string' && file.type.startsWith('image/'))
+            .slice(0, remainingSlots);
+        if (filesToUpload.length === 0) return;
 
-            item.appendChild(img);
-            item.appendChild(progress);
-            item.appendChild(removeBtn);
-            elements.evidencePreviewContainer.appendChild(item);
+        isUploadingEvidence = true;
+        try {
+            for (const file of filesToUpload) {
+                const item = document.createElement('div');
+                item.className = 'media-preview-item';
 
-            const formData = new FormData();
-            formData.append('images', file);
-            
-            try {
-                const token = localStorage.getItem('token');
-                const res = await fetch(`${API_URL}/api/media/upload`, {
-                    method: 'POST',
-                    headers: { ...(token && { 'Authorization': `Bearer ${token}` }) },
-                    body: formData
-                });
-                
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.urls && data.urls.length > 0) {
-                        const uploadedUrl = data.urls[0];
-                        uploadedEvidenceUrls.push(uploadedUrl);
-                        
-                        progress.style.width = '100%';
-                        setTimeout(() => progress.style.display = 'none', 500);
-                        img.classList.add('loaded');
-                        removeBtn.style.display = 'block';
-                        
-                        removeBtn.onclick = (e) => {
-                            e.stopPropagation(); 
-                            uploadedEvidenceUrls = uploadedEvidenceUrls.filter(u => u !== uploadedUrl);
+                const img = document.createElement('img');
+                const previewObjectUrl = URL.createObjectURL(file);
+                activePreviewObjectUrls.push(previewObjectUrl);
+                img.src = previewObjectUrl;
+
+                const progress = document.createElement('div');
+                progress.className = 'upload-progress';
+
+                const removeBtn = document.createElement('button');
+                removeBtn.className = 'remove-btn';
+                removeBtn.textContent = '×';
+                removeBtn.type = 'button';
+                removeBtn.setAttribute('aria-label', 'Quitar imagen');
+                removeBtn.style.display = 'none';
+
+                item.appendChild(img);
+                item.appendChild(progress);
+                item.appendChild(removeBtn);
+                elements.evidencePreviewContainer.appendChild(item);
+
+                const formData = new FormData();
+                formData.append('images', file);
+
+                try {
+                    const token = localStorage.getItem('token');
+                    const res = await fetch(`${API_URL}/api/media/upload`, {
+                        method: 'POST',
+                        headers: { ...(token && { 'Authorization': `Bearer ${token}` }) },
+                        body: formData
+                    });
+
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data.urls && data.urls.length > 0 && isSafeEvidenceUrl(data.urls[0])) {
+                            const uploadedUrl = data.urls[0];
+                            if (!uploadedEvidenceUrls.includes(uploadedUrl)) {
+                                uploadedEvidenceUrls.push(uploadedUrl);
+                            }
+
+                            progress.style.width = '100%';
+                            setTimeout(() => { progress.style.display = 'none'; }, 500);
+                            img.classList.add('loaded');
+                            removeBtn.style.display = 'block';
+
+                            removeBtn.onclick = (e) => {
+                                e.stopPropagation();
+                                uploadedEvidenceUrls = uploadedEvidenceUrls.filter(u => u !== uploadedUrl);
+                                activePreviewObjectUrls = activePreviewObjectUrls.filter(u => u !== previewObjectUrl);
+                                URL.revokeObjectURL(previewObjectUrl);
+                                item.remove();
+                            };
+                        } else {
+                            activePreviewObjectUrls = activePreviewObjectUrls.filter(u => u !== previewObjectUrl);
+                            URL.revokeObjectURL(previewObjectUrl);
                             item.remove();
-                        };
+                            showCustomAlert('La URL de la imagen recibida no es válida.');
+                        }
+                    } else {
+                        activePreviewObjectUrls = activePreviewObjectUrls.filter(u => u !== previewObjectUrl);
+                        URL.revokeObjectURL(previewObjectUrl);
+                        item.remove();
+                        showCustomAlert('Error al subir la imagen.');
                     }
-                } else {
+                } catch (err) {
+                    console.error(err);
+                    activePreviewObjectUrls = activePreviewObjectUrls.filter(u => u !== previewObjectUrl);
+                    URL.revokeObjectURL(previewObjectUrl);
                     item.remove();
-                    showCustomAlert('Error al subir la imagen.');
+                    showCustomAlert('Error de red al subir la imagen.');
                 }
-            } catch (err) {
-                console.error(err);
-                item.remove();
-                showCustomAlert('Error de red al subir la imagen.');
             }
+        } finally {
+            isUploadingEvidence = false;
         }
     }
 

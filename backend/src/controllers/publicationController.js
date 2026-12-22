@@ -1,8 +1,75 @@
+const jwt = require('jsonwebtoken');
 const {publicationEligibility}=require('../services/publicationEligibility');
 const {requirePublicationKyc}=require('../services/publicationKyc');
 // ============================================================================
 // src/controllers/publicationController.js
 // ============================================================================
+
+/**
+ * Extrae y verifica criptográficamente el username autenticado desde cookie HttpOnly
+ * o cabecera Authorization Bearer (Zero-Trust: nunca confía en req.query.user para datos privados).
+ * Además consulta `users` para validar `account_status` y `password_invalidate_before`
+ * (idéntico al estándar de `authMiddleware.js`, fallando cerrado ante cualquier anomalía).
+ */
+async function resolveVerifiedJwtUsername(req, dbClient) {
+    try {
+        if (!process.env.JWT_SECRET || !dbClient) return null;
+        let token = req.cookies ? req.cookies.auth_token : null;
+        if (!token) {
+            const authHeader = req.headers && req.headers['authorization'];
+            if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+                token = authHeader.slice(7).trim();
+            }
+        }
+        if (!token) return null;
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        if (!decoded || decoded.tokenType !== 'access' || !decoded.userId || typeof decoded.username !== 'string') {
+            return null;
+        }
+        const userRes = await dbClient.query(
+            'SELECT username, password_invalidate_before, account_status FROM users WHERE id = $1',
+            [decoded.userId]
+        );
+        if (userRes.rowCount === 0) return null;
+        const row = userRes.rows[0];
+        if (!['active', 'pending_tutor', 'pending_tutor_approval'].includes(row.account_status)) {
+            return null;
+        }
+        if (row.password_invalidate_before) {
+            const invalidateBefore = new Date(row.password_invalidate_before);
+            const tokenIssuedAt = new Date((decoded.iat || 0) * 1000);
+            if (tokenIssuedAt < invalidateBefore) return null;
+        }
+        return row.username ? row.username.trim() : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Valida en backend que cada URL de imagen/evidencia use únicamente https://
+ * (sin credenciales embebidas) o ruta local estricta /uploads/ sin path traversal,
+ * backslashes ni caracteres de control — defensa en profundidad anti-XSS / URL smuggling.
+ */
+function isSafeEvidenceUrlServer(url) {
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.length > 2048) return false;
+    if (/[\u0000-\u001F\u007F\\]/.test(trimmed)) return false;
+    if (trimmed.startsWith('/uploads/')) {
+        const lower = trimmed.toLowerCase();
+        if (lower.includes('..') || lower.includes('//') || lower.includes('%2e') || lower.includes('%5c')) {
+            return false;
+        }
+        return /^\/uploads\/[a-zA-Z0-9._/-]+$/.test(trimmed);
+    }
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+    } catch {
+        return false;
+    }
+}
 
 const {
     resolveRepeatCooldownHours,
@@ -149,7 +216,14 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             // === VALIDACIÓN DE IMÁGENES ===
             const limitKey = `max_images_${publicationType}`;
             const maxAllowedImages = parseInt(settings[limitKey] || '1', 10);
-            const urlsToSave = (Array.isArray(image_urls) ? image_urls : []).slice(0, maxAllowedImages);
+            const rawImageUrls = Array.isArray(image_urls) ? image_urls.slice(0, maxAllowedImages) : [];
+            const validImageUrls = rawImageUrls
+                .map(u => (typeof u === 'string' ? u.trim() : ''))
+                .filter(isSafeEvidenceUrlServer);
+            if (validImageUrls.length !== rawImageUrls.length) {
+                throw { status: 400, message: 'Una o más URLs de imagen no cumplen los requisitos de seguridad.' };
+            }
+            const urlsToSave = [...new Set(validImageUrls)];
             const demandsEvidence = !!requires_evidence;
 
             // === SEGURIDAD Y CONTROL DE PRE-LANZAMIENTO ===
@@ -213,10 +287,14 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 throw { status: 400, message: "La cantidad de cupos disponibles debe ser mayor a 0." };
             }
 
-            const allowRepeat = !!allowRepeatParticipation;
+            // En publicaciones de Venta ('sell'), el estándar de la industria (MercadoLibre/Rappi/Fiverr)
+            // permite recompras automáticas mientras haya stock disponible (available_slots > 0),
+            // manteniendo en publicationEligibility el candado de máximo 1 orden activa a la vez por comprador.
+            const isAutoRepeatableSale = publicationType === 'sell';
+            const allowRepeat = isAutoRepeatableSale ? true : !!allowRepeatParticipation;
             let maxRepeat = null;
-            let repeatCooldown = 24;
-            if (allowRepeat) {
+            let repeatCooldown = isAutoRepeatableSale ? 0 : 24;
+            if (allowRepeat && !isAutoRepeatableSale) {
                 maxRepeat = positiveCount(maxRepeatPerUser);
                 if (!Number.isFinite(maxRepeat) || maxRepeat < 2) {
                     throw { status: 400, message: "Indica el máximo de repeticiones por usuario (mínimo 2)." };
@@ -230,7 +308,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     repeatCooldownHours,
                     repeatCooldownMinutes
                 });
-            } else {
+            } else if (!isAutoRepeatableSale) {
                 maxRepeat = 1;
                 repeatCooldown = 24;
             }
@@ -1626,11 +1704,11 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
         try {
             await client.query('BEGIN');
 
-            // 1. OBTENER CONFIGURACIONES DE LA PLATAFORMA (incluyendo comisiones)
+            // 1. OBTENER CONFIGURACIONES DE LA PLATAFORMA (incluyendo comisiones y límite de evidencias en una sola consulta)
             const settingsResult = await client.query(`
                     SELECT setting_key, setting_value 
                     FROM app_settings 
-                    WHERE setting_key IN ('pre_launch_mode_enabled', 'debt_cycle_days', 'debt_cycle_hours', 'debt_cycle_minutes', 'blue_escrow_days', 'blue_escrow_hours', 'blue_escrow_minutes', 'platform_commission_percentage')
+                    WHERE setting_key IN ('pre_launch_mode_enabled', 'debt_cycle_days', 'debt_cycle_hours', 'debt_cycle_minutes', 'blue_escrow_days', 'blue_escrow_hours', 'blue_escrow_minutes', 'platform_commission_percentage', 'max_images_evidence')
                 `);
             const settings = settingsResult.rows.reduce((acc, row) => ({ ...acc, [row.setting_key]: row.setting_value }), {});
             const preLaunchMode = settings.pre_launch_mode_enabled === 'true';
@@ -1669,14 +1747,20 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             
             let urlsToSave = [];
             if (evidence_urls && Array.isArray(evidence_urls)) {
-                // Obtener límite de configuración y evitar overflow de memoria
-                const settingsLimits = await client.query(`SELECT setting_value FROM app_settings WHERE setting_key = 'max_images_evidence'`);
-                const maxAllowedEvidence = parseInt(settingsLimits.rows[0]?.setting_value || '2', 10);
-                
+                // Reutilizamos max_images_evidence cargado en la primera consulta (evita 1 round-trip extra dentro del FOR UPDATE)
+                const maxAllowedEvidence = parseInt(settings.max_images_evidence || '2', 10);
+
                 if (evidence_urls.length > maxAllowedEvidence) {
                     throw { status: 400, message: `Has excedido el límite máximo de ${maxAllowedEvidence} imágenes de evidencia.` };
                 }
-                urlsToSave = evidence_urls.slice(0, maxAllowedEvidence);
+                const sanitizedEvidence = evidence_urls
+                    .slice(0, maxAllowedEvidence)
+                    .map(u => (typeof u === 'string' ? u.trim() : ''))
+                    .filter(isSafeEvidenceUrlServer);
+                if (sanitizedEvidence.length !== evidence_urls.length) {
+                    throw { status: 400, message: 'Alguna URL de evidencia fotográfica no es válida o no cumple los requisitos de seguridad.' };
+                }
+                urlsToSave = [...new Set(sanitizedEvidence)];
             }
 
             // ──────────────────────────────────────────────────────────
@@ -1744,7 +1828,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     [sanitizedFormResponses || null, acceptance.acceptance_id, urlsToSave]
                 );
 
-                if (!acceptance.form_responses_submitted_at) {
+                if (shouldSaveResponses && !acceptance.form_responses_submitted_at) {
                     await logAuditEvent(client, req, {
                         eventType: 'publication.form_responses_submitted',
                         actorUsername: completerUsername,
@@ -1754,6 +1838,22 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                         metadata: {
                             acceptance_id: acceptance.acceptance_id,
                             submitted_at: updateResponsesResult.rows[0]?.form_responses_submitted_at
+                        }
+                    });
+                }
+
+                if (shouldSaveEvidences) {
+                    await logAuditEvent(client, req, {
+                        eventType: 'publication.evidence_submitted',
+                        actorUsername: completerUsername,
+                        targetUsername: acceptance.author_username,
+                        publicationId: parseInt(pubId, 10),
+                        category: acceptance.category,
+                        metadata: {
+                            acceptance_id: acceptance.acceptance_id,
+                            requires_evidence: !!acceptance.requires_evidence,
+                            evidence_count: urlsToSave.length,
+                            evidence_urls: urlsToSave
                         }
                     });
                 }
@@ -1792,7 +1892,10 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 publicationId: parseInt(pubId, 10),
                 category: acceptance.category,
                 metadata: {
-                    acceptance_id: acceptance.acceptance_id
+                    acceptance_id: acceptance.acceptance_id,
+                    requires_evidence: !!acceptance.requires_evidence,
+                    evidence_count: urlsToSave.length,
+                    evidence_urls: urlsToSave
                 }
             });
 
@@ -1962,9 +2065,12 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
         const { id } = req.params;
         // COMPATIBILIDAD DE INVITADOS: El usuario solicitante es opcional para permitir consultas públicas ( crawlers / SEO / onboarding )
         const requestingUser = req.query.user || null;
-
         const client = await pool.connect();
         try {
+            // ZERO-TRUST (OWASP API1 / Anti-BOLA): los datos privados (evidencias, teléfono, respuestas)
+            // SOLO se entregan verificando criptográficamente el JWT + estado/revocación en `users`.
+            const verifiedViewer = await resolveVerifiedJwtUsername(req, client);
+
             // Una única consulta más compleja que reúne toda la información necesaria.
             // Esto es más eficiente que hacer múltiples consultas a la base de datos.
             const query = `
@@ -2005,12 +2111,30 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                         'blue_cost', pa_all.blue_cost,
                         'average_rating', p_user.average_rating,
                         'ratings_count', p_user.ratings_count,
-                        'phone_number', CASE WHEN pa_all.status = 'approved' THEN p_user.phone_number ELSE NULL END,
-                        'form_responses', pa_all.form_responses
+                        'phone_number', CASE
+                            WHEN (pa_all.status = 'approved' AND $3::text IS NOT NULL AND (u.username = $3 OR pa_all.acceptor_username = $3))
+                                THEN p_user.phone_number
+                            ELSE NULL
+                        END,
+                        'form_responses', CASE
+                            WHEN ($3::text IS NOT NULL AND (u.username = $3 OR pa_all.acceptor_username = $3))
+                                THEN pa_all.form_responses
+                            ELSE NULL
+                        END,
+                        -- Zero-Trust: las evidencias fotográficas solo son visibles para el autor/interesado
+                        -- y para el propio participante autenticados con JWT válido y vigente (nunca por query param).
+                        'evidence_urls', CASE
+                            WHEN ($3::text IS NOT NULL AND (u.username = $3 OR pa_all.acceptor_username = $3))
+                                THEN COALESCE(pa_all.evidence_urls, ARRAY[]::text[])
+                            ELSE NULL
+                        END
                     ) ORDER BY pa_all.created_at)
                     FROM publication_acceptances pa_all
                     JOIN users p_user ON pa_all.acceptor_username = p_user.username
                     WHERE pa_all.publication_id = p.id
+                      -- Escalabilidad + Zero-Trust: el autor ve todos los participantes;
+                      -- un participante autenticado solo recibe su propio registro; invitados reciben lista vacía.
+                      AND ($3::text IS NOT NULL AND (u.username = $3 OR pa_all.acceptor_username = $3))
                 ) as participants
             FROM
                 publications p
@@ -2022,7 +2146,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 p.id = $1;
         `;
 
-            const result = await client.query(query, [id, requestingUser]);
+            const result = await client.query(query, [id, requestingUser, verifiedViewer]);
 
             if (result.rowCount === 0) {
                 return res.status(404).json({ message: "Publicación no encontrada." });

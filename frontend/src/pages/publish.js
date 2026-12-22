@@ -351,6 +351,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (sellLabel) {
             sellLabel.textContent = 'Precio de venta en BLUE antes de comisiones';
         }
+        const slotsLabel = document.querySelector('label[for="availableSlots"]');
+        if (slotsLabel) {
+            slotsLabel.textContent = 'Unidades disponibles (stock):';
+        }
         submitButton.textContent = 'Crear Oferta';
 
     } else if (publicationType === 'donation') {
