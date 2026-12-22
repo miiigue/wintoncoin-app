@@ -7,6 +7,9 @@ import {publicationKycWarning} from '../modules/publicationKyc.js';
 import {web3OnChainService} from '../modules/web3OnChainService.js';
 import {operationRequest} from '../modules/pinOperations.js';
 import {authorizeMarketplace} from '../components/MarketplaceAuthorization.jsx';
+import IncomingPayments from '../components/IncomingPayments.jsx';
+import React from 'react';
+import {createRoot} from 'react-dom/client';
 import {mountSaleReviews} from '../components/SaleReview.jsx';
 import { getApiUrl, showCustomAlert, showCustomConfirm, linkify, escapeHtml, escapeAttr, fetchAndStoreAppSettings, appSettings, silentRefreshIfNeeded, handleSessionExpired } from '../modules/index.js';
 
@@ -28,13 +31,144 @@ document.addEventListener('DOMContentLoaded', () => {
     let cancellingPurchase=false;
     let recoveryNotice='';
     let recoveryTimer=null;
+    let recoveryAttempt=0, trackedPaymentId=null;
+    const RECOVERY_POLL_SCHEDULE=[2000,3000,4000,6000,10000];
     const recipientKey=recoveryKey+':recipient';
-    function scheduleRecovery(){
+    function nextRecoveryDelay(retryAfterMs){
+        if(Number.isFinite(retryAfterMs)&&retryAfterMs>0)return retryAfterMs;
+        const id=sessionStorage.getItem(recoveryKey);
+        const submitted=id&&trackedPaymentId===id;
+        if(!submitted)return 10000;
+        const base=RECOVERY_POLL_SCHEDULE[Math.min(recoveryAttempt,RECOVERY_POLL_SCHEDULE.length-1)];
+        const jitter=Math.round(base*(Math.random()*0.3-0.15));
+        return Math.max(1000,base+jitter);
+    }
+    function scheduleRecovery(retryAfterMs=null){
         clearTimeout(recoveryTimer);
-        recoveryTimer=setTimeout(()=>{if(typeof document!=='undefined'&&document.hidden){scheduleRecovery();return;}recoverPayment(false);},10000);
+        recoveryTimer=setTimeout(()=>{
+            if(typeof document!=='undefined'&&document.hidden){scheduleRecovery();return;}
+            recoverPayment(false);
+        },nextRecoveryDelay(retryAfterMs));
+    }
+    if(typeof document!=='undefined'){
+        document.addEventListener('visibilitychange',()=>{
+            if(!document.hidden&&sessionStorage.getItem(recoveryKey)&&!recoveringPayment){
+                clearTimeout(recoveryTimer);
+                recoverPayment(false);
+            }
+        });
+    }
+    function showPaymentReceiptModal(result,fallbackRecipient,opId){
+        if(typeof document==='undefined'||!document.body){
+            showCustomAlert(result?.message||'Pago confirmado y registrado con éxito.');
+            return;
+        }
+        const receipt=result?.receipt||{};
+        const refId=String(receipt.reference||opId||'');
+        const shownKey=refId?'winton-receipt-shown:'+refId:null;
+        if(shownKey&&sessionStorage.getItem(shownKey)==='1')return;
+        if(shownKey)sessionStorage.setItem(shownKey,'1');
+        // Remover cualquier comprobante previo para evitar apilamiento duplicado.
+        document.querySelectorAll('[data-modal="payment-receipt"]').forEach(el=>el.remove());
+
+        const backdrop=document.createElement('div');
+        backdrop.className='operation-backdrop';
+        backdrop.setAttribute('data-modal','payment-receipt');
+
+        const dialog=document.createElement('section');
+        dialog.className='operation-dialog';
+        dialog.setAttribute('role','dialog');
+        dialog.setAttribute('aria-modal','true');
+        dialog.setAttribute('aria-labelledby','payment-receipt-modal-title');
+
+        const header=document.createElement('div');
+        header.style.cssText='display:flex;align-items:center;gap:12px;margin-bottom:14px;';
+        const icon=document.createElement('span');
+        icon.setAttribute('aria-hidden','true');
+        icon.style.cssText='font-size:1.75rem;line-height:1;';
+        icon.textContent='✅';
+        const title=document.createElement('h2');
+        title.id='payment-receipt-modal-title';
+        title.style.cssText='margin:0;font-size:1.25rem;line-height:1.3;';
+        title.textContent='¡Pago confirmado!';
+        header.appendChild(icon);
+        header.appendChild(title);
+        dialog.appendChild(header);
+
+        const card=document.createElement('div');
+        card.style.cssText='background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);border-radius:12px;padding:14px 16px;margin-bottom:14px;';
+
+        const addRow=(label,value,highlight=false)=>{
+            if(value===null||value===undefined||value==='')return;
+            const p=document.createElement('p');
+            p.style.cssText='margin:4px 0;font-size:0.93rem;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;';
+            const s=document.createElement('strong');
+            s.textContent=label;
+            const v=document.createElement('span');
+            if(highlight)v.style.cssText='color:#56efc0;font-weight:700;';
+            v.textContent=String(value);
+            p.appendChild(s);
+            p.appendChild(v);
+            card.appendChild(p);
+        };
+
+        const recipient=receipt.recipient||fallbackRecipient||null;
+        const concept=receipt.concept||window.currentPublication?.title||null;
+        const amount=receipt.amount||(window.currentPublication?.blue_cost!=null?String(window.currentPublication.blue_cost):null);
+        addRow('Concepto:',concept);
+        if(recipient)addRow('Destinatario:','@'+recipient);
+        if(amount)addRow('Importe enviado:',amount+' BLUE',true);
+        if(receipt.fee&&Number(receipt.fee)>0)addRow('Comisión de plataforma:',receipt.fee+' BLUE');
+        if(receipt.total)addRow('Total de la operación:',receipt.total+' BLUE');
+        if(receipt.blueUsed&&Number(receipt.blueUsed)>0)addRow('BLUE utilizado:',receipt.blueUsed+' BLUE');
+        if(receipt.redAssumed&&Number(receipt.redAssumed)>0){
+            addRow('Compromiso RED nuevo:',receipt.redAssumed+' RED');
+            if(Number.isFinite(Number(receipt.durationDays))&&Number(receipt.durationDays)>0){
+                addRow('Plazo del compromiso:',receipt.durationDays+' días desde confirmación');
+            }
+        }
+        if(receipt.amortizedBlue&&Number(receipt.amortizedBlue)>0){
+            addRow('Amortización aplicada:',receipt.amortizedBlue+' BLUE');
+        }
+        if(refId)addRow('Referencia:',refId.slice(0,8));
+        dialog.appendChild(card);
+
+        const note=document.createElement('p');
+        note.style.cssText='margin:0 0 16px;font-size:0.88rem;color:#cbd5e1;line-height:1.45;';
+        note.textContent='Tu pago quedó confirmado y registrado de forma auditable. Tus saldos y compromisos RED reflejan el resultado confirmado en la red.';
+        dialog.appendChild(note);
+
+        const actions=document.createElement('div');
+        actions.className='operation-actions';
+
+        const isTask=window.currentPublication?.category==='request';
+        if(isTask&&recipient&&typeof openRatingModal==='function'){
+            const rateBtn=document.createElement('button');
+            rateBtn.type='button';
+            rateBtn.style.cssText='background:transparent;border:1px solid #38bdf8;color:#38bdf8;min-height:44px;font-weight:700;';
+            rateBtn.textContent='⭐ Calificar a @'+recipient;
+            rateBtn.addEventListener('click',()=>{
+                backdrop.remove();
+                openRatingModal(publicationId,storedUsername,recipient);
+            });
+            actions.appendChild(rateBtn);
+        }
+
+        const doneBtn=document.createElement('button');
+        doneBtn.type='button';
+        doneBtn.style.cssText='min-height:44px;font-weight:700;';
+        doneBtn.textContent='Listo';
+        doneBtn.addEventListener('click',()=>{backdrop.remove();});
+        actions.appendChild(doneBtn);
+
+        dialog.appendChild(actions);
+        backdrop.appendChild(dialog);
+        document.body.appendChild(backdrop);
+        doneBtn.focus();
     }
     function clearRecovery(){
         clearTimeout(recoveryTimer);
+        recoveryAttempt=0;
         const id=sessionStorage.getItem(recoveryKey);
         if(id)sessionStorage.removeItem('winton-marketplace-submitted:'+id);
         recoveryNotice='';
@@ -75,23 +209,25 @@ document.addEventListener('DOMContentLoaded', () => {
         try{
             let result=await operationRequest('/marketplace/'+id);
             if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
+            trackedPaymentId=['pending','confirmed'].includes(result.state)&&/^0x[0-9a-f]{64}$/i.test(result.txHash)?id:null;
+            const savedRecipient=sessionStorage.getItem(recipientKey);
             if(result.authorization){
                 const submitted=sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true';
                 recoveryNotice=submitted&&!result.canRetryAuthorization?'Estamos verificando el envío anterior. Conservamos la referencia del pago. No vuelvas a firmar.':'Puedes revisar el resumen del pago o solicitar la cancelación de la compra.';
-                if(!manual){if(submitted)scheduleRecovery();return false;} // No background signature prompts.
-                const recipient=sessionStorage.getItem(recipientKey);
-                result=await authorizeMarketplace(id,{recipient,quote:result});
+                if(!manual){if(submitted){recoveryAttempt++;scheduleRecovery();}return false;} // No background signature prompts.
+                result=await authorizeMarketplace(id,{recipient:savedRecipient,quote:result});
                 if(!result){
                     if(sessionStorage.getItem('winton-marketplace-submitted:'+id)){
                         recoveryNotice='Comprobando el envío anterior. No vuelvas a firmar.';
+                        recoveryAttempt=0;
                         scheduleRecovery();
                     }
                     return false;
                 }
             }
-            if(result.settled){
+            if(result.settled===true){
                 clearRecovery();
-                showCustomAlert(result.message||'Pago confirmado y registrado con éxito.');
+                showPaymentReceiptModal(result,savedRecipient,id);
                 await initializePage();
                 return false; // A completed payment must never open a new payment summary.
             }
@@ -113,15 +249,17 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             recoveryNotice=result.message||'El pago anterior sigue pendiente de confirmación.';
             if(manual)showCustomAlert(recoveryNotice+' Referencia: '+id);
+            recoveryAttempt++;
             scheduleRecovery();return false;
         }catch(error){
             if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
             recoveryNotice='No pudimos consultar el estado del pago. Conservamos tu referencia y volveremos a consultar.';
             if(manual)showCustomAlert((error.message||'No se pudo consultar el pago.')+' Conservamos su referencia. Puedes volver a consultar; no necesitas enviarlo otra vez.');
-            scheduleRecovery();return false;
+            recoveryAttempt++;
+            scheduleRecovery(error?.retryAfterMs||null);return false;
         }finally{recoveringPayment=false;updatePendingPaymentUI();}
     }
-    setTimeout(()=>recoverPayment(false),800);
+    if(sessionStorage.getItem(recoveryKey))recoveryTimer=setTimeout(()=>recoverPayment(false),800);
     function isVirtualPayment(){return window.currentPublication?.is_booster_task===true || [true,'true'].includes(window.currentPlatformSettings?.pre_launch_mode_enabled);}
     async function payWithConsent(endpoint,body,amount,payee){
         if(preparingPayment||cancellingPurchase)return;
@@ -177,6 +315,16 @@ document.addEventListener('DOMContentLoaded', () => {
         setupPinStatusNotice: document.getElementById('setupPinStatusNotice'),
         setupPinSubmitBtn: document.getElementById('setupPinSubmitBtn')
     };
+
+    // Montar canal SSE de pagos entrantes (prioridad receptor) en detalle de publicación.
+    if (storedUsername && elements.container) {
+        const incomingHost = document.createElement('div');
+        incomingHost.id = 'incoming-payments-host';
+        elements.container.insertBefore(incomingHost, elements.container.firstChild);
+        createRoot(incomingHost).render(
+            React.createElement(IncomingPayments, { onChange: () => { void initializePage(); } })
+        );
+    }
 
     let uploadedEvidenceUrls = [];
     let activePreviewObjectUrls = [];
@@ -729,32 +877,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `<span class="participant-donation-amount">+${formatBalance(p.blue_cost)} BLUE</span>`
                 : '';
 
-            let evidenceHTML = '';
+            let evidenceButtonHTML = '';
             const safeEvidenceUrls = Array.isArray(p.evidence_urls)
                 ? p.evidence_urls.filter(isSafeEvidenceUrl)
                 : [];
             if (safeEvidenceUrls.length > 0) {
                 const encodedUrls = encodeURIComponent(JSON.stringify(safeEvidenceUrls));
-                evidenceHTML = `
-                    <div class="participant-evidence" style="margin-top: 10px;">
-                        <button type="button" class="action-button view-evidence-btn" data-evidence="${encodedUrls}" style="font-size: 0.88rem; min-height: 44px; padding: 8px 14px; touch-action: manipulation;">📷 Ver Evidencias (${safeEvidenceUrls.length})</button>
-                    </div>
-                `;
+                evidenceButtonHTML = `<button type="button" class="action-button view-evidence-btn" data-evidence="${encodedUrls}" style="font-size: 0.88rem; min-height: 44px; padding: 8px 14px; touch-action: manipulation; flex: 1 1 140px;">📷 Ver Evidencias (${safeEvidenceUrls.length})</button>`;
             }
+            const combinedActionsHTML = (actionButtons || evidenceButtonHTML)
+                ? `<div class="participant-actions-row" style="display: flex; flex-wrap: wrap; gap: 8px; width: 100%; margin-top: 10px;">${actionButtons}${evidenceButtonHTML}</div>`
+                : '';
 
             return `
-                <li class="participant-item ${p.form_responses ? 'has-responses' : ''}">
-                    <div class="participant-info">
-                        <strong>${participantNameHTML}</strong>
-                        <span class="rating-display">${ratingHTML}</span>
-                        ${donationAmountHTML}
-                        ${acceptedAtHTML}
+                <li class="participant-item ${p.form_responses ? 'has-responses' : ''}" style="flex-direction: column; align-items: stretch; gap: 6px;">
+                    <div class="participant-header-row" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; width: 100%;">
+                        <div class="participant-info" style="min-width: 0; flex: 1 1 160px;">
+                            <strong>${participantNameHTML}</strong>
+                            <span class="rating-display">${ratingHTML}</span>
+                            ${donationAmountHTML}
+                            ${acceptedAtHTML}
+                        </div>
+                        <div class="participant-status" style="flex-shrink: 0;">
+                            <span class="status-badge ${p.status}">${statusText}</span>
+                        </div>
                     </div>
-                    <div class="participant-status">
-                        <span class="status-badge ${p.status}">${statusText}</span>
-                        ${actionButtons}
-                    </div>
-                    ${evidenceHTML}
+                    ${combinedActionsHTML}
                     ${formResponsesHTML}
                 </li>
             `;
@@ -908,7 +1056,13 @@ document.addEventListener('DOMContentLoaded', () => {
                         messageHTML = `<p class="action-message status-pending">Has marcado la tarea como ${action}. Esperando confirmación final del autor.</p>`;
                         break;
                     case 'confirmed_paid':
-                        if(pub.is_sell_post)messageHTML='<p class="status-accepted" role="status">Pago completado. Tu compra quedó registrada.</p>';
+                        if(pub.is_sell_post){
+                            messageHTML='<p class="status-accepted" role="status">Pago completado. Tu compra quedó registrada.</p>';
+                        }else{
+                            const paidAmt=pub.blue_cost!=null?escapeHtml(String(pub.blue_cost)):'';
+                            const paidFrom=pub.author_username?' de @'+escapeHtml(String(pub.author_username)):'';
+                            messageHTML='<div class="status-accepted payment-received-card" role="status" style="text-align:left;padding:14px 16px;border-radius:12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);"><strong>✅ ¡Cobro confirmado!</strong>'+(paidAmt?'<div style="margin-top:6px;font-size:1.05rem;font-weight:700;color:#56efc0;">+'+paidAmt+' BLUE'+paidFrom+'</div>':'')+'<p style="margin:6px 0 0;font-size:0.88rem;color:#e2e8f0;line-height:1.45;">Tu pago quedó confirmado y registrado en tu cuenta. La disponibilidad para retiro o uso interno sigue las reglas vigentes de tu operación.</p></div>';
+                        }
                         if (pub.acceptance_eligibility?.allowed === true) {
                             acceptButtonHTML = `<button class="action-button accept" data-action="accept">${verb} de nuevo</button>`;
                         } else if (pub.acceptance_eligibility?.message) {
@@ -1630,7 +1784,16 @@ Puedes ver los detalles aquí:`;
                 return {...result,pending:true};
             }
             if(result.code==='PAYMENT_SETTLED'){
-                clearRecovery();showCustomAlert(result.message);await initializePage();return {success:true};
+                const settledRecipient=sessionStorage.getItem(recipientKey)||body?.workerUsername||window.currentPublication?.author_username||null;
+                const settledOpId=result.operationId||sessionStorage.getItem(recoveryKey)||'';
+                if(result.settled!==true){
+                    if(!settledOpId){showCustomAlert('Consulta el historial para comprobar el pago antes de repetirlo.');return null;}
+                    sessionStorage.setItem(recoveryKey,settledOpId);
+                    if(settledRecipient)sessionStorage.setItem(recipientKey,settledRecipient);
+                    await recoverPayment(false);
+                    return {pending:true};
+                }
+                clearRecovery();showPaymentReceiptModal(result,settledRecipient,settledOpId);await initializePage();return {success:true};
             }
             if (!response.ok) {
                 // [SEGURIDAD FINTECH] Interceptar sesión expirada (401)

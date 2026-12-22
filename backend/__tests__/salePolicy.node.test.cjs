@@ -35,7 +35,7 @@ test('La primera propuesta usa el operador de Demo y una reserva verificada. Nun
         'function member(address) view returns(bool)','function configured() view returns(bool)','function paused() view returns(bool)',
         'function pending() view returns(address,uint16,uint16,uint48,address,uint16,uint16,bool)',
         'function proposeTermPolicy(address,uint16,uint16,uint16,uint16,address,bool)']);
-    const provider={getCode:async a=>a===addr(1)?'0x01':'0x02',call:async tx=>{
+    const provider={getBlock:async()=>({timestamp:1800000000,number:100}),getCode:async a=>a===addr(1)?'0x01':'0x02',call:async tx=>{
         const {name}=abi.parseTransaction(tx);
         if(name==='configured')return abi.encodeFunctionResult(name,[!!manifest.reserveCouncil]);
         if(name==='paused')return abi.encodeFunctionResult(name,[true]);

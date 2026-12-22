@@ -4,8 +4,18 @@ import {formatUnits,TypedDataEncoder} from 'ethers';
 import {operationRequest} from '../modules/pinOperations.js';
 import {signMarketplace} from '../modules/recoverableAccount.js';
 import './OperationAuthorization.css';
+
+// Sondeo progresivo acotado SOLO tras envío registrado (2s -> 3s -> 4s -> 6s -> 10s) con dispersión aleatoria.
+const POLL_SCHEDULE_MS=[2000,3000,4000,6000,10000];
+function nextPollDelay(attempt,retryAfterMs){
+  if(Number.isFinite(retryAfterMs)&&retryAfterMs>0)return retryAfterMs;
+  const base=POLL_SCHEDULE_MS[Math.min(attempt,POLL_SCHEDULE_MS.length-1)];
+  const jitter=Math.round(base*(Math.random()*0.3-0.15));
+  return Math.max(1000,base+jitter);
+}
+
 function Dialog({id,quote,onClose,recipient}) {
-  const [busy,setBusy]=useState(false),[message,setMessage]=useState(()=>sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true'?'Estamos consultando la operación que ya autorizaste. No necesitas volver a firmar.':'Revisa el pago antes de confirmarlo en tu dispositivo.');
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState(()=>sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true'?'Estamos comprobando el estado sin repetir el envío.':'Revisa el pago antes de confirmarlo en tu dispositivo.');
   const a=quote.authorization?.message;
   const inFlight=useRef(false);
   const closed=useRef(false);
@@ -16,31 +26,57 @@ function Dialog({id,quote,onClose,recipient}) {
   const [retryAvailable,setRetryAvailable]=useState(()=>checkOnly&&mayRetry(quote));
   const [reviewingRetry,setReviewingRetry]=useState(false);
   const [phase,setPhase]=useState(()=>sessionStorage.getItem(submittedKey)==='true'?'pending':'review');
-  const terminal=result=>result.settled||result.state==='failed'||result.state==='conflict'||result.state==='abandoned'||(result.state==='expired'&&result.canRenew===true);
+  const [registered,setRegistered]=useState(false);
+  const [executed,setExecuted]=useState(false);
+  const terminal=result=>result.settled===true||result.state==='failed'||result.state==='conflict'||result.state==='abandoned'||(result.state==='expired'&&result.canRenew===true);
   function present(result){
     if(closed.current)return;
     if(terminal(result)){close(result);return;}
+    const tracked=['pending','confirmed'].includes(result.state)&&/^0x[0-9a-f]{64}$/i.test(result.txHash);
+    setRegistered(tracked);
+    setExecuted(tracked&&result.state==='confirmed');
     setRetryAvailable(mayRetry(result));
     setPhase('pending');
     setMessage(result.authorization
       ? mayRetry(result)?'El servidor confirma que no hay un envío registrado. Puedes revisar el mismo pago o cerrar para solicitar la cancelación.':'Verificando si la autorización llegó al servidor. No vuelvas a firmar.'
-      : result.message||'El pago sigue pendiente. Consultamos su estado sin volver a enviarlo.');
+      : 'Estamos comprobando el pago. Puedes cerrar esta ventana. No repitas el envío.');
   }
   useEffect(()=>{
     if(!checkOnly)return;
-    let cancelled=false,timer;
-    const poll=async()=>{
-      if(!inFlight.current&&!document.hidden&&!closed.current){
-        inFlight.current=true;setBusy(true);setPhase('checking');
-        try{const result=await operationRequest('/marketplace/'+id);if(!cancelled)present(result);}
-        catch{if(!cancelled){setRetryAvailable(false);setMessage('No pudimos actualizar el estado. Conservamos el pago y volveremos a consultar.');}}
-        finally{inFlight.current=false;if(!cancelled)setBusy(false);}
-      }
-      if(!cancelled)timer=setTimeout(poll,10000);
+    let cancelled=false,timer,attempt=0;
+    const schedule=(retryAfterMs=null)=>{
+      clearTimeout(timer);
+      if(cancelled||closed.current)return;
+      timer=setTimeout(poll,registered?nextPollDelay(attempt,retryAfterMs):Math.max(10000,retryAfterMs||0));
     };
-    timer=setTimeout(poll,10000);
-    return ()=>{cancelled=true;clearTimeout(timer);};
-  },[checkOnly,id]);
+    const poll=async()=>{
+      if(cancelled||closed.current)return;
+      if(document.hidden){return;}
+      let retryAfterMs=null;
+      if(!inFlight.current){
+        inFlight.current=true;setBusy(true);setPhase('checking');
+        try{
+          const result=await operationRequest('/marketplace/'+id);
+          attempt++;
+          if(!cancelled)present(result);
+        }catch(err){
+          attempt++;
+          retryAfterMs=err?.retryAfterMs||null;
+          if(!cancelled){setRetryAvailable(false);setMessage('No pudimos actualizar el estado. Conservamos el pago y volveremos a consultar.');}
+        }finally{inFlight.current=false;if(!cancelled)setBusy(false);}
+      }
+      schedule(retryAfterMs);
+    };
+    const onVisibility=()=>{
+      if(!document.hidden&&!cancelled&&!closed.current&&!inFlight.current){
+        clearTimeout(timer);
+        void poll();
+      }
+    };
+    document.addEventListener('visibilitychange',onVisibility);
+    schedule();
+    return ()=>{cancelled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',onVisibility);};
+  },[checkOnly,id,registered]);
   async function confirm(){
     if(inFlight.current)return;
     inFlight.current=true;setBusy(true);
@@ -61,9 +97,10 @@ function Dialog({id,quote,onClose,recipient}) {
       try {
         signature=await Promise.race([signMarketplace(fresh.authorization),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('No se completó la firma a tiempo. No enviamos este intento de pago. Cierra la ventana de seguridad del dispositivo antes de reintentar.')),90000);})]);
       } finally {clearTimeout(timer);}
+      if(closed.current)return;
       sessionStorage.setItem(submittedKey,'true');
       submitting=true;setCheckOnly(true);setRetryAvailable(false);setPhase('sending');
-      setMessage('Firma recibida. Enviando la autorización y comprobando el resultado…');
+      setMessage('Autorización recibida. Enviando el pago y comprobando el resultado…');
       const result=await operationRequest('/marketplace/'+id+'/authorize',{signature});
       present(result);
     }catch(e){
@@ -72,10 +109,10 @@ function Dialog({id,quote,onClose,recipient}) {
       else setMessage(e.message||'No se pudo completar la autorización.');
     }finally{inFlight.current=false;if(!closed.current){setBusy(false);setPhase('idle');}}
   }
-  return <div className="operation-backdrop"><section className="operation-dialog" role="dialog" aria-modal="true" aria-labelledby="marketplace-sign-title">
+  return <div className="operation-backdrop"><section className="operation-dialog" role="dialog" aria-modal="true" aria-labelledby="marketplace-sign-title" data-priority="signature">
     <div style={{display:'flex',alignItems:'center',gap:'10px',marginBottom:'12px'}}>
       <span style={{fontSize:'1.5rem'}}>{checkOnly?'⏳':'🔐'}</span>
-      <h2 id="marketplace-sign-title" style={{margin:0,fontSize:'1.3rem'}}>{checkOnly?'Procesando confirmación':'Confirmar pago'}</h2>
+      <h2 id="marketplace-sign-title" style={{margin:0,fontSize:'1.3rem'}}>{checkOnly?(executed?'Pago enviado · En verificación':'Comprobando el pago'):'Confirmar pago'}</h2>
     </div>
     {recipient&&<p>Destinatario: @{recipient}</p>}
     <ol aria-label="Etapas del pago" style={{fontSize:'0.9rem',lineHeight:1.6,paddingLeft:'22px'}}>
@@ -83,7 +120,7 @@ function Dialog({id,quote,onClose,recipient}) {
       <li aria-current={phase==='signing'?'step':undefined}>Autoriza con tu dispositivo</li>
       <li aria-current={checkOnly?'step':undefined}>Espera la confirmación del pago</li>
     </ol>
-    {checkOnly&&<p role="status">Consultamos el estado automáticamente. Cerrar esta ventana conserva la referencia del pago. Puedes consultarla sin repetir la firma.</p>}
+    {checkOnly&&<p role="status">Consultamos el estado automáticamente. Cerrar esta ventana no cancela ni reenvía el pago; te avisaremos al confirmarse. No repitas el pago.</p>}
     {a&&<div style={{background:'rgba(255,255,255,0.05)',padding:'12px 14px',borderRadius:'10px',marginBottom:'14px',border:'1px solid rgba(255,255,255,0.08)'}}>
       <p style={{margin:'4px 0'}}><strong>Importe:</strong> {formatUnits(a.amount,6)} BLUE</p>
       <p style={{margin:'4px 0'}}><strong>Comisión:</strong> {formatUnits(BigInt(a.amount)*BigInt(a.feeBps)/10000n,6)} BLUE</p>
@@ -117,9 +154,9 @@ function Dialog({id,quote,onClose,recipient}) {
       setReviewingRetry(true);setCheckOnly(false);setPhase('review');
       setMessage('Revisa el mismo importe y destinatario. Solo se pedirá otra firma si el servidor sigue sin registrar un envío.');
     }}>Revisar pago sin enviar</button>}
-    <div style={{display:'flex',gap:'10px',justifyContent:'flex-end'}}>
-      <button disabled={busy&&!checkOnly} onClick={()=>close(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1'}}>Cerrar</button>
-      <button disabled={busy||(!a&&!checkOnly)} onClick={confirm}>{busy?(phase==='signing'?'Esperando tu dispositivo…':phase==='sending'?'Enviando autorización…':'Consultando pago…'):checkOnly?'Consultar estado del pago':'Confirmar con mi dispositivo'}</button>
+    <div style={{display:'flex',gap:'10px',justifyContent:'flex-end',flexWrap:'wrap'}}>
+      <button disabled={busy&&!checkOnly&&phase!=='signing'} onClick={()=>close(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1',minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:'pointer'}}>Cerrar</button>
+      <button disabled={busy||(!a&&!checkOnly)} onClick={confirm} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:'pointer'}}>{busy?(phase==='signing'?'Esperando tu dispositivo…':phase==='sending'?'Enviando autorización…':'Consultando pago…'):checkOnly?'Consultar estado del pago':'Confirmar con mi dispositivo'}</button>
     </div>
   </section></div>;
 }

@@ -48,7 +48,7 @@ async function run(n){
                         if(!frame.startsWith('data: ')||frame==='data: []')continue;
                         try{
                             const data=JSON.parse(frame.slice(6));
-                            assert.deepEqual(data,[{id,amount:'2.0',settled:false}]);
+                            assert.deepEqual(data,[{id,kind:'marketplace',publicationId:null,payer:null,concept:null,amount:'2.0',settled:false}]);
                             times.push(performance.now()-start);
                             resolve();
                         }catch(e){reject(e);}

@@ -198,7 +198,9 @@ class MarketplacePayments {
       throw error((reason||'El contrato rechazó la simulación de este pago.')+' No se envió este intento.',409);
      }
      const step=await safeExecution.sponsoredStep(this.journalPool,this.rpc,this.config.chainId,userId,fresh,call);
-     await client.query('COMMIT');return [step];
+     await client.query('COMMIT');
+     console.info('[payment-trace]',{phase:'authorized',ref:String(operationId).slice(0,8),kind:'marketplace'});
+     return [step];
     }catch(e){await client.query('ROLLBACK');throw e;}
    });
   });
@@ -231,7 +233,7 @@ class MarketplacePayments {
      if(!check.rowCount)return waiting;
      if(expired)return expiredPayment(row);
      if(blocker)return {...waiting,code:blocker.code,message:blocker.message};
-     return {...publicResult(row),authorization:v6.paymentRequest(this.config.contracts,row.payload.authorization),canRetryAuthorization:true,success:false,settled:false,message:'Revisa y autoriza el pago V6 en tu dispositivo.'};
+     return {...publicResult(row),authorization:v6.paymentRequest(this.config.contracts,row.payload.authorization),canRetryAuthorization:true,success:false,settled:false,message:'Revisa y autoriza el pago en tu dispositivo.'};
     });
    }catch(err){if(err.code==='SIGNER_LOCK_BUSY')return waiting;throw err;}
   }
@@ -240,7 +242,51 @@ class MarketplacePayments {
    if(canRenewUnsentPayment(row,block?.timestamp,settled))return expiredPayment(row);
   }
   if(row.state==='prepared'&&row.payload.authorization)await assertTreasuryReady(new Contract(row.payload.core,abi,this.rpc),row.payload.authorization.amount,row.payload.authorization.feeBps);
-  return {...publicResult(row),authorization:row.state==='prepared'?{domain:{name:'WintonCore',version:'5',chainId:this.config.chainId,verifyingContract:row.payload.core},types:mixedTypes,primaryType:'MixedPayment',message:row.payload.authorization}:null,success:settled,settled,message:settled?'Pago confirmado y registrado.':row.state==='failed'?'El contrato rechazó este intento. Puedes abrir el resumen y autorizar otro intento en tu dispositivo.':row.state==='conflict'?'El pago necesita revisión. Conserva esta referencia; no se enviará un pago nuevo automáticamente.':'Pago registrado. Puedes cerrar esta ventana mientras verificamos el resultado. No repitas el pago.'};
+  // Cuando el pago ya está liquidado (settled === true), construir el comprobante con datos reales confirmados.
+  let receiptSummary=null;
+  if(settled){
+   const a=row.payload?.authorization||{};
+   const amountUnits=a.amount!==undefined?BigInt(a.amount):parseUnits(String(row.payload?.amount||'0'),6);
+   const feeUnits=a.feeBps!==undefined?(amountUnits*BigInt(a.feeBps)/10000n):0n;
+   const totalUnits=amountUnits+feeUnits;
+   const blueUsedUnits=a.blueAmount!==undefined?BigInt(a.blueAmount):0n;
+   const redAssumedUnits=a.redAmount!==undefined?BigInt(a.redAmount):totalUnits;
+   const durationDays=a.duration!==undefined&&Number.isFinite(Number(a.duration))?Math.round(Number(a.duration)/86400):null;
+   let concept=null,amortizedBlue=null,settledAt=null,txHash=row.steps?.[0]?.hash||null;
+   try{
+    const detail=await this.journalPool.query(
+     `SELECT s.tx_hash,s.applied_at,p.title,
+             COALESCE((SELECT SUM(ABS(t.blue_change)) FROM transactions t WHERE t.user_id=$2 AND t.type='amortization' AND t.tx_hash=s.tx_hash),0)::text AS amortized_blue
+      FROM marketplace_payment_settlements s
+      LEFT JOIN publications p ON p.id=NULLIF($3,'')::integer
+      WHERE s.operation_id=$1 LIMIT 1`,
+     [row.id,userId,String(row.payload?.publicationId||'')]
+    );
+    const d=detail.rows?.[0];
+    if(d){
+     if(d.title)concept=d.title;
+     if(d.tx_hash)txHash=d.tx_hash;
+     if(d.applied_at)settledAt=new Date(d.applied_at).toISOString();
+     if(d.amortized_blue)amortizedBlue=d.amortized_blue;
+    }
+   }catch{console.warn('[payment-trace]',{phase:'receipt_details_unavailable',ref:String(row.id).slice(0,8)});}
+   receiptSummary={
+    reference:row.id,
+    txHash,
+    concept,
+    recipient:row.payload?.payee||null,
+    category:row.payload?.category||null,
+    amount:formatUnits(amountUnits,6),
+    fee:formatUnits(feeUnits,6),
+    total:formatUnits(totalUnits,6),
+    blueUsed:formatUnits(blueUsedUnits,6),
+    redAssumed:formatUnits(redAssumedUnits,6),
+    durationDays,
+    amortizedBlue,
+    settledAt
+   };
+  }
+  return {...publicResult(row),...(receiptSummary?{receipt:receiptSummary}:{}),authorization:row.state==='prepared'?{domain:{name:'WintonCore',version:'5',chainId:this.config.chainId,verifyingContract:row.payload.core},types:mixedTypes,primaryType:'MixedPayment',message:row.payload.authorization}:null,success:settled,settled,message:settled?'Pago confirmado y registrado.':row.state==='failed'?'El contrato rechazó este intento. Puedes abrir el resumen y autorizar otro intento en tu dispositivo.':row.state==='conflict'?'El pago necesita revisión. Conserva esta referencia; no se enviará un pago nuevo automáticamente.':'Pago registrado. Puedes cerrar esta ventana mientras verificamos el resultado. No repitas el pago.'};
  }
  async close(){if(!this.options.journalPool)await this.journalPool.end();}
  async settle(operationId) {
@@ -315,7 +361,10 @@ class MarketplacePayments {
     }
     for(const username of [p.payer,p.payee])await client.query('INSERT INTO notifications(recipient_username,message) VALUES($1,$2)',[username,'Pago de «'+publication.title+'» confirmado en blockchain. Referencia: '+receipt.hash]);
     await client.query('INSERT INTO marketplace_payment_settlements(operation_id,payment_key,tx_hash) VALUES($1,$2,$3)',[row.id,p.paymentKey||row.request_key,receipt.hash]);
-    await client.query('COMMIT');return true;
+    await client.query('COMMIT');
+    const queueAgeMs=row.created_at?Math.max(0,Date.now()-new Date(row.created_at).getTime()):null;
+    console.info('[payment-trace]',{phase:'settled',ref:String(row.id).slice(0,8),kind:'marketplace',queueAgeMs});
+    return true;
    } catch(err){await client.query('ROLLBACK');throw err;}
   });
  }

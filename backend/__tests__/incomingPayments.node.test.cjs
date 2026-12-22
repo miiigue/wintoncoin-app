@@ -78,14 +78,16 @@ test('PostgreSQL real aislado: filtra el destinatario y excluye pagos ya concili
     await db.connect();
     try{
         assert.match((await db.query('SHOW data_directory')).rows[0].data_directory.replaceAll('\\','/'),/\/pg-queue-136$/);
-        await db.query(`CREATE TEMP TABLE users(id int,account_status text,web3_wallet_address text);
+        await db.query(`CREATE TEMP TABLE users(id int,account_status text,web3_wallet_address text,username text);
+            CREATE TEMP TABLE publications(id bigint,title text);
             CREATE TEMP TABLE chain_operations(id uuid,chain_id text,kind text,state text,steps jsonb,payload jsonb,created_at timestamptz);
-            CREATE TEMP TABLE term_sale_acceptances(acceptance_id bigint,seller_id int,digest text,state text,agreement jsonb,closed_at timestamptz,tx_hash text);
+            CREATE TEMP TABLE term_sale_acceptances(acceptance_id bigint,seller_id bigint,buyer_id bigint,publication_id bigint,digest text,state text,agreement jsonb,closed_at timestamptz,tx_hash text);
             CREATE TEMP TABLE marketplace_payment_settlements(operation_id uuid,applied_at timestamptz,tx_hash text);`);
         await require('../migrations/147_incoming_payments').up(db);
-        await db.query("INSERT INTO users VALUES (1,'active',$1)",[payee]);
+        await db.query("INSERT INTO users VALUES (1,'active',$1,'seller'),(2,'active',$2,'buyer')",[payee,payer]);
+        await db.query("INSERT INTO publications VALUES (7,'Car wash')");
         await db.query(`INSERT INTO chain_operations SELECT gen_random_uuid(),'11155420','marketplace','pending',$1,$2,now() FROM generate_series(1,1000)`,
-            [JSON.stringify([{hash}]),{payeeId:1,fingerprint:hash,authorization:row.authorization}]);
+            [JSON.stringify([{hash}]),{payeeId:1,payerId:2,publicationId:7,fingerprint:hash,authorization:row.authorization}]);
         const {query}=require('../src/services/incomingPayments');
         const read=async id=>{
             const all=[];
@@ -97,11 +99,25 @@ test('PostgreSQL real aislado: filtra el destinatario y excluye pagos ya concili
             }
         };
         assert.equal((await read(2)).length,0);
-        assert.equal((await read(1)).length,1000);
+        const pending=await read(1);
+        assert.equal(pending.length,1000);
+        assert.equal(new Set(pending.map(p=>p.id)).size,1000);
+        assert.ok(pending.every(p=>p.payer_username==='buyer'&&p.concept==='Car wash'&&p.settled===false));
         await db.query('INSERT INTO marketplace_payment_settlements SELECT id, now(), $1 FROM chain_operations',[hash]);
         assert.equal((await read(1))[0].settled,true);
         await db.query("UPDATE marketplace_payment_settlements SET applied_at=now()-interval '1 minute'");
         assert.equal((await read(1)).length,0);
+        await db.query("INSERT INTO term_sale_acceptances VALUES (10,1,2,7,$1,'submitted','{}',null,null)",[hash]);
+        await db.query("INSERT INTO chain_operations VALUES (gen_random_uuid(),'11155420','sale','pending',$1,$2,now())",
+            [JSON.stringify([{hash}]),{acceptanceId:10,digest:hash,fingerprint:hash}]);
+        const [sale]=await read(1);
+        assert.equal(sale.publication_id,'7');
+        assert.equal(sale.concept,'Car wash');
+        assert.equal(sale.payer_username,'buyer');
+        assert.equal(sale.settled,false);
+        assert.equal((await read(2)).length,0);
+        await db.query("UPDATE term_sale_acceptances SET state='confirmed',closed_at=now(),tx_hash=$1",[hash]);
+        assert.equal((await read(1))[0].settled,true);
     }finally{await db.end();}
 });
 test('canal RPC de avisos agrupa lecturas y rechaza escrituras sin transporte',async()=>{

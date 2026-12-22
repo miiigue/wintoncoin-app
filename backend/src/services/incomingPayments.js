@@ -4,6 +4,7 @@ const {formatUnits,getAddress,isHexString}=require('ethers');
 const payments=require('./marketplacePaymentV6');
 const {abi}=require('./termSaleV61');
 const demo=()=>process.env.IS_DEMO_ENV==='true' && process.env.WINTON_ENVIRONMENT_ID==='demo';
+
 function amountFor(row,receipt,contracts){
     if(!receipt || receipt.status!==1 || receipt.hash!==row.hash ||
         !isHexString(receipt.blockHash,32) || !Number.isSafeInteger(receipt.blockNumber))return null;
@@ -27,13 +28,18 @@ function amountFor(row,receipt,contracts){
 }
 
 const query=`SELECT o.created_at::text AS cursor_time,o.id,o.kind,o.steps->0->>'hash' AS hash,o.payload->'authorization' AS authorization,
-    (s.operation_id IS NOT NULL OR a.state='confirmed') AS settled,
-    u.id AS recipient,u.web3_wallet_address AS wallet,a.agreement->'quote' AS quote,a.digest
+    CASE WHEN o.kind='sale' THEN a.publication_id::text ELSE o.payload->>'publicationId' END AS publication_id,
+    (s.operation_id IS NOT NULL OR a.state IS NOT DISTINCT FROM 'confirmed') AS settled,
+    u.id AS recipient,u.web3_wallet_address AS wallet,a.agreement->'quote' AS quote,a.digest,
+    payer.username AS payer_username,
+    pub.title AS concept
     FROM chain_operations o
     LEFT JOIN term_sale_acceptances a ON o.kind='sale' AND a.acceptance_id=(o.payload->>'acceptanceId')::bigint
         AND a.digest=o.payload->>'digest' AND a.state IN ('prepared','submitted','confirmed')
     LEFT JOIN marketplace_payment_settlements s ON o.kind='marketplace' AND s.operation_id=o.id
     JOIN users u ON u.id=CASE WHEN o.kind='sale' THEN a.seller_id ELSE (o.payload->>'payeeId')::integer END
+    LEFT JOIN users payer ON payer.id=CASE WHEN o.kind='sale' THEN a.buyer_id ELSE (o.payload->>'payerId')::integer END
+    LEFT JOIN publications pub ON pub.id=CASE WHEN o.kind='sale' THEN a.publication_id ELSE NULLIF(o.payload->>'publicationId','')::integer END
     WHERE o.chain_id='11155420' AND o.kind IN ('marketplace','sale') AND o.state IN ('pending','confirmed')
     AND o.payload->>'fingerprint'=$1 AND u.id=ANY($2::int[]) AND u.account_status='active'
     AND jsonb_array_length(o.steps)=1 AND (s.operation_id IS NULL OR
@@ -119,7 +125,16 @@ function createFeed({pool,rpc,config}){
                             if(cache.size<5000)cache.set(row.hash,receipt);
                             if(!views.has(key))views.set(key,[]);
                             const items=views.get(key);
-                            items.push({id:row.id,amount,settled:row.settled===true});
+                            // Explicit allowlist for the authenticated recipient.
+                            items.push({
+                                id:row.id,
+                                kind:row.kind||'marketplace',
+                                publicationId:row.publication_id||null,
+                                amount,
+                                payer:row.payer_username||null,
+                                concept:row.concept||null,
+                                settled:row.settled===true
+                            });
                             if(items.length===1)publish(key,items,true);
                         }catch{errors++;}
                     }
@@ -130,9 +145,9 @@ function createFeed({pool,rpc,config}){
             for(const hash of cache.keys())if(!active.has(hash))cache.delete(hash);
             for(const key of users)publish(key,views.get(key)||[]);
             const durationMs=Date.now()-started;
-            if(errors||durationMs>3000)console.warn('[incoming-payments]',{errors,durationMs,connections,pages});
+            if(errors||durationMs>3000)console.warn('[incoming-payments]',{errors,durationMs,connections,pages,active:active.size});
             running=false;
-            if(connections)timer=setTimeout(tick,errors?5000:2000);
+            if(connections)timer=setTimeout(tick,errors?5000:1500);
             else cache.clear();
         }
     }
