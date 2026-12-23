@@ -14,6 +14,62 @@ function nextPollDelay(attempt,retryAfterMs){
   return Math.max(1000,base+jitter);
 }
 
+function SponsorshipInfo({onDismiss}) {
+  const dialog=useRef(null);
+  const dismissButton=useRef(null);
+  React.useLayoutEffect(()=>{
+    const node=dialog.current;
+    const trigger=document.activeElement;
+    const heading=node.closest('section')?.querySelector('h2');
+    node.showModal();
+    dismissButton.current.focus({preventScroll:true});
+    return ()=>{
+      node.close();
+      if(trigger?.isConnected&&trigger!==document.body&&!trigger.disabled){
+        trigger.focus({preventScroll:true});
+      }else if(heading?.isConnected){
+        heading.tabIndex=-1;
+        heading.focus();
+      }
+    };
+  },[]);
+  return <dialog ref={dialog} className="operation-dialog" aria-modal="true"
+    aria-labelledby="sponsor-info-title" aria-describedby="sponsor-info-description"
+    style={{width:'min(420px, calc(100vw - 32px))',margin:'auto',overscrollBehavior:'contain'}}
+    onCancel={event=>{event.preventDefault();onDismiss();}}
+    onKeyDown={event=>{
+      // Entendido es el único control. El pago permanece inactivo detrás del diálogo.
+      if(event.key==='Tab'){event.preventDefault();dismissButton.current.focus();}
+      if(event.key==='Escape')event.stopPropagation();
+    }}>
+    <h3 id="sponsor-info-title" style={{margin:'0 0 10px',fontSize:'1.12rem'}}>¿Qué son las transacciones patrocinadas?</h3>
+    <div id="sponsor-info-description" style={{fontSize:'0.92rem',color:'#e2e8f0'}}>
+      <p>Cuando hay cupo, WintonCoin cubre el costo de enviar tu pago a la red. La comisión de la plataforma se cobra por separado.</p>
+      <p>Hay un límite diario por persona y un presupuesto compartido. Si se agota tu cupo o el presupuesto, podrás volver a intentarlo cuando haya disponibilidad.</p>
+    </div>
+    <div className="operation-actions">
+      <button ref={dismissButton} type="button" onClick={onDismiss} style={{minHeight:'44px',fontWeight:700}}>Entendido</button>
+    </div>
+  </dialog>;
+}
+
+// El servidor vuelve a reservar y verificar el presupuesto al recibir la firma.
+// No asumir disponibilidad a partir de respuestas parciales o contradictorias.
+async function readQuota(){
+  try {
+    const data=await operationRequest('/sponsorship-quota');
+    if(data?.success!==true||typeof data.enabled!=='boolean')return null;
+    if(!data.enabled)return {enabled:false};
+    const {limit,used,remaining,globalExhausted}=data;
+    if(typeof globalExhausted!=='boolean'||![limit,used,remaining].every(Number.isSafeInteger)
+      ||limit<1||used<0||remaining!==(globalExhausted?0:Math.max(0,limit-used)))return null;
+    return data;
+  }catch{return null;}
+}
+function hasQuota(data){
+  return data?.enabled===true&&!data.globalExhausted&&data.remaining>0;
+}
+
 function Dialog({id,quote,onClose,recipient}) {
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(()=>sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true'?'Estamos comprobando el estado sin repetir el envío.':'Revisa el pago antes de confirmarlo en tu dispositivo.');
   const a=quote.authorization?.message;
@@ -27,13 +83,30 @@ function Dialog({id,quote,onClose,recipient}) {
   const [reviewingRetry,setReviewingRetry]=useState(false);
   const [phase,setPhase]=useState(()=>sessionStorage.getItem(submittedKey)==='true'?'pending':'review');
   const [quota,setQuota]=useState(null);
+  const [showSponsorInfo,setShowSponsorInfo]=useState(false);
+  const [loadingQuota,setLoadingQuota]=useState(!checkOnly);
+  const quotaInFlight=useRef(false);
+  async function refreshQuota(){
+    if(checkOnly||closed.current||inFlight.current||quotaInFlight.current||document.hidden)return;
+    quotaInFlight.current=true;
+    setLoadingQuota(true);
+    const data=await readQuota();
+    quotaInFlight.current=false;
+    if(!closed.current){
+      setQuota(data);
+      setLoadingQuota(false);
+    }
+  }
   useEffect(()=>{
-    let cancelled=false;
-    operationRequest('/sponsorship-quota')
-      .then(data=>{if(!cancelled&&data?.success&&typeof data.limit==='number')setQuota(data);})
-      .catch(()=>{/* Si no responde la cuota, no bloqueamos el resumen */});
-    return ()=>{cancelled=true;};
-  },[]);
+    if(checkOnly)return;
+    void refreshQuota();
+    const timer=setInterval(refreshQuota,30000);
+    document.addEventListener('visibilitychange',refreshQuota);
+    return ()=>{
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',refreshQuota);
+    };
+  },[checkOnly]);
   const [registered,setRegistered]=useState(false);
   const [executed,setExecuted]=useState(false);
   const terminal=result=>result.settled===true||result.state==='failed'||result.state==='conflict'||result.state==='abandoned'||(result.state==='expired'&&result.canRenew===true);
@@ -86,16 +159,24 @@ function Dialog({id,quote,onClose,recipient}) {
     return ()=>{cancelled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',onVisibility);};
   },[checkOnly,id,registered]);
   async function confirm(){
-    if(inFlight.current)return;
+    if(inFlight.current||showSponsorInfo||noSponsorship||(!checkOnly&&quotaInFlight.current))return;
     inFlight.current=true;setBusy(true);
     let submitting=false;
     try {
       setPhase('checking');setMessage('Consultando el estado de este pago…');
-      const fresh=await operationRequest('/marketplace/'+id);
+      const [fresh,available]=await Promise.all([
+        operationRequest('/marketplace/'+id),
+        checkOnly?null:readQuota()
+      ]);
       if(closed.current)return;
       if(terminal(fresh)){present(fresh);return;}
       if(checkOnly||!fresh.authorization||(reviewingRetry&&!mayRetry(fresh))){
         setCheckOnly(true);present(fresh);return;
+      }
+      setQuota(available);
+      if(!hasQuota(available)||document.hidden){
+        setMessage('No se solicitó tu firma. Revisa el cupo antes de confirmar.');
+        return;
       }
       const digest=x=>TypedDataEncoder.hash(x.domain,x.types,x.message);
       if(digest(fresh.authorization)!==digest(quote.authorization))throw new Error('El pago cambió. Cierra y abre nuevamente el resumen.');
@@ -117,35 +198,59 @@ function Dialog({id,quote,onClose,recipient}) {
       else setMessage(e.message||'No se pudo completar la autorización.');
     }finally{inFlight.current=false;if(!closed.current){setBusy(false);setPhase('idle');}}
   }
+  const noSponsorship=!checkOnly&&(loadingQuota||!hasQuota(quota));
   return <div className="operation-backdrop"><section className="operation-dialog" role="dialog" aria-modal="true" aria-labelledby="marketplace-sign-title" data-priority="signature">
     <div style={{display:'flex',alignItems:'center',gap:'10px',marginBottom:'12px'}}>
       <span style={{fontSize:'1.5rem'}}>{checkOnly?'⏳':'🔐'}</span>
       <h2 id="marketplace-sign-title" style={{margin:0,fontSize:'1.3rem'}}>{checkOnly?(executed?'Pago enviado · En verificación':'Comprobando el pago'):'Confirmar pago'}</h2>
     </div>
-    {recipient&&<p>Destinatario: @{recipient}</p>}
-    <ol aria-label="Etapas del pago" style={{fontSize:'0.9rem',lineHeight:1.6,paddingLeft:'22px'}}>
-      <li>Revisa el importe y la comisión</li>
-      <li aria-current={phase==='signing'?'step':undefined}>Autoriza con tu dispositivo</li>
-      <li aria-current={checkOnly?'step':undefined}>Espera la confirmación del pago</li>
-    </ol>
-    {checkOnly&&<p role="status">Consultamos el estado automáticamente. Cerrar esta ventana no cancela ni reenvía el pago; te avisaremos al confirmarse. No repitas el pago.</p>}
+    {checkOnly&&<p role="status">Lo estamos revisando por ti. Puedes cerrar esta ventana sin repetir el pago.</p>}
     {a&&<div style={{background:'rgba(255,255,255,0.05)',padding:'12px 14px',borderRadius:'10px',marginBottom:'14px',border:'1px solid rgba(255,255,255,0.08)'}}>
+      <p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Destinatario:</strong> {recipient?`@${recipient} `:''}<span className="operation-address" style={{color:'#38bdf8',fontSize:'0.85rem'}}>{a.payee}</span></p>
       <p style={{margin:'4px 0'}}><strong>Importe:</strong> {formatUnits(a.amount,6)} BLUE</p>
       <p style={{margin:'4px 0'}}><strong>Comisión:</strong> {formatUnits(BigInt(a.amount)*BigInt(a.feeBps)/10000n,6)} BLUE</p>
       <p><strong>Total:</strong> {formatUnits(BigInt(a.amount)+BigInt(a.amount)*BigInt(a.feeBps)/10000n,6)} BLUE</p>
       {a.blueAmount!==undefined&&<>
-        <p><strong>BLUE que utilizarás:</strong> {formatUnits(a.blueAmount,6)} BLUE, incluido parking elegible.</p>
+        <p><strong>BLUE que utilizarás:</strong> {formatUnits(a.blueAmount,6)} BLUE, incluido saldo en espera disponible.</p>
         <p><strong>Compromiso RED nuevo:</strong> {formatUnits(a.redAmount,6)} RED</p>
-        {BigInt(a.redAmount)>0n&&<p>Plazo del nuevo compromiso: {Number(a.duration)/86400} días desde la confirmación en la cadena.</p>}
-        <p>El BLUE utilizado en esta compra no amortiza también compromisos anteriores. Los vencidos se atienden primero según las reglas del protocolo.</p>
+        {BigInt(a.redAmount)>0n&&<p><strong>Plazo del nuevo compromiso:</strong> {Number(a.duration)/86400} días desde que se confirme el pago.</p>}
       </>}
-      <p style={{margin:'4px 0',fontSize:'0.85rem',color:'#94a3b8'}}><strong>Destino:</strong> <span className="operation-address" style={{color:'#38bdf8'}}>{a.payee}</span></p>
-      {quota?.enabled&&<p role="status" style={{margin:'8px 0 0',fontSize:'0.86rem',color:(!quota.globalExhausted&&quota.remaining>0)?'#56efc0':'#fde68a',fontWeight:600}}>
-        {(!quota.globalExhausted&&quota.remaining>0)?`Cupo de envíos con costo de red cubierto: ${quota.used} de ${quota.limit} utilizados.`:'Por ahora no podemos cubrir el costo de red.'}
-      </p>}
+      {!checkOnly&&<>
+        <p role="status" style={{margin:'8px 0',color:'#fde68a'}}>
+          {loadingQuota?'Comprobando tu cupo…'
+            :!quota?'No pudimos comprobar tu cupo.'
+            :!quota.enabled?'Patrocinio no disponible en este momento.'
+            :quota.globalExhausted?'Se agotó el cupo general.'
+            :quota.remaining===0?'Agotaste tu cupo diario.':null}
+        </p>
+        {!loadingQuota&&!hasQuota(quota)&&<button type="button" disabled={busy}
+          style={{minHeight:'44px',padding:'8px 12px'}} onClick={refreshQuota}>Actualizar cupo</button>}
+      </>}
+      {!checkOnly&&quota?.enabled&&<button
+        type="button"
+        disabled={busy}
+        aria-haspopup="dialog"
+        onClick={event=>{event.currentTarget.focus();setShowSponsorInfo(true);}}
+        style={{
+          margin:'8px 0 0',
+          padding:'8px 12px',
+          minHeight:'44px',
+          width:'100%',
+          textAlign:'left',
+          borderRadius:'8px',
+          border:(!quota.globalExhausted&&quota.remaining>0)?'1px solid rgba(86,239,192,0.35)':'1px solid rgba(253,230,138,0.35)',
+          background:(!quota.globalExhausted&&quota.remaining>0)?'rgba(86,239,192,0.08)':'rgba(253,230,138,0.08)',
+          color:(!quota.globalExhausted&&quota.remaining>0)?'#56efc0':'#fde68a',
+          fontSize:'0.86rem',
+          fontWeight:600,
+          cursor:'pointer'
+        }}
+      >
+        {(!quota.globalExhausted&&quota.remaining>0)?`Has usado: ${quota.used} de ${quota.limit} transacciones disponibles ⓘ`:'Por ahora no hay envíos disponibles. Ver detalles ⓘ'}
+      </button>}
     </div>}
     <p style={{fontSize:'0.85rem',color:'#94a3b8',marginBottom:'14px',lineHeight:'1.4'}}>
-      El protocolo aplica tus saldos y las reglas de compromisos RED. Nunca compartas tu frase de recuperación.
+      Aplicaremos tu saldo disponible y las reglas de compromiso RED. Nunca compartas tu frase de recuperación.
     </p>
     <div style={{
       background: checkOnly ? 'rgba(56, 189, 248, 0.12)' : 'rgba(255, 255, 255, 0.05)',
@@ -160,15 +265,16 @@ function Dialog({id,quote,onClose,recipient}) {
       {busy && <span className="spinner" style={{display:'inline-block',width:'18px',height:'18px',border:'2px solid #38bdf8',borderTopColor:'transparent',borderRadius:'50%',animation:'spin 1s linear infinite',flexShrink:0}}></span>}
       <p role="status" style={{margin:0,fontSize:'0.9rem',color:checkOnly?'#38bdf8':'#f1f5f9',lineHeight:'1.4'}}>{message}</p>
     </div>
-    {checkOnly&&retryAvailable&&<button disabled={busy} onClick={()=>{
+    {checkOnly&&retryAvailable&&<button disabled={busy} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',marginBottom:'10px',width:'100%',cursor:'pointer'}} onClick={()=>{
       if(inFlight.current)return;
-      setReviewingRetry(true);setCheckOnly(false);setPhase('review');
+      setQuota(null);setLoadingQuota(true);setReviewingRetry(true);setCheckOnly(false);setPhase('review');
       setMessage('Revisa el mismo importe y destinatario. Solo se pedirá otra firma si el servidor sigue sin registrar un envío.');
     }}>Revisar pago sin enviar</button>}
     <div style={{display:'flex',gap:'10px',justifyContent:'flex-end',flexWrap:'wrap'}}>
-      <button disabled={busy&&!checkOnly&&phase!=='signing'} onClick={()=>close(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1',minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:'pointer'}}>Cerrar</button>
-      <button disabled={busy||(!a&&!checkOnly)} onClick={confirm} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:'pointer'}}>{busy?(phase==='signing'?'Esperando tu dispositivo…':phase==='sending'?'Enviando autorización…':'Consultando pago…'):checkOnly?'Consultar estado del pago':'Confirmar con mi dispositivo'}</button>
+      <button disabled={busy&&!checkOnly&&phase==='sending'} onClick={()=>close(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1',minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:'pointer'}}>Cerrar</button>
+      <button disabled={busy||(!a&&!checkOnly)||noSponsorship} onClick={confirm} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:noSponsorship?'not-allowed':'pointer',opacity:noSponsorship?0.55:1}}>{busy?(phase==='signing'?'Esperando tu dispositivo…':phase==='sending'?'Enviando autorización…':'Consultando pago…'):checkOnly?'Consultar estado del pago':'Confirmar con mi dispositivo'}</button>
     </div>
+    {showSponsorInfo&&<SponsorshipInfo onDismiss={()=>setShowSponsorInfo(false)}/>}
   </section></div>;
 }
 export async function authorizeMarketplace(id,{recipient,quote:existingQuote}={}){
