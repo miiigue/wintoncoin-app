@@ -361,6 +361,19 @@ class MarketplacePayments {
     }
     for(const username of [p.payer,p.payee])await client.query('INSERT INTO notifications(recipient_username,message) VALUES($1,$2)',[username,'Pago de «'+publication.title+'» confirmado en blockchain. Referencia: '+receipt.hash]);
     await client.query('INSERT INTO marketplace_payment_settlements(operation_id,payment_key,tx_hash) VALUES($1,$2,$3)',[row.id,p.paymentKey||row.request_key,receipt.hash]);
+    // Outbox transaccional de notificaciones (push discreto + correo con recibo) tras COMMIT.
+    const outboxFee=formatUnits(e.fee,6);
+    const outboxTotal=formatUnits(BigInt(e.netAmount)+BigInt(e.fee),6);
+    const outboxBlueUsed=formatUnits(BigInt(p.authorization?.blueAmount||0),6);
+    const outboxRedAssumed=formatUnits(p.authorization?.redAmount!==undefined?BigInt(p.authorization.redAmount):BigInt(e.netAmount)+BigInt(e.fee),6);
+    const outboxDurationDays=p.authorization?.duration!==undefined&&Number.isFinite(Number(p.authorization.duration))?Math.round(Number(p.authorization.duration)/86400):null;
+    await require('./paymentNotificationOutbox').enqueuePaymentNotifications(client,{
+     operationKey:'marketplace:'+row.id,
+     payerId:p.payerId,
+     receiverId:p.payeeId,
+     payerReceipt:{reference:row.id,amount:p.amount,fee:outboxFee,total:outboxTotal,blueUsed:outboxBlueUsed,redAssumed:outboxRedAssumed,durationDays:outboxDurationDays},
+     receiverReceipt:{reference:row.id,netAmount:p.amount}
+    });
     await client.query('COMMIT');
     const queueAgeMs=row.created_at?Math.max(0,Date.now()-new Date(row.created_at).getTime()):null;
     console.info('[payment-trace]',{phase:'settled',ref:String(row.id).slice(0,8),kind:'marketplace',queueAgeMs});

@@ -1,0 +1,183 @@
+'use strict';
+
+const MAX_ATTEMPTS = 5;
+
+/**
+ * Registra en la misma transacción SQL de liquidación la intención de notificar
+ * al receptor (prioridad) y al pagador por push y correo.
+ * Idempotente: ON CONFLICT DO NOTHING evita duplicados ante reintentos o reinicios.
+ */
+async function enqueuePaymentNotifications(client, {
+  operationKey,
+  payerId,
+  receiverId,
+  payerReceipt,
+  receiverReceipt
+}) {
+  if (!operationKey || !payerId || !receiverId) return 0;
+  const rows = [
+    [operationKey, 'payment_received', receiverId, 'push', JSON.stringify({ reference: receiverReceipt.reference || null })],
+    [operationKey, 'payment_received', receiverId, 'email', JSON.stringify(receiverReceipt)],
+    [operationKey, 'payment_sent', payerId, 'push', JSON.stringify({ reference: payerReceipt.reference || null })],
+    [operationKey, 'payment_sent', payerId, 'email', JSON.stringify(payerReceipt)]
+  ];
+  const res = await client.query(`
+    INSERT INTO payment_notification_outbox
+      (operation_key,event_type,recipient_user_id,channel,payload,device_id)
+    SELECT $1, v.event_type,v.recipient,v.channel,v.payload,COALESCE(ps.id,0)
+    FROM jsonb_to_recordset($2::jsonb) AS v(event_type text,recipient integer,channel text,payload jsonb)
+    LEFT JOIN push_subscriptions ps ON v.channel='push' AND ps.user_id=v.recipient
+    ON CONFLICT (operation_key,event_type,recipient_user_id,channel,device_id) DO NOTHING`,
+    [operationKey,JSON.stringify(rows.map(([,event_type,recipient,channel,data])=>
+      ({event_type,recipient,channel,payload:JSON.parse(data)})))]);
+  return res.rowCount;
+}
+
+/**
+ * Mensaje push discreto en pantalla bloqueada (CODEX-287):
+ * sin importes, sin concepto y sin nombres de terceros.
+ */
+function buildDiscreetPush(eventType) {
+  if (eventType === 'payment_received') {
+    return {
+      title: 'Nuevo cobro confirmado',
+      body: 'Abre WintonCoin para ver tu comprobante.'
+    };
+  }
+  return {
+    title: 'Pago confirmado',
+    body: 'Abre WintonCoin para ver tu comprobante.'
+  };
+}
+
+/**
+ * Construye los campos del correo de comprobante reutilizando sendTransactionEmail (DRY).
+ * Nunca confunde BLUE con BLUE IOU ni promete 30 días fijos o disponibilidad inmediata.
+ */
+function buildReceiptEmail(toEmail, eventType, payload = {}) {
+  const details = [];
+  if (payload.reference) details.push({ label: 'Referencia', value: String(payload.reference) });
+
+
+  if (eventType === 'payment_received') {
+    if (payload.fee && Number(payload.fee) > 0) {
+      details.push({ label: 'Comisión', value: `${payload.fee} BLUE` });
+    }
+    details.push({
+      label: 'Disponibilidad',
+      value: 'Según las reglas vigentes de tu operación'
+    });
+    return {
+      toEmail,
+      subject: 'Cobro confirmado en WintonCoin',
+      title: '¡Cobro confirmado!',
+      message: 'Tu cobro quedó confirmado y registrado en tu cuenta. Puedes consultar el detalle completo dentro de la app.',
+      amount: `${payload.netAmount || payload.amount || '0'} BLUE`,
+      details
+    };
+  }
+
+  if (payload.fee && Number(payload.fee) > 0) {
+    details.push({ label: 'Comisión', value: `${payload.fee} BLUE` });
+  }
+  if (payload.total) {
+    details.push({ label: 'Total de la operación', value: `${payload.total} BLUE` });
+  }
+  if (payload.blueUsed && Number(payload.blueUsed) > 0) {
+    details.push({ label: 'BLUE utilizado', value: `${payload.blueUsed} BLUE` });
+  }
+  if (payload.redAssumed && Number(payload.redAssumed) > 0) {
+    details.push({ label: 'Compromiso RED nuevo', value: `${payload.redAssumed} RED` });
+    if (Number.isFinite(Number(payload.durationDays)) && Number(payload.durationDays) > 0) {
+      details.push({ label: 'Plazo del compromiso', value: `${payload.durationDays} días desde confirmación` });
+    }
+  }
+  return {
+    toEmail,
+    subject: 'Pago confirmado en WintonCoin',
+    title: '¡Pago confirmado!',
+    message: 'Tu pago quedó confirmado y registrado en tu cuenta. Puedes consultar el detalle completo dentro de la app.',
+    amount: `${payload.amount || '0'} BLUE`,
+    details
+  };
+}
+
+// Los rechazos explícitos se distinguen de respuestas perdidas.
+function outcome(result, channel) {
+  if (result?.simulated) return 'simulated';
+  if (result?.skipped || [404,410].includes(result?.statusCode)) return 'skipped';
+  if (result?.statusCode === 429) return 'pending';
+  if (result?.error || result?.failed) return 'uncertain';
+  if (channel === 'email') return result?.accepted === true ? 'sent' : 'uncertain';
+  if (result?.sent === 1 && result.failed === 0) return 'sent';
+  return result?.sent === 0 && result.failed === 0 ? 'skipped' : 'uncertain';
+}
+
+async function deliver(pool,row,options) {
+  if (row.channel === 'push') {
+    if (!Number(row.device_id)) return 'skipped';
+    const push = options.sendPush || require('./notificationService').sendNotificationToUser;
+    const result = await push(row.recipient_user_id,buildDiscreetPush(row.event_type),'TRANSACTIONAL',row.device_id);
+    return outcome(result,'push');
+  }
+  const user = await pool.query("SELECT email FROM users WHERE id=$1 AND account_status='active'",[row.recipient_user_id]);
+  const email = user.rows[0]?.email;
+  if (!email) return 'skipped';
+  const send = options.sendEmail || require('./emailService').sendTransactionEmail;
+  const message = buildReceiptEmail(email,row.event_type,row.payload);
+  return outcome(await send({...message,paymentReceipt:true}),'email');
+}
+
+// Un intento vencido que pudo alcanzar al proveedor requiere conciliación.
+// El contador de intentos identifica al propietario de cada reserva.
+async function dispatchBatch(pool,options={}) {
+  const limit = Number.isInteger(options.limit) && options.limit>0 ? Math.min(options.limit,50) : 10;
+  const recovered = await pool.query(`UPDATE payment_notification_outbox
+     SET status='uncertain',locked_at=NULL,last_error='delivery_unknown'
+     WHERE status='sending' AND locked_at < NOW()-INTERVAL '5 minutes'`);
+  const {rows} = await pool.query(`WITH candidates AS (
+      SELECT id FROM payment_notification_outbox
+      WHERE (status='pending' AND next_attempt_at<=NOW())
+         OR (status='processing' AND locked_at < NOW()-INTERVAL '5 minutes')
+      ORDER BY next_attempt_at + CASE WHEN event_type='payment_received'
+          THEN INTERVAL '0 seconds' ELSE INTERVAL '2 seconds' END,id
+      LIMIT $1 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE payment_notification_outbox o SET status='processing',locked_at=NOW(),attempts=attempts+1
+    FROM candidates WHERE o.id=candidates.id RETURNING o.*`,[limit]);
+  const stats={claimed:rows.length,sent:0,failed:0,pending:0,skipped:0,simulated:0,
+    uncertain:recovered.rowCount,stale:0,oldestMs:0};
+  const queue=rows.sort((a,b)=>a.event_type.localeCompare(b.event_type));
+  async function processOne(row) {
+    const key=[row.id,row.attempts];
+    const owner=await pool.query(`UPDATE payment_notification_outbox SET status='sending',locked_at=NOW()
+      WHERE id=$1 AND attempts=$2 AND status='processing' RETURNING id`,key);
+    if (!owner.rowCount) { stats.stale++; return; }
+    let status;
+    try {
+      status=await deliver(pool,row,options);
+    } catch(err) {
+      status=err?.$metadata?.httpStatusCode===429 ? 'pending' : 'uncertain';
+    }
+    if(status==='pending' && row.attempts>=MAX_ATTEMPTS) status='failed';
+    const delay=Math.min(3600,30*2**Math.min(row.attempts,7))+Math.floor(Math.random()*10);
+    const saved=await pool.query(`UPDATE payment_notification_outbox SET status=$3,
+      sent_at=CASE WHEN $3='sent' THEN NOW() END,locked_at=NULL,last_error=$4,
+      next_attempt_at=NOW()+$5::integer*INTERVAL '1 second'
+      WHERE id=$1 AND attempts=$2 AND status='sending'`,
+      [...key,status,['pending','failed','uncertain'].includes(status)?status:null,delay]);
+    if(saved.rowCount) stats[status]++;
+    else stats.stale++;
+  }
+  await Promise.all(Array.from({length:Math.min(4,queue.length)},async()=>{
+    while(queue.length) {
+      const row=queue.shift();
+      stats.oldestMs=Math.max(stats.oldestMs,Date.now()-new Date(row.created_at).getTime());
+      try { await processOne(row); }
+      catch { stats.uncertain++; } // La reserva vencida se concilia sin repetir el envío.
+    }
+  }));
+  return stats;
+}
+
+module.exports={enqueuePaymentNotifications,buildDiscreetPush,buildReceiptEmail,dispatchBatch,outcome};

@@ -15,6 +15,7 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
     await rows('CREATE SCHEMA '+schema);
     try{
         await pool.query(`
+            CREATE TABLE push_subscriptions(id serial primary key,user_id integer);
             CREATE TABLE users(id bigint primary key,username text,web3_wallet_address text,account_status text,
                 is_minor boolean default false,kyc_verified boolean default true);
             CREATE TABLE publications(id bigint primary key,author_id bigint,category text default 'sell',
@@ -31,6 +32,7 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
                 blue_change numeric,red_change numeric,related_publication_id bigint,platform_fee_blue numeric,tx_hash text);
             CREATE TABLE platform_commission_log(related_publication_id bigint,related_user_transaction_id int,commission_amount_blue numeric);
         `);
+        await require('../migrations/148_payment_notification_outbox').up(pool);
         await require('../migrations/139_term_sale_acceptances').up(pool);
         await require('../migrations/142_sale_terms').up(pool);
         await require('../migrations/145_sale_approvals').up(pool);

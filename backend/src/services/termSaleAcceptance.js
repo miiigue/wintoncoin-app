@@ -257,6 +257,18 @@ function createTermSaleStore({pool,provider,config,settler}) {
             await project(db,current,receipt);
             await db.query(`UPDATE term_sale_acceptances SET state='confirmed',receipt=$1,
                 closed_at=clock_timestamp() WHERE acceptance_id=$2`,[receipt,ref]);
+            // Outbox transaccional de notificaciones (push discreto + correo con recibo) para ventas confirmadas.
+            const {total,net,payerFee,publisherFee,blueAmount='0',redAmount=total}=receipt.amounts;
+            const units=value=>formatUnits(BigInt(value),6);
+            const reference='sale-'+ref;
+            await require('./paymentNotificationOutbox').enqueuePaymentNotifications(db,{
+                operationKey:'sale:'+ref,
+                payerId:current.buyer_id,
+                receiverId:current.seller_id,
+                payerReceipt:{reference,amount:units(BigInt(total)-BigInt(payerFee)),total:units(total),
+                    fee:units(payerFee),blueUsed:units(blueAmount),redAssumed:units(redAmount)},
+                receiverReceipt:{reference,netAmount:units(net),fee:units(publisherFee)}
+            });
             return receipt;
         });
     }

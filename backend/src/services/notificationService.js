@@ -238,7 +238,7 @@ const saveSubscription = async (userId, subscription, userAgent) => {
  * @param {string} [type='SOCIAL'] - Tipo de notificación (ver VALID_NOTIFICATION_TYPES)
  * @returns {Object} { sent: N, failed: N, message?: string }
  */
-const sendNotificationToUser = async (userId, rawPayload, type = 'SOCIAL') => {
+const sendNotificationToUser = async (userId, rawPayload, type = 'SOCIAL', deviceId = null) => {
     try {
         // Verificar que VAPID esté configurado
         assertVapidReady();
@@ -254,8 +254,9 @@ const sendNotificationToUser = async (userId, rawPayload, type = 'SOCIAL') => {
             FROM push_subscriptions ps
             JOIN users u ON ps.user_id = u.id
             WHERE ps.user_id = $1
+            ${deviceId === null ? '' : "AND ps.id = $2 AND u.account_status = 'active'"}
         `;
-        const result = await pool.query(query, [userId]);
+        const result = await pool.query(query, deviceId === null ? [userId] : [userId, deviceId]);
 
         // Sin dispositivos suscritos: retorno silencioso (no es error)
         if (result.rows.length === 0) {
@@ -264,7 +265,7 @@ const sendNotificationToUser = async (userId, rawPayload, type = 'SOCIAL') => {
 
         // Verificar preferencias del usuario antes de enviar
         const userPrefs = result.rows[0].notification_preferences || {};
-        if (!shouldSendByPreference(userPrefs, normalizedType)) {
+        if ((deviceId !== null && userPrefs.transactional === false) || !shouldSendByPreference(userPrefs, normalizedType)) {
             console.log(`[PUSH SERVICE] Notificación ${normalizedType} bloqueada por preferencia del usuario ${userId}`);
             return { sent: 0, failed: 0, message: 'Filtrada por preferencias del usuario' };
         }
@@ -272,7 +273,7 @@ const sendNotificationToUser = async (userId, rawPayload, type = 'SOCIAL') => {
         // Enviar a todos los dispositivos del usuario en paralelo
         const payloadString = JSON.stringify(payload);
         let successCount = 0;
-        let failCount = 0;
+        let failCount = 0, rejection;
 
         const promises = result.rows.map(async (sub) => {
             const pushSubscription = {
@@ -281,16 +282,17 @@ const sendNotificationToUser = async (userId, rawPayload, type = 'SOCIAL') => {
             };
 
             try {
-                await webpush.sendNotification(pushSubscription, payloadString);
+                await webpush.sendNotification(pushSubscription, payloadString, deviceId === null ? undefined : {timeout:12000});
                 successCount++;
             } catch (err) {
                 failCount++;
+                rejection = err.statusCode;
                 // HTTP 410 Gone o 404 Not Found = suscripción expirada/inválida
                 // Limpieza automática: eliminar de la BD para no reintentar
                 if (err.statusCode === 410 || err.statusCode === 404) {
                     await pool.query('DELETE FROM push_subscriptions WHERE id = $1', [sub.id])
                         .catch(dbErr => console.error('[PUSH SERVICE] Error limpiando suscripción expirada:', dbErr.message));
-                } else {
+                } else if (deviceId === null) {
                     console.error(`[PUSH SERVICE] Error enviando push a dispositivo ${sub.id}:`, err.message);
                 }
             }
@@ -298,9 +300,11 @@ const sendNotificationToUser = async (userId, rawPayload, type = 'SOCIAL') => {
 
         await Promise.allSettled(promises);
 
+        if (deviceId !== null) return { sent: successCount, failed: failCount, statusCode: rejection };
         return { sent: successCount, failed: failCount };
 
     } catch (error) {
+        if (deviceId !== null) return { error: true };
         console.error('[PUSH SERVICE] Error en sendNotificationToUser:', error.message);
         return { sent: 0, failed: 0, error: error.message };
     }

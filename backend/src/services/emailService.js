@@ -48,6 +48,7 @@ if (isProduction) {
   }
 }
 
+let receiptClient;
 let _sesClient = null;
 function getSesClient() {
   if (_sesClient) return _sesClient;
@@ -332,10 +333,11 @@ async function sendOtpEmail({ toEmail, otp, context = {} }) {
  * @param {string} params.amount - Monto formateado (ej: "100.00 BLUE")
  * @param {Array<{label: string, value: string}>} params.details - Lista de detalles a mostrar en tabla (ej: ID Transacción, Fecha, Concepto)
  */
-async function sendTransactionEmail({ toEmail, subject, title, message, amount, details = [] }) {
+async function sendTransactionEmail({ toEmail, subject, title, message, amount, details = [], paymentReceipt = false }) {
   const email = normalizeEmail(toEmail);
 
   if (!AWS_REGION || !SES_FROM_EMAIL) {
+    if (paymentReceipt) return { simulated: true };
     console.warn(`[DEV EMAIL] Simulación de envío a ${email}: ${subject}`);
     return;
   }
@@ -429,6 +431,12 @@ async function sendTransactionEmail({ toEmail, subject, title, message, amount, 
     }
   });
 
+  if (paymentReceipt) {
+    // Un único intento externo. La cola controla los rechazos explícitos.
+    receiptClient ||= new SESClient({ region: AWS_REGION, maxAttempts: 1 });
+    const result = await receiptClient.send(cmd, { abortSignal: AbortSignal.timeout(12000) });
+    return { accepted: Boolean(result?.MessageId) };
+  }
   await getSesClient().send(cmd);
 }
 
