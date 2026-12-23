@@ -80,8 +80,8 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
   if (payload.fee && Number(payload.fee) > 0) {
     details.push({ label: 'Comisión', value: `${payload.fee} BLUE` });
   }
-  if (payload.total) {
-    details.push({ label: 'Total de la operación', value: `${payload.total} BLUE` });
+  if (payload.total && payload.amount) {
+    details.push({ label: 'Importe sin comisión', value: `${payload.amount} BLUE` });
   }
   if (payload.blueUsed && Number(payload.blueUsed) > 0) {
     details.push({ label: 'BLUE utilizado', value: `${payload.blueUsed} BLUE` });
@@ -97,7 +97,7 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
     subject: 'Pago confirmado en WintonCoin',
     title: '¡Pago confirmado!',
     message: 'Tu pago quedó confirmado y registrado en tu cuenta. Puedes consultar el detalle completo dentro de la app.',
-    amount: `${payload.amount || '0'} BLUE`,
+    amount: `${payload.total || payload.amount || '0'} BLUE`,
     details
   };
 }

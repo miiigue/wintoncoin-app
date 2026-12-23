@@ -65,7 +65,8 @@ describe('paymentNotificationOutbox (CODEX-287)', () => {
       redAssumed: '1.6',
       durationDays: 30
     });
-    expect(txMail.amount).toBe('2.0 BLUE');
+    expect(txMail.amount).toBe('2.1 BLUE');
+    expect(txMail.details).toContainEqual({label:'Importe sin comisión', value:'2.0 BLUE'});
     expect(txMail.details.find(d => d.label === 'Compromiso RED nuevo').value).toBe('1.6 RED');
   });
 
