@@ -36,6 +36,25 @@ router.get('/sales',limit,sales('list'));
 router.get('/sales/:id',limit,sales('review'));
 for(const action of ['quote','sign','resume','withdraw'])router.post('/sales/:id/'+action,limit,sales(action));
 router.get('/incoming-payments',require('../services/incomingPayments').stream);
+router.get('/sponsorship-quota',run(async req=>{
+ const config=require('../services/marketplaceDeployment').configuration();
+ const settingsRows=(await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('gas_sponsor_enabled','gas_sponsor_daily_user_operations','gas_sponsor_daily_budget_wei','gas_sponsor_max_topup_wei')")).rows;
+ const settings=Object.fromEntries(settingsRows.map(x=>[x.setting_key,x.setting_value]));
+ const enabled=settings.gas_sponsor_enabled==='true';
+ const valid=['gas_sponsor_daily_user_operations','gas_sponsor_daily_budget_wei','gas_sponsor_max_topup_wei']
+  .every(key=>/^[0-9]{1,78}$/.test(String(settings[key]??'')));
+ if(!enabled||!valid)return {success:true,enabled:false,used:0,limit:0,remaining:0,globalExhausted:true};
+ const limit=Number(settings.gas_sponsor_daily_user_operations);
+ const cap=BigInt(settings.gas_sponsor_daily_budget_wei||'0');
+ const max=BigInt(settings.gas_sponsor_max_topup_wei||'0');
+ if(!enabled||!Number.isSafeInteger(limit)||limit<1||cap<=0n||max<=0n){
+  return {success:true,enabled:false,used:0,limit:0,remaining:0,globalExhausted:true};
+ }
+ const usage=await require('../services/gasBudgetUsage').usage(pool,String(config.chainId),req.user.userId,null);
+ const used=Math.max(0,Number(usage?.user_count||0));
+ const globalExhausted=BigInt(usage?.total||'0')+max>cap;
+ return {success:true,enabled:true,used,limit,remaining:globalExhausted?0:Math.max(0,limit-used),globalExhausted};
+}));
 router.get('/marketplace/terms',run(async()=>({success:true,...await require('../services/marketplacePayments').service().terms()})));
 router.get('/automatic-collateral-consent',run(async req=>({success:true,...await consent.getStatus(pool,req.user.userId)})));
 router.post('/automatic-collateral-consent/accept',limit,run(async req=>{

@@ -38,7 +38,7 @@ const query=`SELECT o.created_at::text AS cursor_time,o.id,o.kind,o.steps->0->>'
         AND a.digest=o.payload->>'digest' AND a.state IN ('prepared','submitted','confirmed')
     LEFT JOIN marketplace_payment_settlements s ON o.kind='marketplace' AND s.operation_id=o.id
     JOIN users u ON u.id=CASE WHEN o.kind='sale' THEN a.seller_id ELSE (o.payload->>'payeeId')::integer END
-    LEFT JOIN users payer ON payer.id=CASE WHEN o.kind='sale' THEN a.buyer_id ELSE (o.payload->>'payerId')::integer END
+    LEFT JOIN users payer ON payer.id=CASE WHEN o.kind='sale' THEN a.buyer_id ELSE NULLIF(o.payload->>'payerId','')::integer END
     LEFT JOIN publications pub ON pub.id=CASE WHEN o.kind='sale' THEN a.publication_id ELSE NULLIF(o.payload->>'publicationId','')::integer END
     WHERE o.chain_id='11155420' AND o.kind IN ('marketplace','sale') AND o.state IN ('pending','confirmed')
     AND o.payload->>'fingerprint'=$1 AND u.id=ANY($2::int[]) AND u.account_status='active'

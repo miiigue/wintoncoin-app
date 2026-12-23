@@ -141,24 +141,45 @@ document.addEventListener('DOMContentLoaded', () => {
         const actions=document.createElement('div');
         actions.className='operation-actions';
 
-        const isTask=window.currentPublication?.category==='request';
-        if(isTask&&recipient&&typeof openRatingModal==='function'){
+        // Guardar el elemento que tenía foco antes de abrir el modal para restaurarlo al cerrar (a11y P2).
+        const previousFocus=document.activeElement;
+        const restoreFocus=()=>{
+            if(previousFocus&&previousFocus.isConnected&&typeof previousFocus.focus==='function'){
+                try{previousFocus.focus();}catch{/* noop */}
+            }
+        };
+
+        const pubCategory=window.currentPublication?.category;
+        const isRatable=(pubCategory==='request'||pubCategory==='sell'||Boolean(window.currentPublication?.is_sell_post))&&Boolean(recipient)&&typeof openRatingModal==='function';
+
+        if(isRatable){
+            // Calificación necesaria antes de cerrar: mensaje breve y amable (sin "obligatorio").
+            const rateNote=document.createElement('p');
+            rateNote.style.cssText='margin:0 0 12px;font-size:0.86rem;color:#fde68a;line-height:1.4;';
+            rateNote.textContent='⭐ Cuéntanos cómo te fue para continuar.';
+            dialog.appendChild(rateNote);
+
             const rateBtn=document.createElement('button');
             rateBtn.type='button';
-            rateBtn.style.cssText='background:transparent;border:1px solid #38bdf8;color:#38bdf8;min-height:44px;font-weight:700;';
+            rateBtn.style.cssText='min-height:44px;font-weight:700;';
             rateBtn.textContent='⭐ Calificar a @'+recipient;
             rateBtn.addEventListener('click',()=>{
                 backdrop.remove();
-                openRatingModal(publicationId,storedUsername,recipient);
+                openRatingModal(publicationId,storedUsername,recipient,true,previousFocus);
             });
             actions.appendChild(rateBtn);
+            dialog.appendChild(actions);
+            backdrop.appendChild(dialog);
+            document.body.appendChild(backdrop);
+            rateBtn.focus();
+            return;
         }
 
         const doneBtn=document.createElement('button');
         doneBtn.type='button';
         doneBtn.style.cssText='min-height:44px;font-weight:700;';
         doneBtn.textContent='Listo';
-        doneBtn.addEventListener('click',()=>{backdrop.remove();});
+        doneBtn.addEventListener('click',()=>{backdrop.remove();restoreFocus();});
         actions.appendChild(doneBtn);
 
         dialog.appendChild(actions);
@@ -331,6 +352,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let eventListenersInitialized = false;
     let isUploadingEvidence = false;
     let isSubmittingCompletion = false;
+    let ratingSubmitting = false;
+    let ratingModalMandatory = false;
+    let ratingPreviousFocus = null;
 
     /**
      * Libera de memoria todos los Object URLs activos y limpia el contenedor de previews.
@@ -1213,11 +1237,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const closeRatingBtn = elements.ratingModal.querySelector('.rating-close-button');
         if (closeRatingBtn) {
-            closeRatingBtn.addEventListener('click', () => elements.ratingModal.style.display = 'none');
+            closeRatingBtn.addEventListener('click', () => {
+                if (ratingModalMandatory) return;
+                elements.ratingModal.style.display = 'none';
+                if (ratingPreviousFocus?.isConnected) { try { ratingPreviousFocus.focus(); } catch { /* noop */ } }
+            });
         }
+        window.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && elements.ratingModal?.style?.display === 'flex' && ratingModalMandatory) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        });
         window.addEventListener('click', (event) => {
             if (event.target == elements.ratingModal) {
+                if (ratingModalMandatory) return;
                 elements.ratingModal.style.display = 'none';
+                if (ratingPreviousFocus?.isConnected) { try { ratingPreviousFocus.focus(); } catch { /* noop */ } }
             }
             if (event.target == elements.completeTaskModal) {
                 elements.completeTaskModal.style.display = 'none';
@@ -1725,13 +1761,41 @@ Puedes ver los detalles aquí:`;
 
     async function handleRatingSubmit(event) {
         event.preventDefault();
-        const formData = new FormData(event.target);
-        const body = Object.fromEntries(formData.entries());
+        if (ratingSubmitting) return;
+        const form = event.target;
+        const submit = form.querySelector('button[type="submit"]');
+        const body = Object.fromEntries(new FormData(form).entries());
+        let uncertain = false;
+        ratingSubmitting = true;
+        submit.disabled = true;
+        form.querySelector('[data-rating-error]')?.remove();
         try {
-            await fetchFromServer('/rate', 'POST', body);
+            const result = await fetchFromServer('/rate', 'POST', body);
+            uncertain = !result || result.uncertain === true;
+            if (uncertain || result.success === false) throw new Error('rating_unconfirmed');
+            ratingModalMandatory = false;
             elements.ratingModal.style.display = 'none';
-        } catch (error) {
-            // Error already shown in fetchFromServer
+            if (ratingPreviousFocus?.isConnected) { try { ratingPreviousFocus.focus(); } catch { /* noop */ } }
+            else { const heading=document.querySelector('h1'); if(heading){ heading.tabIndex=-1; heading.focus(); } }
+        } catch {
+            const notice = document.createElement('div');
+            notice.dataset.ratingError = 'true';
+            notice.setAttribute('role','alert');
+            notice.textContent = uncertain ? 'No pudimos confirmar tu calificación. Cierra esta ventana y comprueba si se guardó antes de repetirla.' : 'No pudimos confirmar tu calificación. Puedes reintentarlo o cerrar esta ventana.';
+            const leave = document.createElement('button');
+            leave.type = 'button';
+            leave.className = 'action-button';
+            leave.textContent = 'Cerrar';
+            leave.onclick = () => {
+                ratingModalMandatory = false;
+                elements.ratingModal.style.display = 'none';
+                if (ratingPreviousFocus?.isConnected) ratingPreviousFocus.focus();
+            };
+            notice.appendChild(leave);
+            form.appendChild(notice);
+        } finally {
+            ratingSubmitting = false;
+            submit.disabled = uncertain;
         }
     }
 
@@ -1753,7 +1817,7 @@ Puedes ver los detalles aquí:`;
                 options.body = JSON.stringify(body);
             }
             const controller=new AbortController();
-            const timer=cancellingSale?setTimeout(()=>controller.abort(),20000):null;
+            const timer=(cancellingSale||endpoint==='/rate')?setTimeout(()=>controller.abort(),20000):null;
             let response,responseText;
             try {
                 response=await fetch(`${API_URL}${endpoint}`, {...options,signal:controller.signal});
@@ -1769,6 +1833,8 @@ Puedes ver los detalles aquí:`;
                 throw new Error("Respuesta no-JSON del servidor");
             }
 
+            if(endpoint==='/rate' && response.status>=500)return {success:false,uncertain:true};
+            if(endpoint==='/rate' && response.status===400)return {success:false};
             if(result.code==='PAYMENT_PENDING'){
                 if(cancellingSale){
                     if(result.operationId&&!sessionStorage.getItem(recoveryKey))sessionStorage.setItem(recoveryKey,result.operationId);
@@ -2029,12 +2095,21 @@ Puedes ver los detalles aquí:`;
         return `<span class="stars" title="${parseFloat(rating).toFixed(1)} de 5">${stars}</span> <span class="rating-count">(${count})</span>`;
     }
 
-    function openRatingModal(publicationId, raterUsername, rateeUsername) {
+    function openRatingModal(publicationId, raterUsername, rateeUsername, mandatory = false, returnFocus = document.activeElement) {
+        if (ratingSubmitting) return;
+        ratingPreviousFocus = returnFocus;
+        elements.ratingForm.querySelector('[data-rating-error]')?.remove();
+        ratingModalMandatory = Boolean(mandatory);
         elements.ratingForm.reset();
+        elements.ratingForm.querySelector('button[type=submit]').disabled=false;
         elements.ratingPublicationId.value = publicationId;
         elements.ratingRaterUsername.value = raterUsername;
         elements.ratingRateeUsername.value = rateeUsername;
         elements.ratingModalTitle.textContent = `Calificar a ${rateeUsername}`;
+        const closeBtn = elements.ratingModal?.querySelector?.('.rating-close-button');
+        if (closeBtn) closeBtn.style.display = ratingModalMandatory ? 'none' : '';
         elements.ratingModal.style.display = 'flex';
+        elements.ratingModalTitle.tabIndex = -1;
+        elements.ratingModalTitle.focus();
     }
 });

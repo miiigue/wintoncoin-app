@@ -26,6 +26,14 @@ function Dialog({id,quote,onClose,recipient}) {
   const [retryAvailable,setRetryAvailable]=useState(()=>checkOnly&&mayRetry(quote));
   const [reviewingRetry,setReviewingRetry]=useState(false);
   const [phase,setPhase]=useState(()=>sessionStorage.getItem(submittedKey)==='true'?'pending':'review');
+  const [quota,setQuota]=useState(null);
+  useEffect(()=>{
+    let cancelled=false;
+    operationRequest('/sponsorship-quota')
+      .then(data=>{if(!cancelled&&data?.success&&typeof data.limit==='number')setQuota(data);})
+      .catch(()=>{/* Si no responde la cuota, no bloqueamos el resumen */});
+    return ()=>{cancelled=true;};
+  },[]);
   const [registered,setRegistered]=useState(false);
   const [executed,setExecuted]=useState(false);
   const terminal=result=>result.settled===true||result.state==='failed'||result.state==='conflict'||result.state==='abandoned'||(result.state==='expired'&&result.canRenew===true);
@@ -132,6 +140,9 @@ function Dialog({id,quote,onClose,recipient}) {
         <p>El BLUE utilizado en esta compra no amortiza también compromisos anteriores. Los vencidos se atienden primero según las reglas del protocolo.</p>
       </>}
       <p style={{margin:'4px 0',fontSize:'0.85rem',color:'#94a3b8'}}><strong>Destino:</strong> <span className="operation-address" style={{color:'#38bdf8'}}>{a.payee}</span></p>
+      {quota?.enabled&&<p role="status" style={{margin:'8px 0 0',fontSize:'0.86rem',color:(!quota.globalExhausted&&quota.remaining>0)?'#56efc0':'#fde68a',fontWeight:600}}>
+        {(!quota.globalExhausted&&quota.remaining>0)?`Cupo de envíos con costo de red cubierto: ${quota.used} de ${quota.limit} utilizados.`:'Por ahora no podemos cubrir el costo de red.'}
+      </p>}
     </div>}
     <p style={{fontSize:'0.85rem',color:'#94a3b8',marginBottom:'14px',lineHeight:'1.4'}}>
       El protocolo aplica tus saldos y las reglas de compromisos RED. Nunca compartas tu frase de recuperación.

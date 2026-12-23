@@ -159,11 +159,28 @@ const {chromium}=require('playwright');
     const payerPage=await browser.newPage({viewport:{width:360,height:780}});
     payerPage.on('pageerror',e=>errors.push(e.message));
     await payerPage.goto(baseUrl);
+    const markup=fs.readFileSync(path.join(root,'publication-detail.html'),'utf8');
+    const start=markup.indexOf('<div id="ratingModal"');
+    await payerPage.setContent('<button id="origin">Abrir</button>'+markup.slice(start,markup.indexOf('</form>',start)+7)+'</div></div>');
+    await payerPage.focus('#origin');
+    const part=(a,b)=>pubSource.slice(pubSource.indexOf(a),pubSource.indexOf(b,pubSource.indexOf(a)));
+    const listeners=part("elements.ratingForm.addEventListener('submit'",'if (event.target == elements.completeTaskModal)');
+    const opened=pubSource.slice(pubSource.indexOf('function openRatingModal('),pubSource.lastIndexOf('});'));
+    const submitted=part('async function handleRatingSubmit(', 'async function submitCompleteTask(');
+    const attempts=[];
+    await payerPage.route('**/rate',async route=>{
+      attempts.push(route.request().postDataJSON());
+      await route.fulfill({status:attempts.length===1?400:attempts.length===2?201:503,headers:{'Access-Control-Allow-Origin':baseUrl,'Access-Control-Allow-Credentials':'true'},json:{message:'ok'}});
+    });
     await payerPage.addScriptTag({content:`
       const storedUsername='Test5',publicationId='55';
       window.currentPublication={category:'request',title:'Lavar auto',blue_cost:'2.0'};
-      window.rated=[];
-      function openRatingModal(pubId,rater,ratee){window.rated.push({pubId,rater,ratee});}
+      const elements=Object.fromEntries([...document.querySelectorAll('[id]')].map(el=>[el.id,el]));
+      const API_URL=location.origin,storedToken=null;
+      let ratingModalMandatory=false,ratingPreviousFocus=null,ratingSubmitting=false;
+      ${opened}
+      ${submitted}
+      ${listeners} });
       const showCustomAlert=()=>{};
       const initializePage=async()=>{};
       const authorizeMarketplace=async()=>null;
@@ -175,7 +192,7 @@ const {chromium}=require('playwright');
       sessionStorage.setItem('winton-publication-payment:Test5:55','33333333-3333-4333-8333-333333333333');
       window.runRecover=()=>recoverPayment(true);
     `});
-    await payerPage.evaluate(()=>window.runRecover());
+    assert.deepEqual(errors,[]); await payerPage.evaluate(()=>window.runRecover());
     const receiptDialog=payerPage.getByRole('dialog');
     await receiptDialog.waitFor();
     const receiptText=await receiptDialog.innerText();
@@ -190,7 +207,34 @@ const {chromium}=require('playwright');
     // Botón único de calificación funciona y cierra comprobante.
     await payerPage.getByRole('button',{name:/Calificar a @Test8/}).click();
     assert.equal(await receiptDialog.count(),0);
-    assert.deepEqual(await payerPage.evaluate(()=>window.rated),[{pubId:'55',rater:'Test5',ratee:'Test8'}]);
+    const modal=payerPage.locator('#ratingModal');
+    await payerPage.keyboard.press('Escape');
+    await modal.dispatchEvent('click');
+    await modal.locator('.rating-close-button').dispatchEvent('click');
+    assert.equal(await modal.isVisible(),true);
+    await payerPage.check('[name=rating][value="5"]');
+    await payerPage.fill('#ratingComment','Excelente');
+    const send=modal.locator('button[type=submit]');
+    await send.click();
+    await modal.locator('[data-rating-error]').waitFor({timeout:3000});
+    assert.equal(await payerPage.inputValue('#ratingComment'),'Excelente');
+    await send.click({timeout:3000});
+    await modal.waitFor({state:'hidden',timeout:3000});
+    assert.equal(attempts.length,2);
+    assert.equal(attempts[1].ratee_username,'Test8');
+    assert.equal(await payerPage.evaluate(()=>document.activeElement.id),'origin');
+    await payerPage.evaluate(()=>{
+      window.currentPublication.category='sell';
+      openRatingModal('55','Test5','Test8',true,document.getElementById('origin'));
+    });
+    await payerPage.check('[name=rating][value="4"]');
+    await send.click();
+    await modal.locator('[data-rating-error]').waitFor({timeout:3000});
+    assert.equal(await send.isDisabled(),true);
+    await modal.locator('[data-rating-error] button').click();
+    assert.equal(await modal.isVisible(),false);
+    assert.equal(attempts.length,3);
+    assert.equal(await payerPage.evaluate(()=>document.activeElement.id),'origin');
     assert.deepEqual(errors,[]);
 
     console.log('PASS: receptor modal (cierre explícito, no backdrop, reapertura única, cola sin tapar firma, reorg, 360px) y comprobante pagador verificados.');
