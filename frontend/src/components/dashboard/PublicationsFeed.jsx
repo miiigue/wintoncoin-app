@@ -287,7 +287,11 @@ export default function PublicationsFeed({
     }
 
     // --- Paso 1: Filtro por tipo o estado activo ---
-    if (activeFilter === 'mine') {
+    if (activeFilter === 'all') {
+      if (effectiveUsername) {
+        result = result.filter((p) => p.author_username !== effectiveUsername);
+      }
+    } else if (activeFilter === 'mine') {
       result = result.filter((p) => Boolean(effectiveUsername) && p.author_username === effectiveUsername);
     } else if (activeFilter === 'pending') {
       result = result.filter((p) => isPendingForUser(p, effectiveUsername));
