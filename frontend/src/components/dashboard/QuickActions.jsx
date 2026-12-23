@@ -25,9 +25,12 @@ export default function QuickActions({
   const showQuickSale = allowQuickSale && !isPreLaunch;
 
   const glassBase = {
-    backdropFilter: 'blur(14px)',
-    WebkitBackdropFilter: 'blur(14px)',
-    boxShadow: '0 6px 20px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+    background: 'rgba(15, 23, 42, 0.58)',
+    backdropFilter: 'blur(16px)',
+    WebkitBackdropFilter: 'blur(16px)',
+    border: '1px solid rgba(56, 189, 248, 0.42)',
+    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.28), 0 0 14px rgba(56, 189, 248, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.2)',
+    color: '#e0f2fe',
   };
 
   return (
@@ -38,8 +41,9 @@ export default function QuickActions({
         className="button-link primary-action"
         style={{
           ...glassBase,
-          background: 'rgba(139, 92, 246, 0.28)',
-          border: '1px solid rgba(196, 181, 253, 0.45)',
+          background: 'linear-gradient(180deg, rgba(56, 189, 248, 0.22) 0%, rgba(15, 23, 42, 0.65) 100%)',
+          border: '1px solid rgba(56, 189, 248, 0.72)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.3), 0 0 18px rgba(56, 189, 248, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28)',
         }}
         onClick={(e) => {
           e.preventDefault();
@@ -59,11 +63,7 @@ export default function QuickActions({
           href="#"
           id="openQuickSaleModalBtn"
           className="button-link secondary-action"
-          style={{
-            ...glassBase,
-            background: 'rgba(250, 204, 21, 0.14)',
-            border: '1px solid rgba(253, 224, 71, 0.5)',
-          }}
+          style={glassBase}
           onClick={(e) => {
             e.preventDefault();
             if (onOpenQuickSale) onOpenQuickSale();
@@ -77,11 +77,7 @@ export default function QuickActions({
         to="/exchange"
         id="openExchangeActionBtn"
         className="button-link exchange-action"
-        style={{
-          ...glassBase,
-          background: 'rgba(56, 189, 248, 0.16)',
-          border: '1px solid rgba(125, 211, 252, 0.45)',
-        }}
+        style={glassBase}
       >
         <span className="action-btn-icon" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">

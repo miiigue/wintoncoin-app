@@ -348,8 +348,8 @@ export default function PublicationsFeed({
 
       {/* Controles de filtrado y ordenamiento (publication-controls legacy) */}
       <div className="publication-controls">
-        {/* Chips de filtro con glassmorphism + flechas dinámicas de scroll horizontal */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
+        {/* Chips de filtro con glassmorphism azul + flechas dinámicas (sin desbordar el ancho del móvil) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', maxWidth: '100%', overflow: 'hidden', boxSizing: 'border-box' }}>
           {canScrollLeft && (
             <button
               type="button"
@@ -357,21 +357,21 @@ export default function PublicationsFeed({
               onClick={() => chipsRef.current?.scrollTo({ left: 0, behavior: 'smooth' })}
               style={{
                 flexShrink: 0,
-                width: '44px',
-                height: '44px',
+                width: '40px',
+                height: '40px',
                 borderRadius: '999px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: 'rgba(255, 255, 255, 0.08)',
-                backdropFilter: 'blur(12px)',
-                WebkitBackdropFilter: 'blur(12px)',
-                border: '1px solid rgba(255, 255, 255, 0.18)',
-                color: '#e2e8f0',
-                fontSize: '18px',
+                background: 'rgba(15, 23, 42, 0.7)',
+                backdropFilter: 'blur(14px)',
+                WebkitBackdropFilter: 'blur(14px)',
+                border: '1px solid rgba(56, 189, 248, 0.55)',
+                color: '#7dd3fc',
+                fontSize: '20px',
                 lineHeight: 1,
                 cursor: 'pointer',
-                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.2)'
+                boxShadow: '0 0 12px rgba(56, 189, 248, 0.25), inset 0 1px 0 rgba(255,255,255,0.18)'
               }}
             >
               ‹
@@ -384,7 +384,21 @@ export default function PublicationsFeed({
             id="publicationFilterChips"
             role="group"
             aria-label="Filtrar publicaciones por tipo"
-            style={{ flex: 1, minWidth: 0, scrollBehavior: 'smooth' }}
+            style={{
+              display: 'flex',
+              flexWrap: 'nowrap',
+              flex: '1 1 0%',
+              minWidth: 0,
+              maxWidth: '100%',
+              overflowX: 'auto',
+              overflowY: 'hidden',
+              WebkitOverflowScrolling: 'touch',
+              scrollbarWidth: 'none',
+              scrollBehavior: 'smooth',
+              gap: '8px',
+              padding: '4px 2px',
+              boxSizing: 'border-box'
+            }}
           >
             {[
               { id: 'all', label: 'Todos' },
@@ -405,12 +419,16 @@ export default function PublicationsFeed({
                   data-filter={chip.id}
                   onClick={() => handleChipClick(chip.id)}
                   style={{
-                    background: isActive ? 'rgba(59, 130, 246, 0.28)' : 'rgba(255, 255, 255, 0.06)',
-                    backdropFilter: 'blur(12px)',
-                    WebkitBackdropFilter: 'blur(12px)',
-                    border: isActive ? '1px solid rgba(96, 165, 250, 0.65)' : '1px solid rgba(255, 255, 255, 0.14)',
-                    boxShadow: isActive ? '0 4px 16px rgba(59, 130, 246, 0.25), inset 0 1px 0 rgba(255,255,255,0.2)' : 'inset 0 1px 0 rgba(255,255,255,0.1)',
+                    background: isActive ? 'rgba(56, 189, 248, 0.22)' : 'rgba(15, 23, 42, 0.55)',
+                    backdropFilter: 'blur(14px)',
+                    WebkitBackdropFilter: 'blur(14px)',
+                    border: isActive ? '1px solid rgba(56, 189, 248, 0.85)' : '1px solid rgba(56, 189, 248, 0.22)',
+                    boxShadow: isActive
+                      ? '0 0 16px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255,255,255,0.28)'
+                      : 'inset 0 1px 0 rgba(255,255,255,0.1)',
+                    color: isActive ? '#e0f2fe' : '#cbd5e1',
                     minHeight: '44px',
+                    whiteSpace: 'nowrap',
                     flexShrink: 0
                   }}
                 >
@@ -426,21 +444,21 @@ export default function PublicationsFeed({
               onClick={() => chipsRef.current?.scrollBy({ left: 160, behavior: 'smooth' })}
               style={{
                 flexShrink: 0,
-                width: '44px',
-                height: '44px',
+                width: '40px',
+                height: '40px',
                 borderRadius: '999px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: 'rgba(255, 255, 255, 0.08)',
-                backdropFilter: 'blur(12px)',
-                WebkitBackdropFilter: 'blur(12px)',
-                border: '1px solid rgba(255, 255, 255, 0.18)',
-                color: '#e2e8f0',
-                fontSize: '18px',
+                background: 'rgba(15, 23, 42, 0.7)',
+                backdropFilter: 'blur(14px)',
+                WebkitBackdropFilter: 'blur(14px)',
+                border: '1px solid rgba(56, 189, 248, 0.55)',
+                color: '#7dd3fc',
+                fontSize: '20px',
                 lineHeight: 1,
                 cursor: 'pointer',
-                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.2)'
+                boxShadow: '0 0 12px rgba(56, 189, 248, 0.25), inset 0 1px 0 rgba(255,255,255,0.18)'
               }}
             >
               ›
