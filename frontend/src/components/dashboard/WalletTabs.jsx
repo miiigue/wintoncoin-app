@@ -53,7 +53,6 @@ export default function WalletTabs({
   nextDueAmount = null,
 }) {
   const navigate = useNavigate();
-  const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [activeTooltip, setActiveTooltip] = useState(null);
 
@@ -110,33 +109,6 @@ export default function WalletTabs({
     if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
     return `${minutes}m ${seconds}s`;
   };
-
-  const handleCopyAddress = async (e) => {
-    e.stopPropagation();
-    if (!walletAddress) return;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(walletAddress);
-      } else {
-        const textArea = document.createElement('textarea');
-        textArea.value = walletAddress;
-        textArea.style.position = 'fixed';
-        textArea.style.opacity = '0';
-        document.body.appendChild(textArea);
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-      }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.warn('[WalletTabs] No se pudo copiar dirección al portapapeles:', err);
-    }
-  };
-
-  const truncatedAddress = walletAddress
-    ? `${walletAddress.slice(0, 8)}...${walletAddress.slice(-6)}`
-    : 'No asignada';
 
   const unlockCountdownStr = formatCountdown(nextUnlockAt);
   const dueCountdownStr = formatCountdown(nextDueAt);
@@ -236,51 +208,6 @@ export default function WalletTabs({
       {/* PANEL 2: BILLETERA */}
       {activeTab === 'billetera' && (
         <div className="wallet-tab-panel active" id="panelBilletera" data-panel="billetera">
-          {/* Contenedor de Dirección de Billetera Web3 */}
-          {walletAddress && (
-            <div
-              id="myWalletAddressContainer"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '20px',
-                background: 'rgba(0,0,0,0.25)',
-                padding: '6px 14px',
-                borderRadius: '50px',
-                border: '1px solid rgba(255,255,255,0.05)',
-                width: 'fit-content',
-                margin: '0 auto 20px auto',
-                boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.1)'
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '8px' }}>
-                <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4" />
-                <path d="M3 5v14a2 2 0 0 0 2 2h16v-5" />
-                <path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
-              </svg>
-              <span id="myWalletAddressText" style={{ fontFamily: "'Courier New', Courier, monospace", fontSize: '13px', color: '#e2e8f0', marginRight: '10px', fontWeight: 'normal', letterSpacing: '0.5px' }}>
-                {truncatedAddress}
-              </span>
-              <button
-                id="copyMyWalletBtn"
-                type="button"
-                onClick={handleCopyAddress}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: copied ? '#10b981' : '#4da6ff', padding: '2px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s ease' }}
-                title="Copiar dirección"
-              >
-                {copied ? (
-                  <span style={{ fontSize: '12px' }}>✓</span>
-                ) : (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                  </svg>
-                )}
-              </button>
-            </div>
-          )}
-
           {/* Tarjetas de Saldo Líquido y Compromiso RED con clases legacy .balances-container */}
           <div className="balances-container">
             {/* Sección BLUE — Redirige a la Billetera Web3 React (/wallet) */}

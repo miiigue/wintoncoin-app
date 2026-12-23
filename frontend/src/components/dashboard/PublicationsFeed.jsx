@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 
 /**
  * ============================================================================
@@ -238,6 +238,22 @@ export default function PublicationsFeed({
   }, [searchText]);
 
   const effectiveUsername = currentUsername || (typeof window !== 'undefined' ? localStorage.getItem('username') : '') || '';
+  const chipsRef = useRef(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateChipScroll = useCallback(() => {
+    const el = chipsRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateChipScroll();
+    window.addEventListener('resize', updateChipScroll);
+    return () => window.removeEventListener('resize', updateChipScroll);
+  }, [updateChipScroll]);
 
   const handleChipClick = (filterId) => {
     const prevFilter = activeFilter;
@@ -271,7 +287,9 @@ export default function PublicationsFeed({
     }
 
     // --- Paso 1: Filtro por tipo o estado activo ---
-    if (activeFilter === 'pending') {
+    if (activeFilter === 'mine') {
+      result = result.filter((p) => Boolean(effectiveUsername) && p.author_username === effectiveUsername);
+    } else if (activeFilter === 'pending') {
       result = result.filter((p) => isPendingForUser(p, effectiveUsername));
     } else if (activeFilter === 'request' || activeFilter === 'sell' || activeFilter === 'donation') {
       result = result.filter((p) => getPublicationType(p) === activeFilter);
@@ -320,7 +338,7 @@ export default function PublicationsFeed({
     <>
       {/* Título de Sección con Conteo (publications-title legacy) */}
       <div className="publications-title">
-        Publicaciones Activas{' '}
+        Publicaciones{' '}
         <span className="publications-count-wrapper">
           <span id="publicationsCount" className="publications-count">
             {filteredPublications.length}
@@ -330,59 +348,107 @@ export default function PublicationsFeed({
 
       {/* Controles de filtrado y ordenamiento (publication-controls legacy) */}
       <div className="publication-controls">
-        {/* Chips de filtro por tipo de publicación */}
-        <div className="publication-filter-chips" id="publicationFilterChips" role="group" aria-label="Filtrar publicaciones por tipo">
-          <button
-            type="button"
-            className={`filter-chip ${activeFilter === 'all' ? 'active' : ''}`}
-            data-filter="all"
-            onClick={() => handleChipClick('all')}
+        {/* Chips de filtro con glassmorphism + flechas dinámicas de scroll horizontal */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
+          {canScrollLeft && (
+            <button
+              type="button"
+              aria-label="Volver al inicio de los filtros"
+              onClick={() => chipsRef.current?.scrollTo({ left: 0, behavior: 'smooth' })}
+              style={{
+                flexShrink: 0,
+                width: '44px',
+                height: '44px',
+                borderRadius: '999px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(255, 255, 255, 0.08)',
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255, 255, 255, 0.18)',
+                color: '#e2e8f0',
+                fontSize: '18px',
+                lineHeight: 1,
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.2)'
+              }}
+            >
+              ‹
+            </button>
+          )}
+          <div
+            ref={chipsRef}
+            onScroll={updateChipScroll}
+            className="publication-filter-chips"
+            id="publicationFilterChips"
+            role="group"
+            aria-label="Filtrar publicaciones por tipo"
+            style={{ flex: 1, minWidth: 0, scrollBehavior: 'smooth' }}
           >
-            Todos
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${activeFilter === 'pending' ? 'active' : ''}`}
-            data-filter="pending"
-            onClick={() => handleChipClick('pending')}
-          >
-            En proceso
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${activeFilter === 'request' ? 'active' : ''}`}
-            data-filter="request"
-            onClick={() => handleChipClick('request')}
-          >
-            Solicitud
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${activeFilter === 'sell' ? 'active' : ''}`}
-            data-filter="sell"
-            onClick={() => handleChipClick('sell')}
-          >
-            Venta
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${activeFilter === 'donation' ? 'active' : ''}`}
-            data-filter="donation"
-            onClick={() => handleChipClick('donation')}
-          >
-            Donación
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${activeFilter === 'hidden' ? 'active' : ''}`}
-            data-filter="hidden"
-            onClick={() => handleChipClick('hidden')}
-          >
-            Ocultas
-          </button>
+            {[
+              { id: 'all', label: 'Todos' },
+              { id: 'mine', label: 'Mías' },
+              { id: 'pending', label: 'En proceso' },
+              { id: 'request', label: 'Solicitud' },
+              { id: 'sell', label: 'Venta' },
+              { id: 'donation', label: 'Donación' },
+              { id: 'hidden', label: 'Ocultas' }
+            ].map((chip) => {
+              const isActive = activeFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  className={`filter-chip ${isActive ? 'active' : ''}`}
+                  data-filter={chip.id}
+                  onClick={() => handleChipClick(chip.id)}
+                  style={{
+                    background: isActive ? 'rgba(59, 130, 246, 0.28)' : 'rgba(255, 255, 255, 0.06)',
+                    backdropFilter: 'blur(12px)',
+                    WebkitBackdropFilter: 'blur(12px)',
+                    border: isActive ? '1px solid rgba(96, 165, 250, 0.65)' : '1px solid rgba(255, 255, 255, 0.14)',
+                    boxShadow: isActive ? '0 4px 16px rgba(59, 130, 246, 0.25), inset 0 1px 0 rgba(255,255,255,0.2)' : 'inset 0 1px 0 rgba(255,255,255,0.1)',
+                    minHeight: '44px',
+                    flexShrink: 0
+                  }}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+          {canScrollRight && (
+            <button
+              type="button"
+              aria-label="Ver más filtros a la derecha"
+              onClick={() => chipsRef.current?.scrollBy({ left: 160, behavior: 'smooth' })}
+              style={{
+                flexShrink: 0,
+                width: '44px',
+                height: '44px',
+                borderRadius: '999px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(255, 255, 255, 0.08)',
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255, 255, 255, 0.18)',
+                color: '#e2e8f0',
+                fontSize: '18px',
+                lineHeight: 1,
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.2)'
+              }}
+            >
+              ›
+            </button>
+          )}
         </div>
 
-        {/* Búsqueda + Ordenamiento (en línea horizontal) */}
+        {/* Búsqueda + Ordenamiento con glassmorphism */}
         <div className="publication-sort-container">
           <div className="publication-search-wrapper">
             <input
@@ -394,6 +460,13 @@ export default function PublicationsFeed({
               aria-label="Buscar publicaciones por título, descripción o autor"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
+              style={{
+                background: 'rgba(255, 255, 255, 0.06)',
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
+                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+              }}
             />
             {searchText && (
               <button
@@ -418,6 +491,13 @@ export default function PublicationsFeed({
             aria-label="Ordenar publicaciones"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
+            style={{
+              background: 'rgba(255, 255, 255, 0.06)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+            }}
           >
             <option value="recent">Más reciente</option>
             <option value="oldest">Más antigua</option>
