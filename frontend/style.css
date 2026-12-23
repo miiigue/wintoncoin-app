@@ -41,6 +41,21 @@ body:not(.dashboard-layout) .dashboard-main-content {
     display: contents;
 }
 
+/* El elemento flex de la SPA es #root. La fila desplazable no debe
+   determinar su anchura mínima ni desplazar el panel al centrarlo. */
+body:not(.dashboard-layout) > #root:has(.dashboard-main-content) {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+}
+
+@media (max-width: 768px) {
+    .dashboard-main-content .container.interaction-container {
+        padding-inline: clamp(12px, 4vw, 24px);
+    }
+}
+
+
 /* --- Contenedor Principal --- */
 .container {
     background-color: var(--surface-color);
@@ -2238,6 +2253,10 @@ hr {
 .p2p-modal-content {
     max-height: 85vh;
     overflow-y: auto;
+}
+
+.dashboard-main-content #publications-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
 }
 
 #publications-list {

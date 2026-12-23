@@ -245,14 +245,21 @@ export default function PublicationsFeed({
   const updateChipScroll = useCallback(() => {
     const el = chipsRef.current;
     if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    // Las flechas ocupan espacio. Si la fila completa ya cabe, retirar ambas.
+    const overflow = el.scrollWidth > el.parentElement.clientWidth + 1;
+    setCanScrollLeft(overflow && el.scrollLeft > 1);
+    setCanScrollRight(overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
   }, []);
 
   useEffect(() => {
+    const el = chipsRef.current;
+    if (!el) return;
     updateChipScroll();
-    window.addEventListener('resize', updateChipScroll);
-    return () => window.removeEventListener('resize', updateChipScroll);
+    const observer = new ResizeObserver(updateChipScroll);
+    observer.observe(el.parentElement);
+    observer.observe(el);
+    for (const chip of el.children) observer.observe(chip);
+    return () => observer.disconnect();
   }, [updateChipScroll]);
 
   const handleChipClick = (filterId) => {
@@ -361,8 +368,8 @@ export default function PublicationsFeed({
               onClick={() => chipsRef.current?.scrollTo({ left: 0, behavior: 'smooth' })}
               style={{
                 flexShrink: 0,
-                width: '40px',
-                height: '40px',
+                width: '44px',
+                height: '44px',
                 borderRadius: '999px',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -448,8 +455,8 @@ export default function PublicationsFeed({
               onClick={() => chipsRef.current?.scrollBy({ left: 160, behavior: 'smooth' })}
               style={{
                 flexShrink: 0,
-                width: '40px',
-                height: '40px',
+                width: '44px',
+                height: '44px',
                 borderRadius: '999px',
                 display: 'inline-flex',
                 alignItems: 'center',
