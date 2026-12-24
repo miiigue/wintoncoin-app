@@ -30,24 +30,207 @@ export async function publicationAccess(){
  }).finally(()=>{if(pending===request)pending=null;});
  pending=request;return request;
 }
-function notice(parent){
- const panel=document.createElement('section');panel.setAttribute('role','status');
- panel.style.cssText='padding:24px;border:1px solid #64748b;border-radius:16px;background:#14213d;color:white;margin:16px 0';
- const text=document.createElement('p');panel.append(text);
- const wallet=document.createElement('a');wallet.href='/wallet.html';wallet.textContent='Verificar mi identidad';wallet.className='button-link';
- const retry=document.createElement('button');retry.type='button';retry.textContent='Volver a comprobar';retry.className='button-link';
- panel.append(wallet,retry);parent.append(panel);return {panel,text,wallet,retry};
+function notice(parent, options = {}) {
+  const panel = document.createElement('section');
+  panel.setAttribute('role', 'status');
+  panel.style.cssText = [
+    'width:100%',
+    'max-width:440px',
+    'padding:22px',
+    'border:1px solid rgba(148,163,184,0.28)',
+    'border-radius:18px',
+    'background:linear-gradient(160deg,rgba(20,33,61,0.96),rgba(13,20,38,0.98))',
+    'box-shadow:0 20px 50px rgba(0,0,0,0.55)',
+    'backdrop-filter:blur(14px)',
+    'color:#f1f5f9',
+    'margin:auto',
+    'max-height:calc(100dvh - 32px)',
+    'overflow-y:auto',
+    'box-sizing:border-box',
+    'font-family:inherit'
+  ].join(';');
+
+  // Header
+  const header = document.createElement('div');
+  header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px';
+  const titleWrap = document.createElement('div');
+  titleWrap.style.cssText = 'display:flex;align-items:center;gap:10px';
+  const icon = document.createElement('span');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = '🛡️';
+  icon.style.cssText = 'font-size:1.35rem;line-height:1';
+  const title = document.createElement('h3');
+  title.textContent = 'Antes de continuar';
+  title.style.cssText = 'margin:0;font-size:1.1rem;font-weight:700;color:#ffffff';
+  titleWrap.append(icon, title);
+  header.append(titleWrap);
+
+  let closeIconBtn = null;
+  if (options.onClose) {
+    closeIconBtn = document.createElement('button');
+    closeIconBtn.type = 'button';
+    closeIconBtn.setAttribute('aria-label', 'Cerrar');
+    closeIconBtn.textContent = '×';
+    closeIconBtn.style.cssText = [
+      'background:rgba(255,255,255,0.06)',
+      'border:1px solid rgba(148,163,184,0.22)',
+      'color:#cbd5e1',
+      'width:34px',
+      'height:34px',
+      'border-radius:10px',
+      'font-size:1.25rem',
+      'line-height:1',
+      'cursor:pointer',
+      'display:flex',
+      'align-items:center',
+      'justify-content:center'
+    ].join(';');
+    closeIconBtn.onclick = options.onClose;
+    header.append(closeIconBtn);
+  }
+  panel.append(header);
+
+  const text = document.createElement('p');
+  text.style.cssText = 'margin:0 0 14px;font-size:0.92rem;line-height:1.45;color:#cbd5e1';
+  panel.append(text);
+
+  // 2-step checklist (Wallet -> KYC)
+  const steps = document.createElement('div');
+  steps.style.cssText = 'display:flex;flex-direction:column;gap:10px;margin-bottom:18px';
+  steps.hidden = true;
+
+  const makeStep = (num, label, desc) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:12px;border-radius:12px;border:1px solid rgba(148,163,184,0.2);background:rgba(255,255,255,0.04)';
+    const left = document.createElement('div');
+    left.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-width:0';
+    const heading = document.createElement('span');
+    heading.textContent = `${num}. ${label}`;
+    heading.style.cssText = 'font-size:0.9rem;font-weight:600;color:#f8fafc';
+    const sub = document.createElement('span');
+    sub.textContent = desc;
+    sub.style.cssText = 'font-size:0.8rem;color:#94a3b8;line-height:1.35';
+    left.append(heading, sub);
+    const badge = document.createElement('span');
+    badge.style.cssText = 'font-size:0.74rem;font-weight:600;padding:4px 8px;border-radius:999px;white-space:nowrap;flex-shrink:0';
+    row.append(left, badge);
+    return { row, badge };
+  };
+
+  const stepWallet = makeStep(1, 'Crea tu billetera', 'Necesaria para operar y proteger tus fondos.');
+  const stepKyc = makeStep(2, 'Verifica tu identidad (KYC)', 'Después de crear tu billetera, completa tu verificación.');
+  steps.append(stepWallet.row, stepKyc.row);
+  panel.append(steps);
+
+  // Primary contextual CTA
+  const wallet = document.createElement('a');
+  wallet.href = '/wallet.html';
+  wallet.textContent = 'Crear mi billetera';
+  wallet.style.cssText = [
+    'display:flex',
+    'align-items:center',
+    'justify-content:center',
+    'width:100%',
+    'min-height:46px',
+    'border-radius:12px',
+    'background:linear-gradient(135deg,#2563eb,#4f46e5)',
+    'color:#ffffff',
+    'font-size:0.95rem',
+    'font-weight:600',
+    'text-decoration:none',
+    'box-sizing:border-box',
+    'margin-bottom:10px'
+  ].join(';');
+  panel.append(wallet);
+
+  // Secondary actions row
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:10px;align-items:center;justify-content:stretch';
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.textContent = 'Volver a comprobar';
+  retry.style.cssText = [
+    'flex:1',
+    'min-height:42px',
+    'border-radius:10px',
+    'border:1px solid rgba(148,163,184,0.32)',
+    'background:rgba(255,255,255,0.06)',
+    'color:#e2e8f0',
+    'font-size:0.86rem',
+    'font-weight:500',
+    'cursor:pointer'
+  ].join(';');
+  actions.append(retry);
+
+  let closeBtn = null;
+  if (options.onClose) {
+    closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = 'Cerrar';
+    closeBtn.style.cssText = [
+      'flex:1',
+      'min-height:42px',
+      'border-radius:10px',
+      'border:1px solid rgba(148,163,184,0.2)',
+      'background:transparent',
+      'color:#cbd5e1',
+      'font-size:0.86rem',
+      'font-weight:500',
+      'cursor:pointer'
+    ].join(';');
+    closeBtn.onclick = options.onClose;
+    actions.append(closeBtn);
+  }
+  panel.append(actions);
+  parent.append(panel);
+  return { panel, text, steps, stepWallet, stepKyc, wallet, retry, closeBtn, closeIconBtn };
 }
-async function checkView(view){
- view.text.textContent='Comprobando tu verificación de identidad…';view.retry.disabled=true;view.wallet.hidden=true;
- try{const result=await publicationAccess();
-  document.querySelectorAll('[data-publication-kyc]').forEach(badge=>{badge.textContent=result.approved===true?'':' 🔒';if(badge.parentElement)badge.parentElement.title=result.approved===true?'':'Verifica tu identidad para publicar';});
-  if(result.approved===true)return true;
-  view.text.textContent='Para crear cualquier publicación necesitas tener tu verificación de identidad (KYC) aprobada.';
-  view.wallet.hidden=false;
- }catch{view.text.textContent='No pudimos comprobar tu verificación de identidad. Puedes reintentar; esto no significa que haya sido rechazada.';}
- finally{view.retry.disabled=false;}
- return false;
+
+function setBadge(el, ok, okText, pendingText) {
+  el.textContent = ok ? okText : pendingText;
+  el.style.background = ok ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)';
+  el.style.color = ok ? '#34d399' : '#fbbf24';
+  el.style.border = ok ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(245,158,11,0.35)';
+}
+
+async function checkView(view) {
+  view.text.textContent = 'Comprobando tu billetera y verificación de identidad…';
+  view.retry.disabled = true;
+  view.wallet.hidden = true;
+  view.steps.hidden = true;
+  try {
+    const result = await publicationAccess();
+    const approved = result.approved === true;
+    const hasWallet = result.hasWallet === true;
+    document.querySelectorAll('[data-publication-kyc]').forEach(badge => {
+      badge.textContent = approved ? '' : ' 🔒';
+      if (badge.parentElement) {
+        badge.parentElement.title = approved
+          ? ''
+          : hasWallet
+            ? 'Verifica tu identidad para publicar u operar'
+            : 'Crea tu billetera y verifica tu identidad para publicar u operar';
+      }
+    });
+    if (approved) return true;
+
+    view.steps.hidden = false;
+    setBadge(view.stepWallet.badge, hasWallet, '✓ Lista', 'Pendiente');
+    setBadge(view.stepKyc.badge, false, '✓ Aprobada', 'Pendiente');
+    if (!hasWallet) {
+      view.text.textContent = 'Para publicar o realizar operaciones, primero crea tu billetera. Luego deberás completar tu verificación de identidad (KYC).';
+      view.wallet.textContent = 'Crear mi billetera';
+    } else {
+      view.text.textContent = 'Tu billetera ya está lista. Solo te falta completar tu verificación de identidad (KYC) para publicar o realizar operaciones.';
+      view.wallet.textContent = 'Verificar mi identidad';
+    }
+    view.wallet.hidden = false;
+  } catch {
+    view.text.textContent = 'No pudimos comprobar tu estado en este momento. Puedes volver a intentarlo; esto no significa que haya sido rechazado.';
+  } finally {
+    view.retry.disabled = false;
+  }
+  return false;
 }
 export function protectPublicationForm(form){
  const previousDisplay=form.style.display;form.hidden=true;form.inert=true;form.style.display='none';
@@ -76,12 +259,15 @@ export function installPublicationEntryGuards(){
    return;
   }
   if(dialog)return;
-  dialog=document.createElement('div');dialog.className='modal';dialog.style.cssText='display:flex;position:fixed;inset:0;z-index:10000;background:#000b;align-items:center;justify-content:center;padding:20px';
-  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Verificación para publicar');
-  const view=notice(dialog);view.panel.style.maxWidth='480px';
-  const close=document.createElement('button');close.type='button';close.textContent='Cerrar';view.panel.append(close);
-  const current=dialog;const dismiss=()=>{current.remove();if(dialog===current)dialog=null;button.focus();};close.onclick=dismiss;
-  document.body.append(dialog);close.focus();
+  dialog=document.createElement('div');dialog.className='modal';dialog.style.cssText='display:flex;position:fixed;inset:0;z-index:10000;background:rgba(2,6,23,0.78);backdrop-filter:blur(6px);align-items:flex-start;justify-content:center;overflow-y:auto;padding:16px;box-sizing:border-box';
+  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Requisitos para continuar');
+  const current=dialog;
+  const onKeyDown=e=>{if(e.key==='Escape')dismiss();};
+  const dismiss=()=>{document.removeEventListener('keydown',onKeyDown);current.remove();if(dialog===current)dialog=null;button.focus();};
+  const view=notice(dialog,{onClose:dismiss});
+  dialog.addEventListener('click',e=>{if(e.target===current)dismiss();});
+  document.addEventListener('keydown',onKeyDown);
+  document.body.append(dialog);(view.closeIconBtn||view.closeBtn||view.retry).focus();
   const check=async()=>{if(await checkView(view)&&dialog===current){dismiss();permitted.add(button);button.click();}};
   view.retry.onclick=()=>{cached=null;check();};check();
  };

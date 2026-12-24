@@ -73,10 +73,10 @@ function isPendingForUser(pub, username) {
     return true;
   }
 
-  // Como autor: tiene participantes pendientes de aprobar o por confirmar pago
+  // Como autor: tiene participantes pendientes de aprobar, aprobados en curso o por confirmar pago
   if (pub.author_username === username && Array.isArray(pub.participants) && pub.participants.length > 0) {
     const hasPendingActions = pub.participants.some(
-      (p) => p.status === 'pending_approval' || p.status === 'completed'
+      (p) => p.status === 'pending_approval' || p.status === 'completed' || p.status === 'approved'
     );
     if (hasPendingActions) return true;
   }
@@ -131,14 +131,16 @@ function getCardStatusMessage(pub, username) {
   if (isAuthor && Array.isArray(pub.participants) && pub.participants.length > 0) {
     const pendingApproval = pub.participants.filter((p) => p.status === 'pending_approval').length;
     const pendingPayment = pub.participants.filter((p) => p.status === 'completed').length;
+    const approvedInProgress = pub.participants.filter((p) => p.status === 'approved').length;
 
-    if (pendingApproval > 0 || pendingPayment > 0) {
+    if (pendingApproval > 0 || pendingPayment > 0 || approvedInProgress > 0) {
       const parts = [];
       if (pendingApproval > 0) parts.push(`${pendingApproval} por aprobar`);
       if (pendingPayment > 0) parts.push(`${pendingPayment} por pagar`);
+      if (approvedInProgress > 0) parts.push(`${approvedInProgress} en curso`);
       return {
         message: parts.join(' · '),
-        className: 'status-author-action'
+        className: pendingApproval > 0 || pendingPayment > 0 ? 'status-author-action' : 'status-approved'
       };
     }
   }
@@ -296,7 +298,9 @@ export default function PublicationsFeed({
     // --- Paso 1: Filtro por tipo o estado activo ---
     if (activeFilter === 'all') {
       if (effectiveUsername) {
-        result = result.filter((p) => p.author_username !== effectiveUsername);
+        // Restaura en "Todos" las publicaciones propias que estén en proceso para el usuario;
+        // las propias sin acciones pendientes permanecen únicamente en "Mías".
+        result = result.filter((p) => p.author_username !== effectiveUsername || isPendingForUser(p, effectiveUsername));
       }
     } else if (activeFilter === 'mine') {
       result = result.filter((p) => Boolean(effectiveUsername) && p.author_username === effectiveUsername);

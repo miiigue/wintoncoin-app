@@ -13,13 +13,22 @@ async function enqueuePaymentNotifications(client, {
   receiverId,
   payerReceipt,
   receiverReceipt
-}) {
+}, env = process.env) {
   if (!operationKey || !payerId || !receiverId) return 0;
+  // Vincular origen fiable al encolar sin bloquear la transacción de liquidación si el entorno es inválido.
+  let originEnvironment = 'unknown';
+  try {
+    originEnvironment = resolveReceiptEnvironment(env);
+  } catch {
+    originEnvironment = 'unknown';
+  }
+  const boundPayerReceipt = { ...payerReceipt, environment: originEnvironment };
+  const boundReceiverReceipt = { ...receiverReceipt, environment: originEnvironment };
   const rows = [
-    [operationKey, 'payment_received', receiverId, 'push', JSON.stringify({ reference: receiverReceipt.reference || null })],
-    [operationKey, 'payment_received', receiverId, 'email', JSON.stringify(receiverReceipt)],
-    [operationKey, 'payment_sent', payerId, 'push', JSON.stringify({ reference: payerReceipt.reference || null })],
-    [operationKey, 'payment_sent', payerId, 'email', JSON.stringify(payerReceipt)]
+    [operationKey, 'payment_received', receiverId, 'push', JSON.stringify({ reference: receiverReceipt.reference || null, environment: originEnvironment })],
+    [operationKey, 'payment_received', receiverId, 'email', JSON.stringify(boundReceiverReceipt)],
+    [operationKey, 'payment_sent', payerId, 'push', JSON.stringify({ reference: payerReceipt.reference || null, environment: originEnvironment })],
+    [operationKey, 'payment_sent', payerId, 'email', JSON.stringify(boundPayerReceipt)]
   ];
   const res = await client.query(`
     INSERT INTO payment_notification_outbox
@@ -51,11 +60,27 @@ function buildDiscreetPush(eventType) {
 }
 
 /**
+ * Determina de forma estricta (fail-closed) el entorno del servidor para los comprobantes por correo.
+ * - 'demo': requiere IS_DEMO_ENV === 'true' exacto y WINTON_ENVIRONMENT_ID === 'demo'
+ * - 'production': requiere IS_DEMO_ENV === 'false' exacto y WINTON_ENVIRONMENT_ID === 'production'
+ * - Cualquier otro caso (ausente, 'TRUE', 'invalid' o contradictorio) lanza error.
+ */
+function resolveReceiptEnvironment(env = process.env) {
+  const isDemoRaw = env?.IS_DEMO_ENV;
+  const envId = String(env?.WINTON_ENVIRONMENT_ID || '').trim().toLowerCase();
+  if (isDemoRaw === 'true' && envId === 'demo') return 'demo';
+  if (isDemoRaw === 'false' && envId === 'production') return 'production';
+  throw new Error('Entorno de comprobantes no configurado de forma válida o contradictorio.');
+}
+
+/**
  * Construye un correo de comprobante completo y profesional reutilizando sendTransactionEmail (DRY).
  * Nunca confunde BLUE con BLUE IOU ni promete 30 días fijos o disponibilidad inmediata.
  */
-function buildReceiptEmail(toEmail, eventType, payload = {}) {
-  const details = [{label:'Entorno',value:'DEMO · Operación de prueba'}];
+function buildReceiptEmail(toEmail, eventType, payload = {}, env = process.env) {
+  const mode = resolveReceiptEnvironment(env);
+  const isDemo = mode === 'demo';
+  const details = isDemo ? [{ label: 'Entorno', value: 'DEMO · Operación de prueba' }] : [];
   if (payload.reference) details.push({ label: 'Referencia', value: String(payload.reference) });
   if (payload.concept) details.push({ label: 'Concepto', value: String(payload.concept).slice(0, 120) });
   if (payload.settledAt) {
@@ -81,9 +106,13 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
     });
     return {
       toEmail,
-      subject: '[DEMO] Comprobante de cobro confirmado — WintonCoin',
-      title: 'DEMO · Cobro de prueba confirmado',
-      message: 'Operación de prueba en WintonCoin Demo. Los importes son ficticios y no tienen valor monetario.',
+      subject: isDemo
+        ? '[DEMO] Comprobante de cobro confirmado — WintonCoin'
+        : 'Comprobante de cobro confirmado — WintonCoin',
+      title: isDemo ? 'DEMO · Cobro de prueba confirmado' : 'Cobro confirmado',
+      message: isDemo
+        ? 'Operación de prueba en WintonCoin Demo. Los importes son ficticios y no tienen valor monetario.'
+        : 'Tu cobro quedó confirmado y registrado en WintonCoin.',
       amount: `${payload.netAmount || payload.amount || '0'} BLUE`,
       details
     };
@@ -113,9 +142,13 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
   }
   return {
     toEmail,
-    subject: '[DEMO] Comprobante de pago confirmado — WintonCoin',
-    title: 'DEMO · Pago de prueba confirmado',
-    message: 'Operación de prueba en WintonCoin Demo. Los importes son ficticios y no tienen valor monetario.',
+    subject: isDemo
+      ? '[DEMO] Comprobante de pago confirmado — WintonCoin'
+      : 'Comprobante de pago confirmado — WintonCoin',
+    title: isDemo ? 'DEMO · Pago de prueba confirmado' : 'Pago confirmado',
+    message: isDemo
+      ? 'Operación de prueba en WintonCoin Demo. Los importes son ficticios y no tienen valor monetario.'
+      : 'Tu pago quedó confirmado y registrado en WintonCoin.',
     amount: `${payload.total || payload.amount || '0'} BLUE`,
     details
   };
@@ -133,6 +166,22 @@ function outcome(result, channel) {
 }
 
 async function deliver(pool,row,options) {
+  // Validación común de entorno y origen ANTES de despachar por cualquier canal (push o email).
+  const env = options.env || process.env;
+  let serverMode;
+  try {
+    serverMode = resolveReceiptEnvironment(env);
+  } catch {
+    // Entorno inválido o contradictorio: no despachar ni push ni correo ambiguo.
+    return 'failed';
+  }
+  const originEnv = typeof row.payload?.environment === 'string'
+    ? row.payload.environment.trim().toLowerCase()
+    : null;
+  if (!originEnv || originEnv !== serverMode) {
+    // Registro legado sin origen verificable o discrepancia de entorno: nunca enviar por ningún canal.
+    return 'failed';
+  }
   if (row.channel === 'push') {
     if (!Number(row.device_id)) return 'skipped';
     const push = options.sendPush || require('./notificationService').sendNotificationToUser;
@@ -143,7 +192,7 @@ async function deliver(pool,row,options) {
   const email = user.rows[0]?.email;
   if (!email) return 'skipped';
   const send = options.sendEmail || require('./emailService').sendTransactionEmail;
-  const message = buildReceiptEmail(email,row.event_type,row.payload);
+  const message = buildReceiptEmail(email,row.event_type,row.payload,env);
   return outcome(await send({...message,paymentReceipt:true}),'email');
 }
 
@@ -199,4 +248,4 @@ async function dispatchBatch(pool,options={}) {
   return stats;
 }
 
-module.exports={enqueuePaymentNotifications,buildDiscreetPush,buildReceiptEmail,dispatchBatch,outcome};
+module.exports={enqueuePaymentNotifications,buildDiscreetPush,buildReceiptEmail,resolveReceiptEnvironment,dispatchBatch,outcome};
