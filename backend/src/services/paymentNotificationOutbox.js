@@ -51,17 +51,29 @@ function buildDiscreetPush(eventType) {
 }
 
 /**
- * Construye los campos del correo de comprobante reutilizando sendTransactionEmail (DRY).
+ * Construye un correo de comprobante completo y profesional reutilizando sendTransactionEmail (DRY).
  * Nunca confunde BLUE con BLUE IOU ni promete 30 días fijos o disponibilidad inmediata.
  */
 function buildReceiptEmail(toEmail, eventType, payload = {}) {
   const details = [];
   if (payload.reference) details.push({ label: 'Referencia', value: String(payload.reference) });
-
+  if (payload.concept) details.push({ label: 'Concepto', value: String(payload.concept).slice(0, 120) });
+  if (payload.settledAt) {
+    const dt = new Date(payload.settledAt);
+    if (!Number.isNaN(dt.getTime())) {
+      details.push({ label: 'Fecha', value: dt.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }) });
+    }
+  }
 
   if (eventType === 'payment_received') {
+    if (payload.payer) details.push({ label: 'De', value: `@${String(payload.payer).replace(/^@/, '')}` });
+    if (payload.amount) details.push({ label: 'Importe', value: `${payload.amount} BLUE` });
     if (payload.fee && Number(payload.fee) > 0) {
       details.push({ label: 'Comisión', value: `${payload.fee} BLUE` });
+    }
+    if (payload.netAmount) details.push({ label: 'Neto recibido', value: `${payload.netAmount} BLUE` });
+    if (payload.amortizedBlue && Number(payload.amortizedBlue) > 0) {
+      details.push({ label: 'Amortización aplicada', value: `${payload.amortizedBlue} BLUE` });
     }
     details.push({
       label: 'Disponibilidad',
@@ -69,19 +81,23 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
     });
     return {
       toEmail,
-      subject: 'Cobro confirmado en WintonCoin',
+      subject: 'Comprobante de cobro confirmado — WintonCoin',
       title: '¡Cobro confirmado!',
-      message: 'Tu cobro quedó confirmado y registrado en tu cuenta. Puedes consultar el detalle completo dentro de la app.',
+      message: 'Este es tu comprobante oficial de WintonCoin. Consérvalo para tu registro.',
       amount: `${payload.netAmount || payload.amount || '0'} BLUE`,
       details
     };
   }
 
+  if (payload.recipient) details.push({ label: 'Para', value: `@${String(payload.recipient).replace(/^@/, '')}` });
+  if (payload.amount) {
+    details.push({ label: 'Importe sin comisión', value: `${payload.amount} BLUE` });
+  }
   if (payload.fee && Number(payload.fee) > 0) {
     details.push({ label: 'Comisión', value: `${payload.fee} BLUE` });
   }
-  if (payload.total && payload.amount) {
-    details.push({ label: 'Importe sin comisión', value: `${payload.amount} BLUE` });
+  if (payload.total) {
+    details.push({ label: 'Total de la operación', value: `${payload.total} BLUE` });
   }
   if (payload.blueUsed && Number(payload.blueUsed) > 0) {
     details.push({ label: 'BLUE utilizado', value: `${payload.blueUsed} BLUE` });
@@ -92,11 +108,14 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
       details.push({ label: 'Plazo del compromiso', value: `${payload.durationDays} días desde confirmación` });
     }
   }
+  if (payload.amortizedBlue && Number(payload.amortizedBlue) > 0) {
+    details.push({ label: 'Amortización aplicada', value: `${payload.amortizedBlue} BLUE` });
+  }
   return {
     toEmail,
-    subject: 'Pago confirmado en WintonCoin',
+    subject: 'Comprobante de pago confirmado — WintonCoin',
     title: '¡Pago confirmado!',
-    message: 'Tu pago quedó confirmado y registrado en tu cuenta. Puedes consultar el detalle completo dentro de la app.',
+    message: 'Este es tu comprobante oficial de WintonCoin. Consérvalo para tu registro.',
     amount: `${payload.total || payload.amount || '0'} BLUE`,
     details
   };

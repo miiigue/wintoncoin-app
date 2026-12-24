@@ -70,7 +70,7 @@ function hasQuota(data){
   return data?.enabled===true&&!data.globalExhausted&&data.remaining>0;
 }
 
-function Dialog({id,quote,onClose,recipient}) {
+function Dialog({id,quote,onClose,recipient,concept}) {
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(()=>sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true'?'Estamos comprobando el estado sin repetir el envío.':'Revisa el pago antes de confirmarlo en tu dispositivo.');
   const a=quote.authorization?.message;
   const inFlight=useRef(false);
@@ -206,6 +206,7 @@ function Dialog({id,quote,onClose,recipient}) {
     </div>
     {checkOnly&&<p role="status">Lo estamos revisando por ti. Puedes cerrar esta ventana sin repetir el pago.</p>}
     {a&&<div style={{background:'rgba(255,255,255,0.05)',padding:'12px 14px',borderRadius:'10px',marginBottom:'14px',border:'1px solid rgba(255,255,255,0.08)'}}>
+      {concept&&<p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Concepto:</strong> {concept}</p>}
       <p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Destinatario:</strong> {recipient?`@${recipient} `:''}<span className="operation-address" style={{color:'#38bdf8',fontSize:'0.85rem'}}>{a.payee}</span></p>
       <p style={{margin:'4px 0'}}><strong>Importe:</strong> {formatUnits(a.amount,6)} BLUE</p>
       <p style={{margin:'4px 0'}}><strong>Comisión:</strong> {formatUnits(BigInt(a.amount)*BigInt(a.feeBps)/10000n,6)} BLUE</p>
@@ -277,11 +278,11 @@ function Dialog({id,quote,onClose,recipient}) {
     {showSponsorInfo&&<SponsorshipInfo onDismiss={()=>setShowSponsorInfo(false)}/>}
   </section></div>;
 }
-export async function authorizeMarketplace(id,{recipient,quote:existingQuote}={}){
+export async function authorizeMarketplace(id,{recipient,concept,quote:existingQuote}={}){
   const quote=existingQuote||await operationRequest('/marketplace/'+id);
   if(!quote.authorization)return quote;
   return new Promise(resolve=>{
     const container=document.createElement('div');document.body.appendChild(container);const root=createRoot(container);
-    root.render(<Dialog id={id} quote={quote} recipient={recipient} onClose={result=>{root.unmount();container.remove();resolve(result);}}/>);
+    root.render(<Dialog id={id} quote={quote} recipient={recipient} concept={concept} onClose={result=>{root.unmount();container.remove();resolve(result);}}/>);
   });
 }

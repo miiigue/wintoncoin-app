@@ -195,6 +195,7 @@ document.addEventListener('DOMContentLoaded', () => {
         recoveryNotice='';
         sessionStorage.removeItem(recoveryKey);
         sessionStorage.removeItem(recipientKey);
+        sessionStorage.removeItem(recoveryKey+':concept');
         sessionStorage.removeItem(donationKey);
     }
     function updatePendingPaymentUI(){
@@ -221,6 +222,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if(cancellingPurchase)return false;
         const id=sessionStorage.getItem(recoveryKey);
         if(!id){updatePendingPaymentUI();return true;}
+        if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)){
+            clearRecovery();
+            if(manual)showCustomAlert('La referencia guardada no es válida. Consulta tu historial antes de repetir el pago.');
+            return false;
+        }
         if(recoveringPayment){
             if(manual)showCustomAlert('Estamos comprobando el pago anterior. Espera a que termine la consulta.');
             return false;
@@ -232,11 +238,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
             trackedPaymentId=['pending','confirmed'].includes(result.state)&&/^0x[0-9a-f]{64}$/i.test(result.txHash)?id:null;
             const savedRecipient=sessionStorage.getItem(recipientKey);
+            const savedConcept=sessionStorage.getItem(recoveryKey+':concept')||window.currentPublication?.title||null;
             if(result.authorization){
                 const submitted=sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true';
                 recoveryNotice=submitted&&!result.canRetryAuthorization?'Estamos verificando el envío anterior. Conservamos la referencia del pago. No vuelvas a firmar.':'Puedes revisar el resumen del pago o solicitar la cancelación de la compra.';
                 if(!manual){if(submitted){recoveryAttempt++;scheduleRecovery();}return false;} // No background signature prompts.
-                result=await authorizeMarketplace(id,{recipient:savedRecipient,quote:result});
+                result=await authorizeMarketplace(id,{recipient:savedRecipient,concept:savedConcept,quote:result});
                 if(!result){
                     if(sessionStorage.getItem('winton-marketplace-submitted:'+id)){
                         recoveryNotice='Comprobando el envío anterior. No vuelvas a firmar.';
@@ -1655,55 +1662,22 @@ Puedes ver los detalles aquí:`;
      * Consulta las condiciones vigentes; el servidor verifica la cuenta antes de solicitar la firma.
      */
     async function openPaymentAuthorizationModal(pubId, workerUsername, action=null) {
-        if (!elements.paymentAuthorizationModal) throw new Error('No se pudo abrir el resumen. Recarga la página e intenta nuevamente.');
-
-        // La autorización usa la cuenta recuperable y su passkey; no el PIN antiguo.
+        // Flujo directo de pantalla única (CODEX-293):
+        // Se conserva GET /marketplace/terms para enviar expectedFeeBps y detectar cambios de comisión,
+        // pero se omite el 1er modal estimado y se abre directamente la cotización real EIP-712.
         const pub = window.currentPublication || {};
         const terms = await operationRequest('/marketplace/terms');
-        if(!terms.success)throw new Error(terms.message||'No se pudo comprobar la comisión del contrato. Intenta nuevamente.');
-        const grossBlue = Number(action?.amount ?? pub.blue_cost);
-        const commissionPct = Number(terms.feeBps)/100;
-        pendingPaymentAction={...(action||{endpoint:`/publications/${pubId}/confirm-payment`,body:{confirmerUsername:storedUsername,workerUsername}}),expectedFeeBps:terms.feeBps};
-        const commissionAmount = Math.floor(Math.round(grossBlue*1e6)*Number(terms.feeBps)/10000)/1e6;
-        const totalRed = grossBlue + commissionAmount;
-        const debtCycleDays = Number(terms.durationSeconds)/86400;
-
-        const dueDate = new Date(Date.now() + debtCycleDays * 24 * 60 * 60 * 1000).toLocaleDateString('es-ES', {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric'
-        });
-
-        // Helper bancario/FinTech para montos tabulares limpios y profesionales sin superíndices partidos
-        const formatPlainAmount = (val) => {
-            const num = Number(val) || 0;
-            return num.toLocaleString('es-ES', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-        };
-
-        if (elements.authModalTaskTitle) elements.authModalTaskTitle.textContent = pub.title || 'Autorización de Tarea';
-        if (elements.authModalWorker) elements.authModalWorker.textContent = `@${workerUsername}`;
-        if (elements.authModalGrossAmount) elements.authModalGrossAmount.textContent = `${formatPlainAmount(grossBlue)} BLUE`;
-        if (elements.authModalCommissionLabel) elements.authModalCommissionLabel.textContent = `Comisión (${commissionPct}%):`;
-        if (elements.authModalCommissionAmount) elements.authModalCommissionAmount.textContent = `+ ${formatPlainAmount(commissionAmount)} BLUE`;
-        if (elements.authModalTotalRed) elements.authModalTotalRed.textContent = `${formatPlainAmount(totalRed)} RED`;
-        if (elements.authModalDueDate) elements.authModalDueDate.textContent = `${dueDate} (${debtCycleDays} días tras confirmación)`;
-
-        if (elements.authModalPinInput) {
-            elements.authModalPinInput.value = '';
+        const rawFee = terms?.feeBps;
+        const validFeeType = (typeof rawFee === 'number' && Number.isInteger(rawFee)) || (typeof rawFee === 'string' && /^\d+$/.test(rawFee));
+        const feeBpsNum = validFeeType ? Number(rawFee) : NaN;
+        if(terms?.success !== true || !validFeeType || feeBpsNum < 0 || feeBpsNum > 10000){
+            throw new Error(terms?.message||'No se pudo comprobar la comisión del contrato. Intenta nuevamente.');
         }
-        if (elements.authModalStatusNotice) elements.authModalStatusNotice.style.display = 'none';
-        if (elements.authModalConfirmBtn) {
-            elements.authModalConfirmBtn.disabled = false;
-            elements.authModalConfirmBtn.innerHTML = '<span>✍️</span> Autorizar y Pagar';
-            elements.authModalConfirmBtn.onclick = async () => {
-                await executeAuthorizedPayment(pubId, workerUsername);
-            };
-        }
-
-        elements.paymentAuthorizationModal.style.display = 'flex';
-        if (elements.authModalPinInput) {
-            setTimeout(() => elements.authModalPinInput.focus(), 200);
-        }
+        const resolvedAction={...(action||{endpoint:`/publications/${pubId}/confirm-payment`,body:{confirmerUsername:storedUsername,workerUsername}}),expectedFeeBps:String(feeBpsNum)};
+        pendingPaymentAction=resolvedAction;
+        if(workerUsername)sessionStorage.setItem(recipientKey,workerUsername);
+        if(pub.title)sessionStorage.setItem(recoveryKey+':concept',pub.title);
+        return fetchFromServer(resolvedAction.endpoint,'POST',{...resolvedAction.body,expectedFeeBps:resolvedAction.expectedFeeBps});
     }
 
     /**
@@ -1836,10 +1810,15 @@ Puedes ver los detalles aquí:`;
             if(endpoint==='/rate' && response.status>=500)return {success:false,uncertain:true};
             if(endpoint==='/rate' && response.status===400)return {success:false};
             if(result.code==='PAYMENT_PENDING'){
+                const isUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
                 if(cancellingSale){
-                    if(result.operationId&&!sessionStorage.getItem(recoveryKey))sessionStorage.setItem(recoveryKey,result.operationId);
+                    if(isUuid(result.operationId)&&!sessionStorage.getItem(recoveryKey))sessionStorage.setItem(recoveryKey,result.operationId);
                     recoveryNotice=result.message||'No se pudo cancelar porque hay un pago en curso. Consulta su estado sin repetir la firma.';
                     showCustomAlert(recoveryNotice);
+                    return null;
+                }
+                if(!isUuid(result.operationId)){
+                    showCustomAlert(result.message||'No recibimos una referencia válida para este pago. Consulta tu historial antes de repetirlo.');
                     return null;
                 }
                 sessionStorage.setItem(recoveryKey,result.operationId);
@@ -1850,8 +1829,10 @@ Puedes ver los detalles aquí:`;
                 return {...result,pending:true};
             }
             if(result.code==='PAYMENT_SETTLED'){
+                const isUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
                 const settledRecipient=sessionStorage.getItem(recipientKey)||body?.workerUsername||window.currentPublication?.author_username||null;
-                const settledOpId=result.operationId||sessionStorage.getItem(recoveryKey)||'';
+                const prevStored=sessionStorage.getItem(recoveryKey);
+                const settledOpId=isUuid(result.operationId)?result.operationId:(isUuid(prevStored)?prevStored:'');
                 if(result.settled!==true){
                     if(!settledOpId){showCustomAlert('Consulta el historial para comprobar el pago antes de repetirlo.');return null;}
                     sessionStorage.setItem(recoveryKey,settledOpId);
