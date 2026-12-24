@@ -96,7 +96,7 @@ class MarketplacePayments {
   const coreAddress=deployment.isV6Epoch(this.config.epoch)?this.config.contracts.PaymentEngine:this.config.contracts.CoreProtocol;
   const key=['marketplace',this.config.chainId,coreAddress.toLowerCase(),reference].join(':');
   const signer=new Wallet(this.options.relayerKey||process.env.RELAYER_PRIVATE_KEY);
-  const payload={...p,epoch:this.config.epoch,publicationSnapshot:hash(JSON.stringify(publicationSnapshot)),paymentKey:key,amount:formatUnits(amount,6),payerId:payer.id,payeeId:payee.id,payerWallet:payer.web3_wallet_address.toLowerCase(),payeeWallet:payee.web3_wallet_address.toLowerCase(),fingerprint:this.config.fingerprint,core:coreAddress};
+  const payload={...p,epoch:this.config.epoch,publicationTitle:publicationSnapshot.title||null,publicationSnapshot:hash(JSON.stringify(publicationSnapshot)),paymentKey:key,amount:formatUnits(amount,6),payerId:payer.id,payeeId:payee.id,payerWallet:payer.web3_wallet_address.toLowerCase(),payeeWallet:payee.web3_wallet_address.toLowerCase(),fingerprint:this.config.fingerprint,core:coreAddress};
   // The controller holds the publication lock. Persist outside its transaction;
   // user_id is intentionally NULL to avoid waiting on its users FK row locks.
   {
@@ -209,14 +209,22 @@ class MarketplacePayments {
  async status(userId,operationId) {
   const row=await this.store.get(operationId);
   if(row.kind!=='marketplace'||row.payload.payerId!==userId)throw error('Pago no encontrado.',404);
+  // Usar la misma instantánea de la operación, nunca los rótulos del navegador.
+  const paymentContext={
+   publicationId:String(row.payload.publicationId),
+   recipient:row.payload.payee,
+   address:row.payload.payeeWallet,
+   concept:row.payload.publicationTitle||null
+  };
+  const paymentResult={...publicResult(row),paymentContext};
   const settled=(await this.journalPool.query('SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1',[row.id])).rowCount>0;
   if(row.state==='abandoned'&&row.error_code==='EXPIRED_UNSENT'&&row.steps.length===0&&!settled)
-   return expiredPayment(row);
+   return {...expiredPayment(row),paymentContext};
   if(row.state==='abandoned'&&row.error_code==='CANCELLED_UNSENT'&&row.steps.length===0&&!settled)
-   return {...publicResult(row),state:'expired',authorization:null,success:false,settled:false,canRenew:true,cancelled:true,message:'La compra fue cancelada sin envío. Vuelve a la publicación.'};
+   return {...paymentResult,state:'expired',authorization:null,success:false,settled:false,canRenew:true,cancelled:true,message:'La compra fue cancelada sin envío. Vuelve a la publicación.'};
   if(row.state==='prepared'&&deployment.isV6Epoch(row.payload.epoch)){
    if(row.payload.fingerprint!==this.config.fingerprint)throw error('El despliegue del pago cambió.');
-   const waiting={...publicResult(row),authorization:null,requiresSignature:false,canRetryAuthorization:false,success:false,settled:false,message:'Estamos comprobando la autorización. Consulta este mismo pago.'};
+   const waiting={...paymentResult,authorization:null,requiresSignature:false,canRetryAuthorization:false,success:false,settled:false,message:'Estamos comprobando la autorización. Consulta este mismo pago.'};
    if(row.steps.length!==0||!row.payload.authorization||settled)return waiting;
    const block=await this.rpc.getBlock('latest');
    if(!Number.isSafeInteger(block?.timestamp)||block.timestamp<=0||!Number.isSafeInteger(Number(row.payload.authorization.deadline))||Number(row.payload.authorization.deadline)<=0)return waiting;
@@ -231,15 +239,15 @@ class MarketplacePayments {
       AND steps='[]'::jsonb AND payload=$2::jsonb AND sender=$3
       AND NOT EXISTS (SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1)`,[row.id,JSON.stringify(row.payload),row.sender]);
      if(!check.rowCount)return waiting;
-     if(expired)return expiredPayment(row);
+     if(expired)return {...expiredPayment(row),paymentContext};
      if(blocker)return {...waiting,code:blocker.code,message:blocker.message};
-     return {...publicResult(row),authorization:v6.paymentRequest(this.config.contracts,row.payload.authorization),canRetryAuthorization:true,success:false,settled:false,message:'Revisa y autoriza el pago en tu dispositivo.'};
+     return {...paymentResult,authorization:v6.paymentRequest(this.config.contracts,row.payload.authorization),canRetryAuthorization:true,success:false,settled:false,message:'Revisa y autoriza el pago en tu dispositivo.'};
     });
    }catch(err){if(err.code==='SIGNER_LOCK_BUSY')return waiting;throw err;}
   }
   if(row.state==='prepared'&&row.steps.length===0&&row.payload.authorization&&!settled){
    const block=await this.rpc.getBlock('latest');
-   if(canRenewUnsentPayment(row,block?.timestamp,settled))return expiredPayment(row);
+   if(canRenewUnsentPayment(row,block?.timestamp,settled))return {...expiredPayment(row),paymentContext};
   }
   if(row.state==='prepared'&&row.payload.authorization)await assertTreasuryReady(new Contract(row.payload.core,abi,this.rpc),row.payload.authorization.amount,row.payload.authorization.feeBps);
   // Cuando el pago ya está liquidado (settled === true), construir el comprobante con datos reales confirmados.
@@ -286,7 +294,7 @@ class MarketplacePayments {
     settledAt
    };
   }
-  return {...publicResult(row),...(receiptSummary?{receipt:receiptSummary}:{}),authorization:row.state==='prepared'?{domain:{name:'WintonCore',version:'5',chainId:this.config.chainId,verifyingContract:row.payload.core},types:mixedTypes,primaryType:'MixedPayment',message:row.payload.authorization}:null,success:settled,settled,message:settled?'Pago confirmado y registrado.':row.state==='failed'?'El contrato rechazó este intento. Puedes abrir el resumen y autorizar otro intento en tu dispositivo.':row.state==='conflict'?'El pago necesita revisión. Conserva esta referencia; no se enviará un pago nuevo automáticamente.':'Pago registrado. Puedes cerrar esta ventana mientras verificamos el resultado. No repitas el pago.'};
+  return {...paymentResult,...(receiptSummary?{receipt:receiptSummary}:{}),authorization:row.state==='prepared'?{domain:{name:'WintonCore',version:'5',chainId:this.config.chainId,verifyingContract:row.payload.core},types:mixedTypes,primaryType:'MixedPayment',message:row.payload.authorization}:null,success:settled,settled,message:settled?'Pago confirmado y registrado.':row.state==='failed'?'El contrato rechazó este intento. Puedes abrir el resumen y autorizar otro intento en tu dispositivo.':row.state==='conflict'?'El pago necesita revisión. Conserva esta referencia; no se enviará un pago nuevo automáticamente.':'Pago registrado. Puedes cerrar esta ventana mientras verificamos el resultado. No repitas el pago.'};
  }
  async close(){if(!this.options.journalPool)await this.journalPool.end();}
  async settle(operationId) {
@@ -360,8 +368,12 @@ class MarketplacePayments {
      );
     }
     for(const username of [p.payer,p.payee])await client.query('INSERT INTO notifications(recipient_username,message) VALUES($1,$2)',[username,'Pago de «'+publication.title+'» confirmado en blockchain. Referencia: '+receipt.hash]);
-    await client.query('INSERT INTO marketplace_payment_settlements(operation_id,payment_key,tx_hash) VALUES($1,$2,$3)',[row.id,p.paymentKey||row.request_key,receipt.hash]);
+    const settlement=await client.query('INSERT INTO marketplace_payment_settlements(operation_id,payment_key,tx_hash) VALUES($1,$2,$3) RETURNING clock_timestamp() AS registered_at',[row.id,p.paymentKey||row.request_key,receipt.hash]);
     // Outbox transaccional de notificaciones (push discreto + correo con recibo) tras COMMIT.
+    const registered={reference:row.id,amount:p.amount,concept:publication.title,settledAt:settlement.rows?.[0]?.registered_at};
+    const amortizedFor=wallet=>formatUnits(events.reduce((sum,event)=>
+     event?.name==='DebtAmortized'&&event.args.user.toLowerCase()===wallet
+      ? sum+BigInt(event.args.amountAmortized):sum,0n),6);
     const outboxFee=formatUnits(e.fee,6);
     const outboxTotal=formatUnits(BigInt(e.netAmount)+BigInt(e.fee),6);
     const outboxBlueUsed=formatUnits(BigInt(p.authorization?.blueAmount||0),6);
@@ -371,8 +383,8 @@ class MarketplacePayments {
      operationKey:'marketplace:'+row.id,
      payerId:p.payerId,
      receiverId:p.payeeId,
-     payerReceipt:{reference:row.id,amount:p.amount,fee:outboxFee,total:outboxTotal,blueUsed:outboxBlueUsed,redAssumed:outboxRedAssumed,durationDays:outboxDurationDays},
-     receiverReceipt:{reference:row.id,netAmount:p.amount}
+     payerReceipt:{...registered,recipient:p.payee,amortizedBlue:amortizedFor(p.payerWallet),fee:outboxFee,total:outboxTotal,blueUsed:outboxBlueUsed,redAssumed:outboxRedAssumed,durationDays:outboxDurationDays},
+     receiverReceipt:{...registered,payer:p.payer,amortizedBlue:amortizedFor(p.payeeWallet),netAmount:p.amount}
     });
     await client.query('COMMIT');
     const queueAgeMs=row.created_at?Math.max(0,Date.now()-new Date(row.created_at).getTime()):null;

@@ -64,7 +64,7 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
                     {total:'107000000',payerFee:'7000000'}:
                     {total:'105000000',payerFee:'5000000',blueAmount:'20000000',redAmount:'85000000'})}};
             };
-            return {quote,prepare:async ref=>({evidence:{...await quote(ref),message:{buyer,seller},calldataHash:id('call')}}),
+            return {quote,prepare:async ref=>({evidence:{...await quote(ref),message:{buyer,seller,baseDuration:"2592000"},calldataHash:id('call')}}),
                 confirm:async(evidence,txHash)=>final?{...evidence,txHash,
                     amortizations:[{user:incorrect?'0x'+'3'.repeat(40):seller,amount:'3000000'}]}:null};
         }});
@@ -100,6 +100,21 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
         assert.equal(await reserve(),105000000n);
         incorrect=false;
         await Promise.all(Array.from({length:15},()=>store.recover(ref,tx)));
+        const mailed=await rows("SELECT event_type,payload FROM payment_notification_outbox WHERE channel='email' ORDER BY event_type");
+        assert.equal(mailed.length,2);
+        const [incoming,outgoing]=mailed.map(m=>m.payload);
+        assert.equal(incoming.payer,'a');
+        assert.equal(incoming.concept,'Venta');
+        assert.ok(Date.parse(incoming.settledAt));
+        assert.equal(incoming.netAmount,'96.0');
+        assert.equal(incoming.amortizedBlue,'3.0');
+        assert.equal(incoming.fee,'4.0');
+        assert.equal(outgoing.recipient,'b');
+        assert.equal(outgoing.amortizedBlue,'0.0');
+        assert.equal(outgoing.total,'105.0');
+        assert.equal(outgoing.amount,'100.0');
+        assert.equal(outgoing.durationDays,30);
+        assert.equal(outgoing.settledAt,incoming.settledAt);
         await assert.rejects(store.recover(ref,id('otro')));
         assert.equal(await reserve(),0n);
         await assert.rejects(store.freeze(ref,1,{...policy(0),deadline:deadline+3}));

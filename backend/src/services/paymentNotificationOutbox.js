@@ -55,13 +55,13 @@ function buildDiscreetPush(eventType) {
  * Nunca confunde BLUE con BLUE IOU ni promete 30 días fijos o disponibilidad inmediata.
  */
 function buildReceiptEmail(toEmail, eventType, payload = {}) {
-  const details = [];
+  const details = [{label:'Entorno',value:'DEMO · Operación de prueba'}];
   if (payload.reference) details.push({ label: 'Referencia', value: String(payload.reference) });
   if (payload.concept) details.push({ label: 'Concepto', value: String(payload.concept).slice(0, 120) });
   if (payload.settledAt) {
     const dt = new Date(payload.settledAt);
     if (!Number.isNaN(dt.getTime())) {
-      details.push({ label: 'Fecha', value: dt.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }) });
+      details.push({ label: 'Fecha de registro', value: dt.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })+' UTC' });
     }
   }
 
@@ -81,9 +81,9 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
     });
     return {
       toEmail,
-      subject: 'Comprobante de cobro confirmado — WintonCoin',
-      title: '¡Cobro confirmado!',
-      message: 'Este es tu comprobante oficial de WintonCoin. Consérvalo para tu registro.',
+      subject: '[DEMO] Comprobante de cobro confirmado — WintonCoin',
+      title: 'DEMO · Cobro de prueba confirmado',
+      message: 'Operación de prueba en WintonCoin Demo. Los importes son ficticios y no tienen valor monetario.',
       amount: `${payload.netAmount || payload.amount || '0'} BLUE`,
       details
     };
@@ -113,9 +113,9 @@ function buildReceiptEmail(toEmail, eventType, payload = {}) {
   }
   return {
     toEmail,
-    subject: 'Comprobante de pago confirmado — WintonCoin',
-    title: '¡Pago confirmado!',
-    message: 'Este es tu comprobante oficial de WintonCoin. Consérvalo para tu registro.',
+    subject: '[DEMO] Comprobante de pago confirmado — WintonCoin',
+    title: 'DEMO · Pago de prueba confirmado',
+    message: 'Operación de prueba en WintonCoin Demo. Los importes son ficticios y no tienen valor monetario.',
     amount: `${payload.total || payload.amount || '0'} BLUE`,
     details
   };

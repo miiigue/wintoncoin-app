@@ -255,19 +255,28 @@ function createTermSaleStore({pool,provider,config,settler}) {
             if(current.state==='confirmed')return current.receipt;
             check(current.state==='submitted'&&current.tx_hash===receipt.txHash&&current.digest===receipt.digest);
             await project(db,current,receipt);
-            await db.query(`UPDATE term_sale_acceptances SET state='confirmed',receipt=$1,
-                closed_at=clock_timestamp() WHERE acceptance_id=$2`,[receipt,ref]);
+            const {rows:[metadata]}=await db.query(`UPDATE term_sale_acceptances AS t
+                SET state='confirmed',receipt=$1,closed_at=clock_timestamp()
+                FROM publications AS p, users AS b, users AS s
+                WHERE t.acceptance_id=$2 AND p.id=t.publication_id AND b.id=t.buyer_id AND s.id=t.seller_id
+                RETURNING t.closed_at,p.title,b.username AS buyer,s.username AS seller`,[receipt,ref]);
+            check(metadata,'Faltan datos de la venta');
             // Outbox transaccional de notificaciones (push discreto + correo con recibo) para ventas confirmadas.
             const {total,net,payerFee,publisherFee,blueAmount='0',redAmount=total}=receipt.amounts;
             const units=value=>formatUnits(BigInt(value),6);
-            const reference='sale-'+ref;
+            const message=current.proof.evidence.message;
+            const registered={reference:'sale-'+ref,concept:metadata.title,settledAt:metadata.closed_at,
+                amount:units(BigInt(total)-BigInt(payerFee))};
+            const amortizedFor=wallet=>units((receipt.amortizations||[]).reduce((sum,a)=>
+                getAddress(a.user)===getAddress(wallet)?sum+BigInt(a.amount):sum,0n));
+            const durationDays=Number(message.baseDuration)/86400+Number(current.agreement.offer.extraDays);
             await require('./paymentNotificationOutbox').enqueuePaymentNotifications(db,{
                 operationKey:'sale:'+ref,
                 payerId:current.buyer_id,
                 receiverId:current.seller_id,
-                payerReceipt:{reference,amount:units(BigInt(total)-BigInt(payerFee)),total:units(total),
+                payerReceipt:{...registered,recipient:metadata.seller,amortizedBlue:amortizedFor(message.buyer),durationDays,total:units(total),
                     fee:units(payerFee),blueUsed:units(blueAmount),redAssumed:units(redAmount)},
-                receiverReceipt:{reference,netAmount:units(net),fee:units(publisherFee)}
+                receiverReceipt:{...registered,payer:metadata.buyer,amortizedBlue:amortizedFor(message.seller),netAmount:units(net),fee:units(publisherFee)}
             });
             return receipt;
         });

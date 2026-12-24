@@ -167,3 +167,16 @@ test('no simular la firma si el resumen cambió mientras esperaba al firmante',a
  await expect(svc.authorize(11,'op','0x'+'12'.repeat(65))).rejects.toThrow('La autorización cambió');
  expect(rpc.call).not.toHaveBeenCalled();
 });
+
+test('resumen autenticado vincula la referencia y el destinatario a la publicación original',async()=>{
+ const {svc,row}=fixture();
+ row.payload.payee='Seller';
+ row.payload.publicationTitle='Venta';
+ const expected={operationId:'op',paymentContext:{publicationId:'5',recipient:'Seller',address:address(5),concept:'Venta'}};
+ expect(await svc.status(11,'op')).toMatchObject(expected);
+ delete row.payload.publicationTitle;
+ expect((await svc.status(11,'op')).paymentContext.concept).toBeNull();
+ row.state='pending';
+ expect((await svc.status(11,'op')).paymentContext.address).toBe(address(5));
+ await expect(svc.status(8,'op')).rejects.toMatchObject({status:404});
+});

@@ -364,7 +364,7 @@ async function sendTransactionEmail({ toEmail, subject, title, message, amount, 
     );
     if (res.rowCount > 0) {
       const template = res.rows[0];
-      finalSubject = template.subject
+      finalSubject = paymentReceipt ? subject : template.subject
         .replace(/{{\s*title\s*}}/g, escapeHtml(title))
         .replace(/{{\s*amount\s*}}/g, escapeHtml(amount));
       
@@ -372,7 +372,7 @@ async function sendTransactionEmail({ toEmail, subject, title, message, amount, 
         .replace(/{{\s*title\s*}}/g, escapeHtml(title))
         .replace(/{{\s*amount\s*}}/g, escapeHtml(amount))
         .replace(/{{\s*message\s*}}/g, escapeHtml(message).replace(/\n/g, '<br />'))
-        .replace(/{{\s*details_table\s*}}/g, detailsTableHtml);
+        .replace(/{{\s*details_table\s*}}/g, ()=>detailsTableHtml);
 
       finalHtmlBody = buildMasterEmailWrapper({
         subject: finalSubject,

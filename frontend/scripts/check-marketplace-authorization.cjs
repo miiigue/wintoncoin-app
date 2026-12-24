@@ -18,7 +18,7 @@ const esbuild=require('esbuild');const {chromium}=require('playwright');
   await assert.rejects(operationRequest('/marketplace/fixture'),e=>e.uncertain===false);
  }finally{global.fetch=originalFetch;global.setTimeout=originalTimer;global.localStorage=originalStorage;}
  const built=await esbuild.build({stdin:{resolveDir:root,loader:'jsx',contents:"import {authorizeMarketplace} from './src/components/MarketplaceAuthorization.jsx';window.openPayment=()=>authorizeMarketplace('fixture').then(r=>window.result=r);"},bundle:true,write:false,plugins:[{name:'fixtures',setup(b){
- b.onLoad({filter:/pinOperations\.js$/},()=>({contents:`const quote={authorization:{domain:{name:'fixture',version:'1',chainId:1,verifyingContract:'0x'+'1'.repeat(40)},types:{Payment:[{name:'amount',type:'uint256'},{name:'feeBps',type:'uint256'},{name:'payee',type:'address'}]},message:{amount:'200',feeBps:'400',payee:'0x'+'2'.repeat(40)}}};export async function operationRequest(p,body){if(p==='/sponsorship-quota'){
+ b.onLoad({filter:/pinOperations\.js$/},()=>({contents:`const ctx={operationId:'fixture',paymentContext:{publicationId:'1',recipient:'seller',address:'0x'+'2'.repeat(40),concept:'Prueba'}};const quote={...ctx,authorization:{domain:{name:'fixture',version:'1',chainId:1,verifyingContract:'0x'+'1'.repeat(40)},types:{Payment:[{name:'amount',type:'uint256'},{name:'feeBps',type:'uint256'},{name:'payee',type:'address'}]},message:{amount:'200',feeBps:'400',payee:'0x'+'2'.repeat(40)}}};export async function operationRequest(p,body){if(p==='/sponsorship-quota'){
    if(body)throw Error('Unexpected quota write');
    window.quotaCalls++;
    const mode=window.quotaMode;
@@ -30,7 +30,7 @@ const esbuild=require('esbuild');const {chromium}=require('playwright');
    return {success:true,enabled:true,globalExhausted:mode==='global',limit:5,used,remaining:mode==='global'?0:5-used};
  }
  if(!body)window.paymentReads++;
- if(body){window.posts++;if(window.failPost)throw Error('timeout');return {state:'pending'};}if(window.settled)return {settled:true,state:'confirmed'};if(window.expired)return {state:'expired',canRenew:true,authorization:null};if(window.retryAllowed)return {...quote,state:'prepared',canRetryAuthorization:true,message:'Revisa y autoriza el pago V6 en tu dispositivo.'};return quote;}`}));
+ if(body){window.posts++;if(window.failPost)throw Error('timeout');return {...ctx,state:'pending'};}if(window.settled)return {...ctx,receipt:{reference:'fixture',recipient:'seller'},settled:true,state:'confirmed'};if(window.expired)return {...ctx,state:'expired',canRenew:true,authorization:null};if(window.retryAllowed)return {...quote,state:'prepared',canRetryAuthorization:true,message:'Revisa y autoriza el pago V6 en tu dispositivo.'};return quote;}`}));
  b.onLoad({filter:/recoverableAccount\.js$/},()=>({contents:"export async function signMarketplace(){window.signs++;if(window.hangSign)return new Promise(r=>window.finishSign=()=>r('synthetic'));return 'synthetic';}"}));
  b.onLoad({filter:/\.css$/},()=>({contents:'',loader:'js'}));
  }}]});

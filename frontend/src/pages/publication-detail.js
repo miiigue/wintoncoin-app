@@ -23,8 +23,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const publicationId = urlParams.get('id');
     let unmountSaleReviews;
 
-    let pendingPaymentAction=null;
     const recoveryKey='winton-publication-payment:'+storedUsername+':'+publicationId;
+    const isPaymentId=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+    function matchesPayment(result,id,expectedRecipient){
+        const ctx=result?.paymentContext;
+        if(result?.operationId!==id || !ctx || String(ctx.publicationId)!==String(publicationId)
+            || typeof ctx.recipient!=='string' || !ctx.recipient.trim() || (expectedRecipient && ctx.recipient!==expectedRecipient)
+            || typeof ctx.address!=='string' || !/^0x[0-9a-f]{40}$/i.test(ctx.address))return false;
+        if(result.authorization && (result.state!=='prepared' || result.settled===true ||
+            result.authorization.message?.payee?.toLowerCase()!==ctx.address.toLowerCase()))return false;
+        return result.settled!==true || (result.state==='confirmed' && result.receipt?.reference===id && result.receipt.recipient===ctx.recipient);
+    }
+    function stopForReview(manual){
+        clearTimeout(recoveryTimer);
+        recoveryNotice='No pudimos verificar los datos de este pago. Consulta tu historial antes de continuar.';
+        if(manual)showCustomAlert(recoveryNotice);
+        return false;
+    }
     const donationKey=recoveryKey+':donation';
     let recoveringPayment=false;
     let preparingPayment=false;
@@ -201,12 +216,11 @@ document.addEventListener('DOMContentLoaded', () => {
     function updatePendingPaymentUI(){
         if(typeof document==='undefined')return;
         const id=sessionStorage.getItem(recoveryKey);
-        const recipient=sessionStorage.getItem(recipientKey);
         document.querySelectorAll('button[data-action="confirm-payment"], button[data-sale-payment]').forEach(button=>{
             button.disabled=recoveringPayment||preparingPayment||cancellingPurchase;
             button.setAttribute('aria-busy',String(button.disabled));
             button.textContent=recoveringPayment?'Consultando pago…':preparingPayment?'Preparando pago…':id?'Consultar pago pendiente':button.hasAttribute('data-sale-payment')?'Ya recibí mi compra · Revisar pago':'Confirmar Pago';
-            button.title=id?(recipient?'Hay un pago pendiente para @'+recipient+'. Consulta su estado antes de iniciar otro.':'Hay un pago anterior pendiente. Consulta su estado antes de iniciar otro.') : '';
+            button.title=id?'Hay un pago anterior pendiente. Consulta su estado antes de iniciar otro.':'';
             button.classList.toggle('confirming-state',Boolean(id));
         });
         document.querySelectorAll('[data-sale-payment-status]').forEach(note=>{
@@ -218,11 +232,11 @@ document.addEventListener('DOMContentLoaded', () => {
             button.title=id?'Se comprobará si aún puedes cancelar esta compra.':'';
         });
     }
-    async function recoverPayment(manual=false){
+    async function recoverPayment(manual=false,expectedRecipient=null){
         if(cancellingPurchase)return false;
         const id=sessionStorage.getItem(recoveryKey);
         if(!id){updatePendingPaymentUI();return true;}
-        if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)){
+        if(!isPaymentId(id)){
             clearRecovery();
             if(manual)showCustomAlert('La referencia guardada no es válida. Consulta tu historial antes de repetir el pago.');
             return false;
@@ -236,9 +250,11 @@ document.addEventListener('DOMContentLoaded', () => {
         try{
             let result=await operationRequest('/marketplace/'+id);
             if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
+            const remembered=sessionStorage.getItem(recipientKey);
+            if(!matchesPayment(result,id,expectedRecipient||remembered) || (remembered&&remembered!==result.paymentContext.recipient))return stopForReview(manual);
             trackedPaymentId=['pending','confirmed'].includes(result.state)&&/^0x[0-9a-f]{64}$/i.test(result.txHash)?id:null;
-            const savedRecipient=sessionStorage.getItem(recipientKey);
-            const savedConcept=sessionStorage.getItem(recoveryKey+':concept')||window.currentPublication?.title||null;
+            const savedRecipient=result.paymentContext.recipient;
+            const savedConcept=result.paymentContext.concept||null;
             if(result.authorization){
                 const submitted=sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true';
                 recoveryNotice=submitted&&!result.canRetryAuthorization?'Estamos verificando el envío anterior. Conservamos la referencia del pago. No vuelvas a firmar.':'Puedes revisar el resumen del pago o solicitar la cancelación de la compra.';
@@ -253,6 +269,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     return false;
                 }
             }
+            if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
+            if(!matchesPayment(result,id,savedRecipient))return stopForReview(manual);
             if(result.settled===true){
                 clearRecovery();
                 showPaymentReceiptModal(result,savedRecipient,id);
@@ -292,9 +310,9 @@ document.addEventListener('DOMContentLoaded', () => {
     async function payWithConsent(endpoint,body,amount,payee){
         if(preparingPayment||cancellingPurchase)return;
         if(isVirtualPayment())return fetchFromServer(endpoint,'POST',body);
-        if(sessionStorage.getItem(recoveryKey)&&await recoverPayment(true)!==true)return;
+        if(sessionStorage.getItem(recoveryKey)&&await recoverPayment(true,payee)!==true)return;
         preparingPayment=true;updatePendingPaymentUI();
-        try{return await openPaymentAuthorizationModal(publicationId,payee,{endpoint,body,amount});}catch(error){showCustomAlert(error.message||'No se pudo consultar el resumen del pago. Intenta nuevamente más tarde.');}
+        try{return await prepareMarketplacePayment(publicationId,payee,{endpoint,body,amount});}catch(error){showCustomAlert(error.message||'No se pudo consultar el resumen del pago. Intenta nuevamente más tarde.');}
         finally{preparingPayment=false;updatePendingPaymentUI();}
     }
     let modalDismissed = false; // Flag para evitar que el modal reaparezca al refrescar con acciones
@@ -319,20 +337,6 @@ document.addEventListener('DOMContentLoaded', () => {
         evidencePreviewContainer: document.getElementById('evidencePreviewContainer'),
         evidenceRequiredMessage: document.getElementById('evidenceRequiredMessage'),
         evidenceLimitMessage: document.getElementById('evidence-limit-message'),
-        // Modal de Autorización y Desglose Financiero EIP-712
-        paymentAuthorizationModal: document.getElementById('paymentAuthorizationModal'),
-        closePaymentAuthModalBtn: document.getElementById('closePaymentAuthModalBtn'),
-        authModalTaskTitle: document.getElementById('authModalTaskTitle'),
-        authModalWorker: document.getElementById('authModalWorker'),
-        authModalGrossAmount: document.getElementById('authModalGrossAmount'),
-        authModalCommissionLabel: document.getElementById('authModalCommissionLabel'),
-        authModalCommissionAmount: document.getElementById('authModalCommissionAmount'),
-        authModalTotalRed: document.getElementById('authModalTotalRed'),
-        authModalDueDate: document.getElementById('authModalDueDate'),
-        authModalPinInput: document.getElementById('authModalPinInput'),
-        authModalStatusNotice: document.getElementById('authModalStatusNotice'),
-        authModalCancelBtn: document.getElementById('authModalCancelBtn'),
-        authModalConfirmBtn: document.getElementById('authModalConfirmBtn'),
         // Modal de Configuración Inicial de PIN de Seguridad (Autocustodia)
         setupPinModal: document.getElementById('setupPinModal'),
         closeSetupPinModalBtn: document.getElementById('closeSetupPinModalBtn'),
@@ -1265,20 +1269,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (event.target == elements.completeTaskModal) {
                 elements.completeTaskModal.style.display = 'none';
             }
-            if (event.target == elements.paymentAuthorizationModal) {
-                closePaymentAuthModal();
-            }
             if (event.target == elements.setupPinModal) {
                 closeSetupPinModal();
             }
         });
-
-        if (elements.closePaymentAuthModalBtn) {
-            elements.closePaymentAuthModalBtn.addEventListener('click', closePaymentAuthModal);
-        }
-        if (elements.authModalCancelBtn) {
-            elements.authModalCancelBtn.addEventListener('click', closePaymentAuthModal);
-        }
 
         if (elements.closeSetupPinModalBtn) {
             elements.closeSetupPinModalBtn.addEventListener('click', closeSetupPinModal);
@@ -1637,35 +1631,7 @@ Puedes ver los detalles aquí:`;
         elements.setupPinStatusNotice.textContent = msg;
     }
 
-    /**
-     * Cierra el modal de autorización de liquidación y restaura estados.
-     */
-    function closePaymentAuthModal() {
-        if (elements.paymentAuthorizationModal) {
-            elements.paymentAuthorizationModal.style.display = 'none';
-        }
-        if (elements.authModalConfirmBtn) {
-            elements.authModalConfirmBtn.disabled = false;
-            elements.authModalConfirmBtn.innerHTML = '<span>✍️</span> Autorizar y Pagar';
-        }
-        if (elements.authModalPinInput) {
-            elements.authModalPinInput.value = '';
-        }
-        if (elements.authModalStatusNotice) {
-            elements.authModalStatusNotice.style.display = 'none';
-        }
-    }
-
-    /**
-     * Despliega el modal de consentimiento informado EIP-712 con desglose financiero bancario
-     * (monto bruto BLUE con parking, comisión para Tesorería del protocolo y compromiso RED asumido).
-     * Consulta las condiciones vigentes; el servidor verifica la cuenta antes de solicitar la firma.
-     */
-    async function openPaymentAuthorizationModal(pubId, workerUsername, action=null) {
-        // Flujo directo de pantalla única (CODEX-293):
-        // Se conserva GET /marketplace/terms para enviar expectedFeeBps y detectar cambios de comisión,
-        // pero se omite el 1er modal estimado y se abre directamente la cotización real EIP-712.
-        const pub = window.currentPublication || {};
+    async function prepareMarketplacePayment(pubId, workerUsername, action=null) {
         const terms = await operationRequest('/marketplace/terms');
         const rawFee = terms?.feeBps;
         const validFeeType = (typeof rawFee === 'number' && Number.isInteger(rawFee)) || (typeof rawFee === 'string' && /^\d+$/.test(rawFee));
@@ -1674,63 +1640,7 @@ Puedes ver los detalles aquí:`;
             throw new Error(terms?.message||'No se pudo comprobar la comisión del contrato. Intenta nuevamente.');
         }
         const resolvedAction={...(action||{endpoint:`/publications/${pubId}/confirm-payment`,body:{confirmerUsername:storedUsername,workerUsername}}),expectedFeeBps:String(feeBpsNum)};
-        pendingPaymentAction=resolvedAction;
-        if(workerUsername)sessionStorage.setItem(recipientKey,workerUsername);
-        if(pub.title)sessionStorage.setItem(recoveryKey+':concept',pub.title);
         return fetchFromServer(resolvedAction.endpoint,'POST',{...resolvedAction.body,expectedFeeBps:resolvedAction.expectedFeeBps});
-    }
-
-    /**
-     * Ejecuta el pago firmado bajo el paradigma de Autocustodia / Billetera Invisible / Account Abstraction.
-     * Prepara la operación; el dispositivo firma mediante la cuenta recuperable.
-     */
-    async function executeAuthorizedPayment(pubId, workerUsername) {
-        const authorUsername = document.querySelector('.detail-meta strong a')?.innerText || document.querySelector('.detail-meta strong')?.innerText || storedUsername;
-
-
-        try {
-            elements.authModalConfirmBtn.disabled = true;
-            elements.authModalConfirmBtn.innerHTML = '<span class="spinner" style="display:inline-block;width:14px;height:14px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite;"></span> Procesando pago...';
-
-            if (elements.authModalStatusNotice) {
-                elements.authModalStatusNotice.style.display = 'block';
-                elements.authModalStatusNotice.style.background = 'rgba(56, 189, 248, 0.12)';
-                elements.authModalStatusNotice.style.color = '#38bdf8';
-                elements.authModalStatusNotice.style.border = '1px solid rgba(56, 189, 248, 0.3)';
-                elements.authModalStatusNotice.textContent = '⏳ Preparando la autorización de la operación de forma segura... Por favor espera unos segundos.';
-            }
-
-            const action=pendingPaymentAction;
-            if(!action)throw new Error('Abre nuevamente el resumen del pago.');
-            const result=await fetchFromServer(action.endpoint,'POST',{...action.body,expectedFeeBps:action.expectedFeeBps});
-            if(elements.authModalPinInput)elements.authModalPinInput.value='';
-            if(result?.pending){closePaymentAuthModal();return;}
-
-            if (result) {
-                closePaymentAuthModal();
-                if(window.currentPublication?.category==='request')openRatingModal(pubId, authorUsername, workerUsername);
-            } else {
-                elements.authModalConfirmBtn.disabled = false;
-                elements.authModalConfirmBtn.innerHTML = '<span>✍️</span> Autorizar y Pagar';
-                if (elements.authModalStatusNotice) {
-                    elements.authModalStatusNotice.style.display = 'block';
-                    elements.authModalStatusNotice.style.background = 'rgba(239, 68, 68, 0.15)';
-                    elements.authModalStatusNotice.style.color = '#ef4444';
-                    elements.authModalStatusNotice.style.border = '1px solid rgba(239, 68, 68, 0.3)';
-                    elements.authModalStatusNotice.textContent = 'No se pudo completar la comprobación del pago. Consulta el estado antes de volver a autorizar.';
-                }
-            }
-        } catch (error) {
-            elements.authModalConfirmBtn.disabled = false;
-            elements.authModalConfirmBtn.innerHTML = '<span>✍️</span> Autorizar y Pagar';
-            if (elements.authModalStatusNotice) {
-                elements.authModalStatusNotice.style.display = 'block';
-                elements.authModalStatusNotice.style.background = 'rgba(239, 68, 68, 0.15)';
-                elements.authModalStatusNotice.style.color = '#ef4444';
-                elements.authModalStatusNotice.style.border = '1px solid rgba(239, 68, 68, 0.3)';
-                elements.authModalStatusNotice.textContent = error.message || 'No se pudo comprobar el resultado. Consulta el estado del pago.';
-            }
-        }
     }
 
     async function handleRatingSubmit(event) {
@@ -1791,7 +1701,7 @@ Puedes ver los detalles aquí:`;
                 options.body = JSON.stringify(body);
             }
             const controller=new AbortController();
-            const timer=(cancellingSale||endpoint==='/rate')?setTimeout(()=>controller.abort(),20000):null;
+            const timer=(cancellingSale||endpoint==='/rate'||body?.expectedFeeBps!==undefined)?setTimeout(()=>controller.abort(),20000):null;
             let response,responseText;
             try {
                 response=await fetch(`${API_URL}${endpoint}`, {...options,signal:controller.signal});
@@ -1809,38 +1719,25 @@ Puedes ver los detalles aquí:`;
 
             if(endpoint==='/rate' && response.status>=500)return {success:false,uncertain:true};
             if(endpoint==='/rate' && response.status===400)return {success:false};
-            if(result.code==='PAYMENT_PENDING'){
-                const isUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+            // El POST solo aporta una referencia. Incluido un 409, consultar la operación
+            // autenticada antes de limpiar referencias, mostrar el comprobante o firmar.
+            if(result.code==='PAYMENT_PENDING'||result.code==='PAYMENT_SETTLED'){
+                const previous=sessionStorage.getItem(recoveryKey);
+                const valid=(response.ok||response.status===409)&&isPaymentId(result.operationId)
+                    &&(!previous||previous===result.operationId);
                 if(cancellingSale){
-                    if(isUuid(result.operationId)&&!sessionStorage.getItem(recoveryKey))sessionStorage.setItem(recoveryKey,result.operationId);
+                    if(valid&&!previous)sessionStorage.setItem(recoveryKey,result.operationId);
                     recoveryNotice=result.message||'No se pudo cancelar porque hay un pago en curso. Consulta su estado sin repetir la firma.';
                     showCustomAlert(recoveryNotice);
                     return null;
                 }
-                if(!isUuid(result.operationId)){
-                    showCustomAlert(result.message||'No recibimos una referencia válida para este pago. Consulta tu historial antes de repetirlo.');
-                    return null;
-                }
-                sessionStorage.setItem(recoveryKey,result.operationId);
+                if(!valid){stopForReview(true);return null;}
                 const recipient=body?.workerUsername||window.currentPublication?.author_username;
-                if(recipient)sessionStorage.setItem(recipientKey,recipient);
-                closePaymentAuthModal();
-                await recoverPayment(true);
-                return {...result,pending:true};
-            }
-            if(result.code==='PAYMENT_SETTLED'){
-                const isUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
-                const settledRecipient=sessionStorage.getItem(recipientKey)||body?.workerUsername||window.currentPublication?.author_username||null;
-                const prevStored=sessionStorage.getItem(recoveryKey);
-                const settledOpId=isUuid(result.operationId)?result.operationId:(isUuid(prevStored)?prevStored:'');
-                if(result.settled!==true){
-                    if(!settledOpId){showCustomAlert('Consulta el historial para comprobar el pago antes de repetirlo.');return null;}
-                    sessionStorage.setItem(recoveryKey,settledOpId);
-                    if(settledRecipient)sessionStorage.setItem(recipientKey,settledRecipient);
-                    await recoverPayment(false);
-                    return {pending:true};
-                }
-                clearRecovery();showPaymentReceiptModal(result,settledRecipient,settledOpId);await initializePage();return {success:true};
+                sessionStorage.setItem(recoveryKey,result.operationId);
+                if(!previous&&recipient)sessionStorage.setItem(recipientKey,recipient);
+                const review=result.code==='PAYMENT_PENDING'&&body?.expectedFeeBps!==undefined;
+                await recoverPayment(review,recipient);
+                return {pending:true};
             }
             if (!response.ok) {
                 // [SEGURIDAD FINTECH] Interceptar sesión expirada (401)

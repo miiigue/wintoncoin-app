@@ -148,7 +148,7 @@ const {chromium}=require('playwright');
 
     // 3. Verificar comprobante unificado del pagador y confirmed_paid de tareas en publication-detail.js.
     const pubSource=fs.readFileSync(path.join(root,'src/pages/publication-detail.js'),'utf8');
-    const recoveryBlock=pubSource.slice(pubSource.indexOf('    let pendingPaymentAction='),pubSource.indexOf('    let modalDismissed'));
+    const recoveryBlock=pubSource.slice(pubSource.indexOf('    const recoveryKey='),pubSource.indexOf('    let modalDismissed'));
     const paidBranch=pubSource.slice(pubSource.indexOf("                    case 'confirmed_paid':",pubSource.indexOf('switch (userStatus)')),pubSource.indexOf("                    case 'not_participating':",pubSource.indexOf('switch (userStatus)'))).replace("case 'confirmed_paid':",'').replace(/break;\s*$/, '');
     const renderPaid=new Function('pub','escapeHtml',`let messageHTML='',acceptButtonHTML='';const verb='Aceptar Tarea';${paidBranch}return {messageHTML,acceptButtonHTML};`);
     const taskPaid=renderPaid({is_sell_post:false,blue_cost:'2.0000',author_username:'Test5'},s=>String(s).replace(/</g,'&lt;'));
@@ -161,7 +161,7 @@ const {chromium}=require('playwright');
     await payerPage.goto(baseUrl);
     const markup=fs.readFileSync(path.join(root,'publication-detail.html'),'utf8');
     const start=markup.indexOf('<div id="ratingModal"');
-    await payerPage.setContent('<button id="origin">Abrir</button>'+markup.slice(start,markup.indexOf('</form>',start)+7)+'</div></div>');
+    await payerPage.setContent('<style>.modal{display:none}</style><button id="origin">Abrir</button>'+markup.slice(start,markup.indexOf('</form>',start)+7)+'</div></div>');
     await payerPage.focus('#origin');
     const part=(a,b)=>pubSource.slice(pubSource.indexOf(a),pubSource.indexOf(b,pubSource.indexOf(a)));
     const listeners=part("elements.ratingForm.addEventListener('submit'",'if (event.target == elements.completeTaskModal)');
@@ -185,7 +185,8 @@ const {chromium}=require('playwright');
       const initializePage=async()=>{};
       const authorizeMarketplace=async()=>null;
       const operationRequest=async()=>({
-        settled:true,
+        state:'confirmed',settled:true,operationId:'33333333-3333-4333-8333-333333333333',
+        paymentContext:{publicationId:'55',recipient:'Test8',address:'0x'+'2'.repeat(40),concept:'Lavar auto'},
         receipt:{reference:'33333333-3333-4333-8333-333333333333',concept:'Lavar auto',recipient:'Test8',amount:'2.0',fee:'0.1',total:'2.1',blueUsed:'0.5',redAssumed:'1.6',durationDays:30,amortizedBlue:'0.25'}
       });
       ${recoveryBlock}
@@ -201,6 +202,7 @@ const {chromium}=require('playwright');
     assert.match(receiptText,/1\.6 RED/);
     assert.match(receiptText,/30 días/);
     assert.match(receiptText,/0\.25 BLUE/);
+    assert.equal(await payerPage.locator('#ratingModal').isVisible(),false);
     // Clic fuera no cierra.
     await payerPage.mouse.click(5,5);
     assert.equal(await receiptDialog.count(),1);

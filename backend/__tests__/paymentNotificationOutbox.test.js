@@ -70,6 +70,57 @@ describe('paymentNotificationOutbox (CODEX-287)', () => {
     expect(txMail.details.find(d => d.label === 'Compromiso RED nuevo').value).toBe('1.6 RED');
   });
 
+  test('correo de Demo distingue el destinatario y los importes de cada cuenta, con fecha UTC', () => {
+    const common={reference:'sale-7',concept:'Trabajo',settledAt:'2026-12-23T17:31:00Z',amount:'100.0'};
+    const sent=buildReceiptEmail('buyer@example.test','payment_sent',{
+      ...common,recipient:'seller',fee:'5.0',total:'105.0',redAssumed:'85.0',blueUsed:'20.0',durationDays:30
+    });
+    const received=buildReceiptEmail('seller@example.test','payment_received',{
+      ...common,payer:'buyer',fee:'4.0',netAmount:'96.0',amortizedBlue:'3.0'
+    });
+    const fields=mail=>Object.fromEntries(mail.details.map(d=>[d.label,d.value]));
+    for(const mail of [sent,received]){
+      expect(mail.subject).toContain('[DEMO]');
+      expect(mail.message).toContain('ficticios');
+      expect(fields(mail)['Fecha de registro']).toMatch(/17:31 UTC$/);
+      expect(fields(mail).Concepto).toBe('Trabajo');
+    }
+    expect(fields(sent)).toMatchObject({Para:'@seller','Comisión':'5.0 BLUE','Total de la operación':'105.0 BLUE','Compromiso RED nuevo':'85.0 RED'});
+    expect(fields(received)).toMatchObject({De:'@buyer','Comisión':'4.0 BLUE','Neto recibido':'96.0 BLUE','Amortización aplicada':'3.0 BLUE'});
+    expect(fields(received)['Compromiso RED nuevo']).toBeUndefined();
+    expect(fields(sent)['Amortización aplicada']).toBeUndefined();
+  });
+
+  test('plantilla de base de datos mantiene asunto Demo y contenido literal escapado', async()=>{
+    const send=jest.fn(async()=>({MessageId:'mock'}));
+    const env=process.env;
+    try {
+      process.env={...env,NODE_ENV:'test',AWS_REGION:'fixture',SES_FROM_EMAIL:'demo@example.test'};
+      jest.doMock('../src/config/db',()=>({query:async()=>({rowCount:1,rows:[{
+        subject:'Recibo genérico',body_html:'<h1>{{title}}</h1>{{message}}{{details_table}}'
+      }]})}));
+      jest.doMock('@aws-sdk/client-ses',()=>({
+        SESClient:class{send(cmd){return send(cmd);}},
+        SendEmailCommand:class{constructor(input){this.input=input;}}
+      }));
+      const mail=buildReceiptEmail('buyer@example.test','payment_sent',{
+        reference:'sale-7',concept:'<prueba> $&',total:'105.0',amount:'100.0',fee:'5.0'
+      });
+      const {sendTransactionEmail}=require('../src/services/emailService');
+      expect(await sendTransactionEmail({...mail,paymentReceipt:true})).toEqual({accepted:true});
+      expect(send).toHaveBeenCalledTimes(1);
+      const msg=send.mock.calls[0][0].input.Message;
+      expect(msg.Subject.Data).toBe(mail.subject);
+      expect(msg.Body.Html.Data).toContain('&lt;prueba&gt; $&amp;');
+      expect(msg.Body.Html.Data).not.toContain('{{details_table}}');
+      expect(msg.Body.Text.Data).toContain('105.0 BLUE');
+    } finally {
+      process.env=env;
+      jest.dontMock('../src/config/db');
+      jest.dontMock('@aws-sdk/client-ses');
+    }
+  });
+
   test.each([
     ['email',{accepted:true},'sent'],['email',{simulated:true},'simulated'],
     ['email',undefined,'uncertain'],['push',{sent:0,failed:0},'skipped'],

@@ -70,7 +70,21 @@ function hasQuota(data){
   return data?.enabled===true&&!data.globalExhausted&&data.remaining>0;
 }
 
-function Dialog({id,quote,onClose,recipient,concept}) {
+// No usar etiquetas del navegador para identificar al destinatario.
+function verifyPaymentContext(id, result, expected) {
+  const ctx=result?.paymentContext;
+  if(result?.operationId!==id || !ctx || !expected ||
+     !ctx.publicationId || ctx.publicationId!==expected.publicationId ||
+     typeof ctx.recipient!=='string'|| !ctx.recipient.trim() || ctx.recipient!==expected.recipient ||
+     typeof ctx.address!=='string' || !/^0x[0-9a-f]{40}$/i.test(ctx.address) ||
+     ctx.address.toLowerCase()!==expected.address?.toLowerCase() ||
+     (result.authorization && (result.authorization.message?.payee?.toLowerCase()!==ctx.address.toLowerCase() ||
+       ctx.concept!==expected.concept))) {
+    throw new Error('No pudimos verificar este pago. Cierra el resumen y consulta tu historial antes de continuar.');
+  }
+}
+function Dialog({id,quote,onClose}) {
+  const {recipient,concept}=quote.paymentContext;
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(()=>sessionStorage.getItem('winton-marketplace-submitted:'+id)==='true'?'Estamos comprobando el estado sin repetir el envío.':'Revisa el pago antes de confirmarlo en tu dispositivo.');
   const a=quote.authorization?.message;
   const inFlight=useRef(false);
@@ -112,6 +126,7 @@ function Dialog({id,quote,onClose,recipient,concept}) {
   const terminal=result=>result.settled===true||result.state==='failed'||result.state==='conflict'||result.state==='abandoned'||(result.state==='expired'&&result.canRenew===true);
   function present(result){
     if(closed.current)return;
+    verifyPaymentContext(id,result,quote.paymentContext);
     if(terminal(result)){close(result);return;}
     const tracked=['pending','confirmed'].includes(result.state)&&/^0x[0-9a-f]{64}$/i.test(result.txHash);
     setRegistered(tracked);
@@ -169,6 +184,7 @@ function Dialog({id,quote,onClose,recipient,concept}) {
         checkOnly?null:readQuota()
       ]);
       if(closed.current)return;
+      verifyPaymentContext(id,fresh,quote.paymentContext);
       if(terminal(fresh)){present(fresh);return;}
       if(checkOnly||!fresh.authorization||(reviewingRetry&&!mayRetry(fresh))){
         setCheckOnly(true);present(fresh);return;
@@ -278,11 +294,12 @@ function Dialog({id,quote,onClose,recipient,concept}) {
     {showSponsorInfo&&<SponsorshipInfo onDismiss={()=>setShowSponsorInfo(false)}/>}
   </section></div>;
 }
-export async function authorizeMarketplace(id,{recipient,concept,quote:existingQuote}={}){
+export async function authorizeMarketplace(id,{quote:existingQuote}={}){
   const quote=existingQuote||await operationRequest('/marketplace/'+id);
+  verifyPaymentContext(id,quote,quote.paymentContext);
   if(!quote.authorization)return quote;
   return new Promise(resolve=>{
     const container=document.createElement('div');document.body.appendChild(container);const root=createRoot(container);
-    root.render(<Dialog id={id} quote={quote} recipient={recipient} concept={concept} onClose={result=>{root.unmount();container.remove();resolve(result);}}/>);
+    root.render(<Dialog id={id} quote={quote} onClose={result=>{root.unmount();container.remove();resolve(result);}}/>);
   });
 }
