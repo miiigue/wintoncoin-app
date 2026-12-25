@@ -48,6 +48,31 @@ function Wallet() {
 
   const [operationError, setOperationError] = useState(null);
   const [accountAvailability,setAccountAvailability]=useState('loading');
+  const [activeOperationId, setActiveOperationId] = useState(() => (
+    typeof window !== 'undefined' ? window.sessionStorage?.getItem('winton-operation-id') : null
+  ));
+
+  useEffect(() => {
+    const syncActiveOperation = (event) => {
+      const nextId = event?.detail && 'operationId' in event.detail
+        ? event.detail.operationId
+        : window.sessionStorage?.getItem('winton-operation-id');
+      setActiveOperationId(nextId || null);
+      // Al transferir el control al autorizador, retirar el formulario de origen para no interceptar clics.
+      if (nextId) {
+        setModalType(null);
+        setLoading(false);
+      }
+    };
+    window.addEventListener('winton-operation-change', syncActiveOperation);
+    window.addEventListener('storage', syncActiveOperation);
+    window.addEventListener('focus', syncActiveOperation);
+    return () => {
+      window.removeEventListener('winton-operation-change', syncActiveOperation);
+      window.removeEventListener('storage', syncActiveOperation);
+      window.removeEventListener('focus', syncActiveOperation);
+    };
+  }, []);
   function showOperationError(error, fallback) {
     setModalType(null);
     setOperationError(error.message || fallback);
@@ -334,6 +359,30 @@ function Wallet() {
             <span>🛒</span> Comprar BLUE
           </Link>
         </div>
+
+        {/* ACCESO PERMANENTE A OPERACIÓN GUARDADA (reactivo incluso tras ocultar el aviso superior) */}
+        {activeOperationId && (
+          <div style={{ marginBottom: '1.25rem' }}>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('winton-open-operation'))}
+              style={{
+                width: '100%',
+                minHeight: '44px',
+                padding: '0.75rem 1rem',
+                borderRadius: '14px',
+                border: '1px solid rgba(56, 189, 248, 0.35)',
+                background: 'rgba(15, 23, 42, 0.72)',
+                color: '#e0f2fe',
+                fontWeight: 600,
+                fontSize: '0.9rem',
+                cursor: 'pointer',
+              }}
+            >
+              Ver operación en curso
+            </button>
+          </div>
+        )}
 
         {/* ACCIÓN RÁPIDA: COMPENSAR COMPROMISO CON SALDO GANADO (EN 1 TOQUE) */}
         {displayRedDebt > 0 && displayTotalBlue > 0 && (

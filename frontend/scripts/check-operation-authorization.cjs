@@ -81,7 +81,13 @@ const esbuild = require('esbuild');
         await visible('pending');
         await click('Cerrar');
         assert.equal(await page.evaluate(()=>sessionStorage.getItem('winton-operation-id')),'op');
-        await click('Continuar operación');
+        // Ocultar aviso (×) y luego intentar nueva operación debe reabrir la existente sin duplicar.
+        await page.getByRole('button',{name:'Ocultar aviso',exact:true}).click();
+        assert.equal(await page.getByRole('button',{name:'Ver estado',exact:true}).count(),0);
+        await page.evaluate(()=>{window.start();});
+        await visible('pending');
+        await click('Cerrar');
+        await click('Ver estado');
         await visible('pending');
         await page.evaluate(()=>{window.offline=true;window.count=1;window.statusMode='prepared';});
         await visible('Paso 2 de 3 · Autorizar importe exacto');
