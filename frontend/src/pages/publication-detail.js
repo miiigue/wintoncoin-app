@@ -411,7 +411,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Initialization ---
     if (!publicationId) {
-        showCustomAlert('No se ha especificado una publicación.', () => { window.location.href = 'contract_interaction.html'; });
+        showCustomAlert('No se ha especificado una publicación.', () => { window.location.href = '/dashboard'; });
         return;
     }
 
@@ -1540,7 +1540,7 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'delete':
                 showCustomConfirm('¿Deseas eliminar esta tarea? Esta acción no se puede deshacer.', async () => {
                     await fetchFromServer(`/publications/${publicationId}`, 'DELETE', { deleterUsername: storedUsername });
-                    window.location.href = 'contract_interaction.html';
+                    window.location.href = '/dashboard';
                 });
                 return;
             case 'discard':

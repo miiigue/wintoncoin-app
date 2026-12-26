@@ -392,7 +392,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const beneficiaryRefWrapper = document.getElementById('beneficiary-ref-wrapper');
         if (beneficiaryRefWrapper) beneficiaryRefWrapper.style.display = 'block';
     } else {
-        showCustomAlert('Tipo de publicación no válido.', () => { window.location.href = 'contract_interaction.html'; });
+        showCustomAlert('Tipo de publicación no válido.', () => { window.location.href = '/dashboard'; });
         return;
     }
 
@@ -777,7 +777,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return;
                 }
                 showCustomAlert(result.message || '¡Publicación creada con éxito!', () => {
-                    window.location.href = 'contract_interaction.html';
+                    window.location.href = '/dashboard';
                 });
             } else {
                 if (data.saleTerm && [409,410,422].includes(response.status)) saleTerms.refresh();
