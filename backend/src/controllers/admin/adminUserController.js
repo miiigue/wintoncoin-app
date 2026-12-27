@@ -51,7 +51,51 @@ async function getUsers(req, res) {
                  ORDER BY u.created_at DESC`;
 
         const result = await pool.query(sql, params);
-        res.status(200).json(result.rows);
+
+        // Enriquecer en lote con los snapshots on-chain más recientes (cero RPC por fila).
+        const v6Config = require('../../services/v6ChainBridge').activeV6Config();
+        let rows = result.rows;
+        if (v6Config && rows.length > 0) {
+            const wallets = rows
+                .map(r => (r.web3_wallet_address || '').toLowerCase())
+                .filter(Boolean);
+            if (wallets.length > 0) {
+                try {
+                    const snapRes = await pool.query(`
+                        SELECT DISTINCT ON (LOWER(wallet_address))
+                            LOWER(wallet_address) AS wallet_key,
+                            snapshot->>'blueAvailable' AS onchain_blue_available,
+                            COALESCE(snapshot->>'blueLocked', snapshot->>'blueOrdinaryParking') AS onchain_blue_parking,
+                            snapshot->>'blueStrictLocked' AS onchain_blue_strict_locked,
+                            COALESCE(snapshot->>'redCommitment', snapshot#>>'{debt,total}') AS onchain_red_commitment,
+                            checked_at AS onchain_checked_at
+                        FROM web3_wallet_snapshots
+                        WHERE chain_id = $1
+                          AND core_address = $2
+                          AND LOWER(wallet_address) = ANY($3::text[])
+                        ORDER BY LOWER(wallet_address), checked_at DESC
+                    `, [
+                        String(v6Config.chainId),
+                        v6Config.contracts.PaymentEngine.toLowerCase(),
+                        wallets
+                    ]);
+                    const byWallet = new Map(snapRes.rows.map(s => [s.wallet_key, s]));
+                    rows = rows.map(r => {
+                        const snap = r.web3_wallet_address ? byWallet.get(r.web3_wallet_address.toLowerCase()) : null;
+                        return {
+                            ...r,
+                            onchain_blue_available: snap ? snap.onchain_blue_available : null,
+                            onchain_blue_parking: snap ? snap.onchain_blue_parking : null,
+                            onchain_red_commitment: snap ? snap.onchain_red_commitment : null,
+                            onchain_checked_at: snap ? snap.onchain_checked_at : null
+                        };
+                    });
+                } catch (snapErr) {
+                    console.warn('[AdminUserController] No se pudieron adjuntar snapshots on-chain:', snapErr.message);
+                }
+            }
+        }
+        res.status(200).json(rows);
     } catch (error) {
         console.error("[AdminUserController] Error al obtener usuarios:", error);
         res.status(500).json({ message: "Error interno del servidor." });

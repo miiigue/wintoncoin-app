@@ -182,10 +182,10 @@ document.addEventListener('DOMContentLoaded', () => {
         username: 'text',
         sos_dossier: 'text',
         web3_wallet_address: 'text',
-        liquid_blue_balance: 'number',
-        escrow_blue_balance: 'number',
+        onchain_blue_available: 'decimal',
+        onchain_blue_parking: 'decimal',
         booster_blue_balance: 'number',
-        red_balance: 'number',
+        onchain_red_commitment: 'decimal',
         average_rating: 'number',
         status: 'text',
         created_at: 'date'
@@ -3955,10 +3955,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         ${renderSortableTh({ key: 'username', label: 'Usuario', currentSortKey: currentKey, currentDirection: currentDir, type: 'text' })}
                         ${renderSortableTh({ key: 'sos_dossier', label: 'Exp. SOS/VOL', currentSortKey: currentKey, currentDirection: currentDir, type: 'text', align: 'center' })}
                         ${renderSortableTh({ key: 'web3_wallet_address', label: 'Billetera Web3', currentSortKey: currentKey, currentDirection: currentDir, type: 'text' })}
-                        ${renderSortableTh({ key: 'liquid_blue_balance', label: 'BLUE Disp.', currentSortKey: currentKey, currentDirection: currentDir, type: 'number', align: 'right' })}
-                        ${renderSortableTh({ key: 'escrow_blue_balance', label: 'BLUE Pend.', currentSortKey: currentKey, currentDirection: currentDir, type: 'number', align: 'right' })}
+                        ${renderSortableTh({ key: 'onchain_blue_available', label: 'BLUE Disp.', currentSortKey: currentKey, currentDirection: currentDir, type: 'decimal', align: 'right' })}
+                        ${renderSortableTh({ key: 'onchain_blue_parking', label: 'BLUE Park./Bloq.', currentSortKey: currentKey, currentDirection: currentDir, type: 'decimal', align: 'right' })}
                         ${renderSortableTh({ key: 'booster_blue_balance', label: 'BLUE IOU', currentSortKey: currentKey, currentDirection: currentDir, type: 'number', align: 'right' })}
-                        ${renderSortableTh({ key: 'red_balance', label: 'RED', currentSortKey: currentKey, currentDirection: currentDir, type: 'number', align: 'right' })}
+                        ${renderSortableTh({ key: 'onchain_red_commitment', label: 'RED', currentSortKey: currentKey, currentDirection: currentDir, type: 'decimal', align: 'right' })}
                         ${renderSortableTh({ key: 'average_rating', label: 'Calif.', currentSortKey: currentKey, currentDirection: currentDir, type: 'number', align: 'center' })}
                         ${renderSortableTh({ key: 'status', label: 'Estado', currentSortKey: currentKey, currentDirection: currentDir, type: 'text', align: 'center' })}
                         ${renderSortableTh({ key: 'created_at', label: 'Fecha Reg.', currentSortKey: currentKey, currentDirection: currentDir, type: 'date', align: 'center' })}
@@ -4040,6 +4040,25 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
         }
 
+        const formatUserSnapshot = (val, hasWallet, checkedAt, showDate = false) => {
+            if (!hasWallet) return '<span style="color:#94a3b8" title="Sin billetera">—</span>';
+            if (val == null || !checkedAt) return '<span style="color:#fbbf24" title="Sin snapshot on-chain reciente">Sin datos</span>';
+            const raw = String(val);
+            const [whole, dec = ''] = raw.split('.');
+            const trimmed = dec.replace(/0+$/, '');
+            const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            const label = `${grouped}${trimmed ? `,${trimmed}` : ''}`;
+            const checkedDate = new Date(checkedAt);
+            const isStale = Date.now() - checkedDate.getTime() > 15 * 60 * 1000;
+            const dateStr = checkedDate.toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            const dateTitle = escapeHtml(`Snapshot: ${checkedDate.toLocaleString()}${isStale ? ' (antiguo >15 min)' : ''}`);
+            const sub = showDate
+                ? `<div style="font-size:0.68rem;color:${isStale ? '#fbbf24' : '#94a3b8'};white-space:nowrap;">${escapeHtml(dateStr)}${isStale ? ' · antiguo' : ''}</div>`
+                : '';
+            return `<span title="${dateTitle}">${escapeHtml(label)}</span>${sub}`;
+        };
+        const hasUserWallet = Boolean(user.web3_wallet_address);
+
         return `
             <tr data-user-id="${escapeHtml(user.id)}" data-username="${escapeHtml(user.username)}" data-status="${escapeHtml(user.status)}" data-referral-code="${escapeHtml(user.referral_code || '')}">
                 <td class="username-cell">
@@ -4047,10 +4066,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 </td>
                 <td align="center">${dossiersHTML}</td>
                 <td>${walletHTML}</td>
-                <td class="saldo-blue-text col-balance" style="text-align: right;">${formatBalance(user.liquid_blue_balance)}</td>
-                <td class="saldo-escrow-text col-balance" style="text-align: right;">${formatBalance(user.escrow_blue_balance)}</td>
+                <td class="saldo-blue-text col-balance" style="text-align: right;">${formatUserSnapshot(user.onchain_blue_available, hasUserWallet, user.onchain_checked_at, user.onchain_red_commitment == null)}</td>
+                <td class="saldo-escrow-text col-balance" style="text-align: right;">${formatUserSnapshot(user.onchain_blue_parking, hasUserWallet, user.onchain_checked_at, false)}</td>
                 <td class="saldo-booster-text col-balance" style="text-align: right;">${formatBalance(user.booster_blue_balance)}</td>
-                <td class="saldo-red-text col-balance" style="text-align: right;">${formatBalance(user.red_balance)}</td>
+                <td class="saldo-red-text col-balance" style="text-align: right;">${formatUserSnapshot(user.onchain_red_commitment, hasUserWallet, user.onchain_checked_at, true)}</td>
                 <td align="center">${ratingHTML}</td>
                 <td align="center"><span class="status-badge ${escapeHtml(user.status)}">${escapeHtml(user.status)}</span></td>
                 <td align="center" style="white-space: nowrap; font-size: 0.82rem;">

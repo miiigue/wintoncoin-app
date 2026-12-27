@@ -25,10 +25,23 @@
 export function parseSortValue(value, type = 'text') {
     // Si el valor es nulo o indefinido, retornar valor neutro
     if (value === null || value === undefined) {
+        if (type === 'decimal') return null;
         return type === 'number' || type === 'date' || type === 'boolean' ? -Infinity : '';
     }
 
     switch (type) {
+        case 'decimal': {
+            // Comparador decimal exacto (6 decimales con BigInt) para valores canónicos con punto decimal.
+            const strVal = String(value).trim();
+            if (!/^-?\d+(?:\.\d+)?$/.test(strVal)) return null;
+            const neg = strVal.startsWith('-');
+            const abs = neg ? strVal.slice(1) : strVal;
+            const [whole, frac = ''] = abs.split('.');
+            const paddedFrac = (frac + '000000').slice(0, 6);
+            const scaled = BigInt(whole) * 1000000n + BigInt(paddedFrac);
+            return neg ? -scaled : scaled;
+        }
+
         case 'number': {
             // Si ya es número nativo, verificar que no sea NaN
             if (typeof value === 'number') {
@@ -110,6 +123,16 @@ export function sortDataset(dataset, sortKey, direction = 'desc', typeMap = {}) 
                 sensitivity: 'base'
             });
             return isAsc ? comparison : -comparison;
+        }
+
+        // Para decimales exactos (BigInt), mantener valores ausentes (null) al final/inicio sin confundirlos con 0.
+        if (type === 'decimal') {
+            if (valA === null && valB === null) return 0;
+            if (valA === null) return isAsc ? -1 : 1;
+            if (valB === null) return isAsc ? 1 : -1;
+            if (valA < valB) return isAsc ? -1 : 1;
+            if (valA > valB) return isAsc ? 1 : -1;
+            return 0;
         }
 
         // Para números, fechas y booleanos
