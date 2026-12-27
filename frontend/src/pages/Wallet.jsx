@@ -26,9 +26,12 @@ import TokenIcon from '../components/common/TokenIcon.jsx';
 // A visual placeholder never becomes an available balance or enables actions.
 const fmt = value => {
   const pending = value == null || !Number.isFinite(Number(value));
-  const text = pending ? '0.0000' : displayAmount(value);
+  if (pending) {
+    return <span className={styles.amount} aria-label="Saldo pendiente de confirmar" title="Saldo pendiente de confirmar">—</span>;
+  }
+  const text = displayAmount(value);
   const [whole, fraction] = text.split('.');
-  return <span className={styles.amount} aria-label={pending ? 'Saldo pendiente de confirmar' : text} title={pending ? 'Valor provisional; saldo pendiente de confirmar' : undefined}>
+  return <span className={styles.amount} aria-label={text}>
     <span aria-hidden="true">{whole}.</span><sup aria-hidden="true" className={styles.amountDecimals}>{fraction}</sup>
   </span>;
 };
@@ -227,16 +230,18 @@ function Wallet() {
             <h2 className={styles.userName}>@{username}</h2>
             <div className={styles.userStatus} role="status" style={{color: onChainState ? '#34d399' : '#fbbf24'}}>
               <span className={styles.statusDot} aria-hidden="true" />
-              <span>{onChainState ? `${String(CONTRACT_ADDRESSES.chainId)==='10'?'Optimism':'Optimism Sepolia'} · Datos confirmados` : accountAvailability==='pending' ? 'Tu billetera está pendiente de activar. Configura tu respaldo para continuar.' : accountAvailability==='session' ? 'Tu sesión venció. Inicia sesión para continuar.' : syncError ? 'No pudimos actualizar los saldos. Reintentaremos automáticamente.' : 'Consultando tus saldos…'}</span>
+              <span>{onChainState ? `${String(CONTRACT_ADDRESSES.chainId)==='10'?'Optimism':'Optimism Sepolia'} · Datos confirmados` : accountAvailability==='pending' ? 'Crea o reanuda tu billetera para continuar.' : accountAvailability==='session' ? 'Tu sesión venció. Inicia sesión para continuar.' : syncError ? 'No pudimos actualizar los saldos. Reintentaremos automáticamente.' : 'Consultando tus saldos…'}</span>
             </div>
-            <div className={styles.smartAccountTag}>
-              <span>Dirección de tu billetera:</span>
-              <code>{displayAddress}</code>
-            </div>
+            {accountAvailability !== 'pending' && (
+              <div className={styles.smartAccountTag}>
+                <span>Dirección de tu billetera:</span>
+                <code>{displayAddress}</code>
+              </div>
+            )}
           </div>
         </header>
 
-        {!onChainState && <p className={styles.balanceNotice} role="status">Los importes 0.0000 son provisionales hasta confirmar tus saldos.</p>}
+        {!onChainState && accountAvailability !== 'pending' && <p className={styles.balanceNotice} role="status">Los importes 0.0000 son provisionales hasta confirmar tus saldos.</p>}
 
         {/* ALERTA DE KYC ON-CHAIN (SI NO ESTÁ VERIFICADO EN COREPROTOCOL) */}
         {connectedWallet && onChainState && !isKycOk && (

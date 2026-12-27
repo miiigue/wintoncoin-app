@@ -265,7 +265,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
       </div>
     )}
     {sessionExpired&&<a href="/login?returnTo=%2Fwallet.html">Iniciar sesión para continuar</a>}
-    {!sessionExpired&&stage==='start'&&!operation&&!isActive&&<button onClick={configureBackup} disabled={busy}>{busy?'Comprobando disponibilidad…':'Configurar respaldo de mi billetera'}</button>}
+    {!sessionExpired&&stage==='start'&&!operation&&!isActive&&<button onClick={configureBackup} disabled={busy}>{busy?'Comprobando disponibilidad…':'Crear billetera'}</button>}
     {stage==='resume'&&!operation&&!isActive&&<form autoComplete="off" data-form-type="other" onSubmit={e=>{e.preventDefault();resumeBackup();}}>
       <div className="security-current-step-badge"><span className="step-badge-pill">Paso 2 de 4</span><strong>Retoma tus 12 palabras guardadas</strong></div>
       <p>Se actualizó la pantalla mientras configurabas tu llave de seguridad. Si ya habías anotado tus 12 palabras, puedes escribirlas aquí para continuar sin perder nada.</p>
