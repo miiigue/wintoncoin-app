@@ -2257,10 +2257,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             </div>
             <div class="stat-card interactive-card" data-target-section="platform-wallet">
-                <h4>Comisiones Acumuladas</h4>
-                <p class="stat-value saldo-blue-text">${formatBalance(stats.platform_commission_balance || 0)}</p>
+                <h4>Saldo contable interno (SQL)</h4>
+                <p class="stat-value saldo-blue-text">${stats.platform_commission_balance != null ? formatBalance(stats.platform_commission_balance) : 'No disponible'}</p>
                 <div style="font-size: 0.85rem; color: var(--admin-text-secondary); margin-top: 4px;">
-                    Saldo de comisiones disponible en caja
+                    Ajustado por movimientos internos · ver saldo actual en Tesorería On-Chain
                 </div>
             </div>
             <div class="stat-card interactive-card">
@@ -2931,16 +2931,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 <p class="stat-value">${escapeHtml(stats.activePublications || 0)}</p>
             </div>
             <div class="stat-card interactive-card" data-target-section="platform-wallet">
-                <h4>BLUE en Circulación (Tokens Reales)</h4>
-                <p class="stat-value saldo-blue-text">${formatBalance(stats.totalBlue)}</p>
+                <h4>BLUE en Circulación (On-Chain)</h4>
+                <p class="stat-value saldo-blue-text" data-parity-field="blueTotalSupply">Cargando…</p>
+                <div style="font-size: 0.78rem; color: var(--admin-text-secondary); margin-top: 4px;" data-parity-field="parityMeta">Verificando paridad 1:1…</div>
             </div>
             <div class="stat-card interactive-card" data-target-section="platform-wallet">
-                <h4>RED en Circulación (Compromiso Total)</h4>
-                <p class="stat-value saldo-red-text">${formatBalance(stats.totalRed)}</p>
+                <h4>RED en Circulación (On-Chain)</h4>
+                <p class="stat-value saldo-red-text" data-parity-field="redTotalSupply">Cargando…</p>
             </div>
             <div class="stat-card interactive-card" data-target-section="platform-wallet">
-                <h4>Comisiones Acumuladas</h4>
-                <p class="stat-value saldo-blue-text">${formatBalance(stats.platformCommissionBalance)}</p>
+                <h4>Saldo BLUE de Tesorería</h4>
+                <p class="stat-value saldo-blue-text" data-parity-field="treasuryBlueBalance">Cargando…</p>
             </div>
             <div class="stat-card interactive-card">
                 <h4>Proyección de Canje</h4>
@@ -2969,6 +2970,52 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             </div>
         `;
+
+        // Formateo decimal exacto de cadena (sin Number/float) para no colapsar diferencias de 6 decimales.
+        const formatExactDecimal = (val) => {
+            if (val == null || !/^-?\d+(\.\d+)?$/.test(String(val))) return 'No disponible';
+            const raw = String(val);
+            const neg = raw.startsWith('-');
+            const abs = neg ? raw.slice(1) : raw;
+            const [whole, dec = ''] = abs.split('.');
+            const trimmed = dec.replace(/0+$/, '');
+            const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            return `${neg ? '-' : ''}${grouped}${trimmed ? `,${trimmed}` : ''}`;
+        };
+        const setParityField = (name, text) => {
+            const el = elements.dashboardContainer?.querySelector(`[data-parity-field="${name}"]`);
+            if (el) el.textContent = text;
+        };
+        const markParityUnavailable = () => {
+            setParityField('blueTotalSupply', 'No disponible');
+            setParityField('redTotalSupply', 'No disponible');
+            setParityField('treasuryBlueBalance', 'No disponible');
+            setParityField('parityMeta', 'Sin lectura on-chain confirmada');
+        };
+
+        // Hidratar totales globales BLUE/RED y Saldo de Tesorería desde la misma fuente autoritativa on-chain.
+        fetch(`${API_URL}/api/admin/web3/demo-liquidity`, { credentials: 'include', cache: 'no-store' })
+            .then(async (res) => {
+                if (!res.ok) { markParityUnavailable(); return; }
+                const report = await res.json();
+                const parity = report?.globalParity;
+                if (!report?.success || !parity?.available) { markParityUnavailable(); return; }
+                setParityField('blueTotalSupply', formatExactDecimal(parity.blueTotalSupply));
+                setParityField('redTotalSupply', formatExactDecimal(parity.redTotalSupply));
+                setParityField(
+                    'treasuryBlueBalance',
+                    parity.treasuryAvailable && parity.treasuryBlueBalance != null
+                        ? formatExactDecimal(parity.treasuryBlueBalance)
+                        : 'No disponible'
+                );
+                setParityField(
+                    'parityMeta',
+                    parity.parityOk
+                        ? `✓ Paridad 1:1 · Bloque #${parity.blockNumber}`
+                        : `⚠ Dif. ${formatExactDecimal(parity.difference)} · Bloque #${parity.blockNumber}`
+                );
+            })
+            .catch(markParityUnavailable);
     }
 
     function renderDebtorsTable(debtors) {

@@ -1,8 +1,72 @@
 'use strict';
-const { id } = require('ethers');
+const { Contract, formatUnits, id } = require('ethers');
 const { configFromManifest } = require('./exchangeIndexerV6');
 const horizons=[7,30,60,90];
 const cache=new WeakMap();
+
+/**
+ * Lee la paridad global autoritativa BLUE == RED y los saldos de Tesorería/Reserva
+ * en un mismo bloque confirmado. Nunca convierte fallos RPC en 0.
+ */
+async function readGlobalParity(config, customProvider = null) {
+    try {
+        const provider = customProvider || require('./marketplaceDeployment').provider();
+        const expectedChainId = BigInt(config.chainId);
+        const network = await provider.getNetwork();
+        if (network?.chainId !== expectedChainId) {
+            return { available: false, error: 'chain_mismatch' };
+        }
+        const block = await provider.getBlock('safe');
+        if (!block || block.number == null || !block.hash) {
+            return { available: false, error: 'safe_block_unavailable' };
+        }
+        const blockTag = block.number;
+        const tokenAbi = [
+            'function decimals() view returns(uint8)',
+            'function totalSupply() view returns(uint256)',
+            'function balanceOf(address) view returns(uint256)'
+        ];
+        const blue = new Contract(config.contracts.BlueTokenV6, tokenAbi, provider);
+        const red = new Contract(config.contracts.RedTokenV6, tokenAbi, provider);
+        const treasuryAddr = config.contracts.ProtocolTreasuryV6 || null;
+        const reserveAddr = config.contracts.Reserve || config.contracts.LiquidityReserve || null;
+
+        const [blueDec, redDec, blueSupply, redSupply, treasuryBal, reserveBal] = await Promise.all([
+            blue.decimals({ blockTag }),
+            red.decimals({ blockTag }),
+            blue.totalSupply({ blockTag }),
+            red.totalSupply({ blockTag }),
+            treasuryAddr ? blue.balanceOf(treasuryAddr, { blockTag }) : Promise.resolve(null),
+            reserveAddr ? blue.balanceOf(reserveAddr, { blockTag }) : Promise.resolve(null)
+        ]);
+        if (blueDec !== 6n || redDec !== 6n) {
+            return { available: false, error: 'decimals_mismatch' };
+        }
+        const blockAfter = await provider.getBlock(blockTag);
+        if (!blockAfter || blockAfter.hash !== block.hash) {
+            return { available: false, error: 'block_hash_changed' };
+        }
+
+        const diff = redSupply - blueSupply;
+        return {
+            available: true,
+            blockNumber: blockTag,
+            blockHash: block.hash,
+            capturedAt: new Date().toISOString(),
+            blueTotalSupply: formatUnits(blueSupply, 6),
+            redTotalSupply: formatUnits(redSupply, 6),
+            treasuryAvailable: Boolean(treasuryAddr),
+            treasuryBlueBalance: treasuryBal != null ? formatUnits(treasuryBal, 6) : null,
+            reserveAvailable: Boolean(reserveAddr),
+            reserveBlueBalance: reserveBal != null ? formatUnits(reserveBal, 6) : null,
+            parityOk: blueSupply === redSupply,
+            difference: formatUnits(diff, 6)
+        };
+    } catch {
+        // Fail-closed: nunca devolver 0 ante un fallo de RPC, red, decimales o cambio de hash.
+        return { available: false, error: 'parity_unavailable' };
+    }
+}
 
 // This is an operational sample. Wallets are observed at different safe
 // blocks. Never use these totals to authorize, reprice or penalize a payment.
@@ -51,11 +115,15 @@ async function readSample(pool, config, fingerprint) {
             fifo={...orders,...sync};
         }
         await client.query('COMMIT');
-        return {wallets,fifo};
+        client.release(discard);
+        // Liberar la conexión SQL ANTES de esperar llamadas RPC.
+        const globalParity = await readGlobalParity(config);
+        return {wallets,fifo,globalParity};
     } catch(error) {
         await client.query('ROLLBACK').catch(()=>{discard=true;});
+        client.release(discard);
         throw error;
-    } finally {client.release(discard);}
+    }
 }
 function sample(pool) {
     const config=require('./v6ChainBridge').activeV6Config();
@@ -71,4 +139,4 @@ function sample(pool) {
     cache.set(pool,{task,key,until:Date.now()+60000});
     return task;
 }
-module.exports={readSample,sample};
+module.exports={readSample,readGlobalParity,sample};

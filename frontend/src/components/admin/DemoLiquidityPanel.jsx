@@ -40,7 +40,36 @@ export default function DemoLiquidityPanel(){
       {state==='loading'?'Consultando…':'Consultar indicadores de Demo'}</button>
     {state==='failed'&&<p role="alert">No se pudieron verificar los indicadores. Vuelve a consultar en unos minutos.</p>}
     {data&&<div aria-live="polite">
-      <p>Muestra de {data.wallets.observed} billeteras en distintos bloques. {data.wallets.stale} con más de 15 minutos sin actualizar.
+      <div style={{padding:14,borderRadius:10,marginTop:14,marginBottom:16,
+        border:`1px solid ${data.globalParity?.available ? (data.globalParity.parityOk ? '#10b981' : '#ef4444') : '#f59e0b'}`,
+        background:'rgba(15,23,42,0.72)'}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,flexWrap:'wrap',marginBottom:10}}>
+          <strong>Paridad Global On-Chain (BLUE == RED)</strong>
+          <span style={{fontSize:'0.82rem',fontWeight:600,padding:'3px 10px',borderRadius:999,
+            color:data.globalParity?.available ? (data.globalParity.parityOk ? '#34d399' : '#f87171') : '#fbbf24',
+            background:data.globalParity?.available ? (data.globalParity.parityOk ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.16)') : 'rgba(245,158,11,0.16)'}}>
+            {data.globalParity?.available
+              ? (data.globalParity.parityOk ? '✓ Paridad exacta 1:1' : `⚠ Discrepancia (${exact(data.globalParity.difference)})`)
+              : 'Dato no disponible'}
+          </span>
+        </div>
+        {data.globalParity?.available ? (
+          <>
+            <dl style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(170px,100%),1fr))',gap:12,margin:0}}>
+              <div><dt>BLUE Total Supply</dt><dd style={{margin:0,fontSize:'1.15rem'}}>{exact(data.globalParity.blueTotalSupply)}</dd></div>
+              <div><dt>RED Total Supply</dt><dd style={{margin:0,fontSize:'1.15rem'}}>{exact(data.globalParity.redTotalSupply)}</dd></div>
+              <div><dt>BLUE en Tesorería</dt><dd style={{margin:0,fontSize:'1.15rem'}}>{data.globalParity.treasuryAvailable ? exact(data.globalParity.treasuryBlueBalance) : 'No disponible'}</dd></div>
+              <div><dt>BLUE en Reserva</dt><dd style={{margin:0,fontSize:'1.15rem'}}>{data.globalParity.reserveAvailable ? exact(data.globalParity.reserveBlueBalance) : 'No disponible'}</dd></div>
+            </dl>
+            <p style={{margin:'10px 0 0',fontSize:'0.78rem',color:'#94a3b8',overflowWrap:'anywhere'}}>
+              Bloque confirmado #{data.globalParity.blockNumber} · Hash {String(data.globalParity.blockHash||'').slice(0,14)}… · {new Date(data.globalParity.capturedAt).toLocaleString()}
+            </p>
+          </>
+        ) : (
+          <p style={{margin:0,fontSize:'0.86rem',color:'#cbd5e1'}}>No se pudo leer la paridad on-chain en este momento. No se muestran ceros ficticios.</p>
+        )}
+      </div>
+      <p>Muestra operativa de {data.wallets.observed} billeteras en distintos bloques. {data.wallets.stale} con más de 15 minutos sin actualizar.
         Consulta del {new Date(data.wallets.captured_at).toLocaleString()}. Los plazos son acumulados y excluyen vencidos.</p>
       <Values items={metrics} record={data.wallets}/>
       <h4>Exchange FIFO</h4>
