@@ -593,7 +593,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const setupPinStatusNotice = document.getElementById('setupPinStatusNotice');
     const setupPinSubmitBtn = document.getElementById('setupPinSubmitBtn');
 
-    function openSetupPinModal(){window.location.assign('/wallet.html');}
+    function openSetupPinModal(){
+        import('../modules/publicationAccess.js').then(({ showWalletRequiredModal }) => {
+            showWalletRequiredModal({ reason: 'publish' });
+        }).catch(()=>window.alert('No pudimos abrir la billetera. Revisa tu conexión y vuelve a intentarlo.'));
+    }
 
     function closeSetupPinModal() {
         if (setupPinModal) setupPinModal.style.display = 'none';
@@ -646,14 +650,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // [PRE-FLIGHT GUARD] El usuario debe tener su Clave de Seguridad configurada antes de publicar
         const hasPin = await checkUserHasPin();
         if (!hasPin) {
-            openSetupPinModal(() => {
-                if (publicationType === 'donation') {
-                    showDonationWarningModal('confirm');
-                } else {
-                    submitPublicationForm();
-                }
-            });
-            showSetupPinNotice('Por seguridad y autocustodia, debes configurar tu Clave de Seguridad antes de publicar.', false);
+            openSetupPinModal();
             return;
         }
 

@@ -1409,10 +1409,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 if (window.currentUserHasPin === false) {
-                    openSetupPinModal(async () => {
-                        await fetchFromServer(`/publications/${publicationId}/accept`, 'POST', { acceptorUsername: storedUsername });
-                    });
-                    showSetupPinNotice('Configura tu Clave de Seguridad antes de postularte para proteger tu billetera y recibir tus tokens BLUE.', false);
+                    openSetupPinModal();
                     return;
                 }
 
@@ -1607,7 +1604,12 @@ Puedes ver los detalles aquí:`;
      * Muestra el modal para configurar por primera vez el PIN de seguridad de 6 dígitos (Autocustodia).
      * Explica al usuario de forma clara y sin tecnicismos la importancia de recordarlo para operar.
      */
-    function openSetupPinModal(){window.location.assign('/wallet.html');}
+    function openSetupPinModal(){
+        const isBuy = Boolean(window.currentPublication?.is_sell_post);
+        import('../modules/publicationAccess.js').then(({ showWalletRequiredModal }) => {
+            showWalletRequiredModal({ reason: isBuy ? 'buy' : 'task', pubId: String(publicationId || '') });
+        }).catch(()=>window.alert('No pudimos abrir la billetera. Revisa tu conexión y vuelve a intentarlo.'));
+    }
 
     function closeSetupPinModal() {
         if (elements.setupPinModal) {
@@ -1620,7 +1622,10 @@ Puedes ver los detalles aquí:`;
      * Procesa el envío del formulario para crear el PIN de seguridad.
      * Cifra la clave privada con AES-256-GCM y deriva la clave con PBKDF2 en el backend.
      */
-    async function handleSetupPinSubmit(event){event.preventDefault();window.location.assign('/wallet.html');}
+    async function handleSetupPinSubmit(event){
+        event.preventDefault();
+        openSetupPinModal();
+    }
 
     function showSetupPinNotice(msg, isError) {
         if (!elements.setupPinStatusNotice) return;

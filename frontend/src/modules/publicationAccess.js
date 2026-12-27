@@ -1,3 +1,4 @@
+import {readDraft,isWalletReady,setupIntent} from './walletSetup.js';
 import {operationRequest} from './pinOperations.js';
 import {getApiUrl} from './config.js';
 let cached=null,pending=null,identity=null,entryUsers=0,entryCleanup=null;
@@ -193,6 +194,32 @@ function setBadge(el, ok, okText, pendingText) {
   el.style.border = ok ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(245,158,11,0.35)';
 }
 
+async function setupLink(link, text, target, retry, description) {
+  link.hidden=true;
+  link.style.display='none';
+  text.textContent='Comprobando tu billetera…';
+  retry.disabled=true;
+  try {
+    const {accountRequest}=await import('./recoverableAccount.js');
+    const c=await accountRequest('/status');
+    if(!link.isConnected)return;
+    if(!c?.userId || !c.configuration?.chainId)throw Error();
+    const active=isWalletReady(c);
+    const resume=Boolean(c.activationId || c.account || readDraft(c));
+    text.textContent=active?'Tu billetera está activa. Revisa el estado de tu identidad.':
+      resume?'Puedes continuar donde te quedaste. Conserva el respaldo que ya guardaste.':description;
+    link.href=active?'/wallet.html':target;
+    link.textContent=active?'Ver mi billetera':resume?'Continuar activación':'Crear mi billetera';
+    link.onclick=()=>{if(!resume)setupIntent(c);};
+    link.hidden=false;
+    link.style.display='flex';
+    return true;
+  } catch {
+    text.textContent='No pudimos comprobar tu billetera. Revisa tu conexión y vuelve a intentarlo.';
+    return false;
+  } finally { retry.disabled=false; }
+}
+
 async function checkView(view) {
   view.text.textContent = 'Comprobando tu billetera y verificación de identidad…';
   view.retry.disabled = true;
@@ -218,10 +245,14 @@ async function checkView(view) {
     setBadge(view.stepWallet.badge, hasWallet, '✓ Lista', 'Pendiente');
     setBadge(view.stepKyc.badge, false, '✓ Aprobada', 'Pendiente');
     if (!hasWallet) {
-      view.text.textContent = 'Para publicar o realizar operaciones, primero crea tu billetera. Luego deberás completar tu verificación de identidad (KYC).';
-      view.wallet.textContent = 'Crear mi billetera';
+      await setupLink(view.wallet,view.text,'/wallet.html?mode=setup',view.retry,
+        'Para publicar, primero crea tu billetera. Después podrás verificar tu identidad.');
+      return false;
     } else {
       view.text.textContent = 'Tu billetera ya está lista. Solo te falta completar tu verificación de identidad (KYC) para publicar o realizar operaciones.';
+      view.wallet.href='/wallet.html';
+      view.wallet.onclick=null;
+      view.wallet.style.display='flex';
       view.wallet.textContent = 'Verificar mi identidad';
     }
     view.wallet.hidden = false;
@@ -283,4 +314,97 @@ export function installPublicationEntryGuards(){
  publicationAccess().then(result=>decorate(result.approved===true?'approved':'denied')).catch(()=>decorate('unknown'));
  entryCleanup=()=>{document.removeEventListener('click',listener,true);dialog?.remove();};
  return ()=>{if(--entryUsers===0){entryCleanup();entryCleanup=null;}};
+}
+
+/**
+ * Modal claro y amigable antes de llevar al usuario a crear o activar su billetera (CODEX-322).
+ * Nunca reproduce automáticamente una compra, aceptación, pago o firma al regresar.
+ */
+export function showWalletRequiredModal({ reason = 'task', pubId = null } = {}) {
+  const existing = document.getElementById('winton-wallet-required-modal');
+  if (existing?.open) return;
+
+  const copy = {
+    buy: {
+      title: 'Para comprar necesitas tu billetera',
+      message: 'Te sirve para confirmar el pago desde tu teléfono. Podrás volver a esta publicación antes de pagar.'
+    },
+    publish: {
+      title: 'Para publicar necesitas tu billetera',
+      message: 'Te sirve para proteger tus operaciones y confirmar pagos desde tu teléfono.'
+    },
+    task: {
+      title: 'Necesitas tu billetera',
+      message: 'Necesitas tu billetera para recibir los BLUE de esta tarea.'
+    }
+  }[reason] || {
+    title: 'Necesitas tu billetera',
+    message: 'Te sirve para proteger tus operaciones y confirmar pagos desde tu teléfono.'
+  };
+
+  const validPubId = typeof pubId === 'string' && /^[0-9]+$/.test(pubId) ? pubId : null;
+  const targetUrl = validPubId
+    ? `/wallet.html?mode=setup&pub=${encodeURIComponent(validPubId)}`
+    : '/wallet.html?mode=setup';
+
+  const origin=document.activeElement;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'winton-wallet-required-modal';
+  dialog.style.cssText='position:fixed;inset:0;margin:auto;width:min(440px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:0;border:0;border-radius:18px;background:transparent;color:white;overflow:auto';
+  dialog.setAttribute('aria-label',copy.title);
+  const dismiss=()=>dialog.close();
+  dialog.addEventListener('close',()=>{
+    dialog.remove();
+    if(origin?.isConnected)origin.focus({preventScroll:true});
+  },{once:true});
+  dialog.addEventListener('click',e=>{if(e.target===dialog)dismiss();});
+  dialog.addEventListener('keydown',e=>{
+    if(e.key!=='Tab')return;
+    const items=[...dialog.querySelectorAll('a[href],button')].filter(el=>!el.hidden&&!el.disabled);
+    const index=items.indexOf(document.activeElement);
+    e.preventDefault();
+    items[(index+(e.shiftKey?-1:1)+items.length)%items.length]?.focus();
+  });
+
+  const panel = document.createElement('section');
+  panel.style.cssText = 'width:100%;max-width:440px;padding:22px;border:1px solid rgba(148,163,184,0.28);border-radius:18px;background:linear-gradient(160deg,rgba(20,33,61,0.96),rgba(13,20,38,0.98));box-shadow:0 20px 50px rgba(0,0,0,0.55);color:#f1f5f9;margin:auto;max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;font-family:inherit';
+
+  const title = document.createElement('h3');
+  title.textContent = copy.title;
+  title.style.cssText = 'margin:0 0 10px;font-size:1.1rem;font-weight:700;color:#ffffff';
+
+  const text = document.createElement('p');
+  text.textContent = copy.message;
+  text.style.cssText = 'margin:0 0 18px;font-size:0.94rem;line-height:1.5;color:#cbd5e1';
+
+  const cta = document.createElement('a');
+  cta.href = targetUrl;
+  cta.textContent = 'Crear mi billetera';
+  cta.style.cssText = 'display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#4f46e5);color:#ffffff;font-size:0.95rem;font-weight:600;text-decoration:none;box-sizing:border-box;margin-bottom:10px';
+
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Ahora no';
+  cancel.style.cssText = 'display:flex;align-items:center;justify-content:center;width:100%;min-height:42px;border-radius:10px;border:1px solid rgba(148,163,184,0.25);background:transparent;color:#cbd5e1;font-size:0.88rem;font-weight:500;cursor:pointer';
+  cancel.onclick = dismiss;
+
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.style.cssText=cta.style.cssText;
+  retry.textContent='Volver a intentar';
+  async function check(){
+    retry.hidden=true;
+    retry.style.display='none';
+    if(!await setupLink(cta,text,targetUrl,retry,copy.message)){
+      retry.hidden=false;
+      retry.style.display='flex';
+    }
+  }
+  retry.onclick=check;
+  panel.append(title,text,cta,retry,cancel);
+  dialog.append(panel);
+  document.body.append(dialog);
+  void check();
+  dialog.showModal();
+  cancel.focus();
 }

@@ -114,7 +114,7 @@ function Wallet() {
     }
     if (storedUsername) setUsername(storedUsername);
 
-    syncOnChain();
+    if(!isSetupMode)syncOnChain();
   }, []);
 
   useEffect(()=>{
@@ -215,6 +215,63 @@ function Wallet() {
   const displayAddress = connectedWallet || 'No conectada';
   const isKycOk = onChainState ? onChainState.isKYCVerified : false;
   const debtLots = onChainState?.debtLots || [];
+
+  // Modo enfocado para crear/activar la billetera sin distracciones (CODEX-322).
+  const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isSetupMode = urlParams?.get('mode') === 'setup';
+  const rawPubId = urlParams?.get('pub') || '';
+  const validPubId = /^[0-9]+$/.test(rawPubId) ? rawPubId : null;
+  const returnHref = validPubId ? `/publication-detail.html?id=${encodeURIComponent(validPubId)}` : '/dashboard';
+  const returnLabel = validPubId ? 'Volver a la publicación' : 'Volver al panel';
+
+  if (isSetupMode) {
+    return (
+      <div className={styles.walletContainer}>
+        <div className={styles.walletWrapper}>
+          <nav aria-label="Navegación de la billetera" className={styles.walletNav}>
+            <a href={returnHref} className={styles.backLink}><span aria-hidden="true">←</span> {returnLabel}</a>
+            <span className={styles.navTitle}>Mi billetera</span>
+          </nav>
+          <AccountSecurity setupComplete={(
+            <section
+              role="status"
+              style={{
+                background: 'linear-gradient(160deg, rgba(16,185,129,0.14), rgba(15,23,42,0.92))',
+                border: '1px solid rgba(52,211,153,0.4)',
+                borderRadius: '18px',
+                padding: '24px',
+                textAlign: 'center',
+                color: '#f8fafc',
+                marginTop: '16px'
+              }}
+            >
+              <h2 style={{ margin: '0 0 8px', fontSize: '1.25rem' }}>✅ Billetera lista</h2>
+              <p style={{ margin: '0 0 18px', color: '#cbd5e1', fontSize: '0.94rem' }}>
+                Tu billetera está activa. Puedes volver y revisar lo que quieras hacer.
+              </p>
+              <a
+                href={returnHref}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: '46px',
+                  padding: '0 22px',
+                  borderRadius: '12px',
+                  background: 'linear-gradient(135deg,#2563eb,#4f46e5)',
+                  color: '#ffffff',
+                  fontWeight: 600,
+                  textDecoration: 'none'
+                }}
+              >
+                {returnLabel}
+              </a>
+            </section>
+          )} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.walletContainer}>

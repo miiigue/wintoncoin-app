@@ -1,17 +1,16 @@
+import {draftKey,readDraft,isWalletReady,setupIntent} from '../modules/walletSetup.js';
 import React,{useEffect,useState,useRef} from 'react';
 import {startRegistration} from '@simplewebauthn/browser';
 import {accountRequest,createBackup,restoreBackup,backupPositions,verifyBackupWords,proveBackup,signAccountTransaction} from '../modules/recoverableAccount.js';
 import './AccountSecurity.css';
 import PersonalRecovery from './PersonalRecovery.jsx';
 
-export default function AccountSecurity({onActivated, hideWhenActive = false}) {
+export default function AccountSecurity({onActivated, hideWhenActive = false, setupComplete = null}) {
   const [context,setContext]=useState(null),[message,setMessage]=useState('Consultando la seguridad de tu cuenta…'),[busy,setBusy]=useState(false);
   const [backup,setBackup]=useState(null),[positions,setPositions]=useState([]),[answers,setAnswers]=useState(['','','']),[stage,setStage]=useState('start');
   const [operation,setOperation]=useState(null);
   const [showAnswers,setShowAnswers]=useState(false),[answerErrors,setAnswerErrors]=useState([]);
   const [draft,setDraft]=useState(null),[resumeWords,setResumeWords]=useState(''),[challenge,setChallenge]=useState(null);
-  function draftKey(c){return c?.userId&&c?.configuration?.chainId?'winton_backup_draft:'+c.configuration.chainId+':'+c.userId:null;}
-  function readDraft(c){const key=draftKey(c);if(!key)return null;try{const d=JSON.parse(localStorage.getItem(key));return /^0x[a-fA-F0-9]{40}$/.test(d?.address)?d:null;}catch{return null;}}
   function clearDraft(c){const key=draftKey(c);if(key)try{localStorage.removeItem(key);}catch{}}
   const [sessionExpired,setSessionExpired]=useState(false);
   const [activationState,setActivationState]=useState('unknown');
@@ -32,7 +31,15 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
       return c;
     }catch(e){reportError(e);return null;}
   };
-  useEffect(()=>{mounted.current=true;refresh();return ()=>{mounted.current=false;};},[]);
+  useEffect(()=>{
+    let cancelled=false;
+    mounted.current=true;
+    refresh().then(c=>{
+      if(cancelled || !setupComplete || !c || !setupIntent(c,true))return;
+      if(!c.account && !c.activationId && !readDraft(c))void configureBackup(c);
+    });
+    return ()=>{cancelled=true;mounted.current=false;};
+  },[]);
   function begin(c){
     if(!draftKey(c))throw new Error('El servicio debe actualizarse antes de iniciar el respaldo. No se generaron palabras.');
     const b=createBackup();const d={address:b.address};
@@ -40,13 +47,16 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
     setBackup(b);setPositions(backupPositions());setAnswers(['','','']);setStage('show');
   }
   function resumeBackup(){try{const b=restoreBackup(resumeWords,draft.address);setBackup(b);setResumeWords('');setPositions(backupPositions());setAnswers(['','','']);setStage('check');setMessage('Retomaste el mismo respaldo. Confirma tu copia para continuar.');}catch(e){reportError(e);}}
-  async function configureBackup(){
+  async function configureBackup(verifiedContext){
     if(!startAction())return;
     try {
-      const current=await accountRequest('/status');
+      const current=verifiedContext || await accountRequest('/status');
       setContext(current);
-      if(current.activationId){setOperation({operationId:current.activationId});setMessage('Tu activación está en curso. Pulsa Continuar para comprobarla.');}
-      else if(!current.account){const existing=readDraft(current);if(existing){setDraft(existing);setStage('resume');setMessage('Retoma las palabras que ya guardaste.');return;}const readiness=await accountRequest('/activation-readiness');if(readiness.ready!==true)throw new Error('La activación todavía no está disponible.');begin(current);setMessage(readiness.replacingLegacy?'Tu billetera anterior puede actualizarse. Guarda el respaldo y registra tu dispositivo. La nueva dirección sustituirá a la anterior al completar la activación; conservarás tu usuario.':'Primero guarda tu respaldo; después registrarás tu dispositivo.');}
+      if(current.activationId){setOperation({operationId:current.activationId});setMessage('Estamos comprobando tu activación.');}
+      else if(!current.account){const existing=readDraft(current);if(existing){setDraft(existing);setStage('resume');setMessage('Retoma las palabras que ya guardaste.');return;}const readiness=await accountRequest('/activation-readiness');if(readiness.ready!==true)throw new Error('La activación todavía no está disponible.');if(!mounted.current)return;
+        const saved=readDraft(current);
+        if(saved){setDraft(saved);setStage('resume');setMessage('Retoma tu respaldo para continuar.');return;}
+        begin(current);setMessage(readiness.replacingLegacy?'Tu billetera anterior puede actualizarse. Guarda el respaldo y registra tu dispositivo. La nueva dirección sustituirá a la anterior al completar la activación; conservarás tu usuario.':'Primero guarda tu respaldo; después registrarás tu dispositivo.');}
       else {setMessage(current.account.state==='active'?'Tu respaldo ya está activado. Conserva las palabras que guardaste al crear la cuenta.':'Tu cuenta necesita completar su activación. Vuelve a comprobar su estado.');}
     } catch(e) {
       reportError(e);
@@ -95,7 +105,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
         const current=await refresh();
         if(current?.account?.state==='active'){
           setActivationState('confirmed');
-          if (current?.configuration?.chainId && current.account.address) {
+          if (!setupComplete && current?.configuration?.chainId && current.account.address) {
             try {
               localStorage.setItem('winton_activation_celebrate:'+current.configuration.chainId+':'+current.account.address.toLowerCase(), 'true');
             } catch {}
@@ -238,6 +248,15 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
 
   // Si la cuenta está activa y hideWhenActive está activado (como en la Billetera):
   // Solo mostramos la tarjeta si hay una celebración de activación pendiente de confirmar por el usuario.
+  if (setupComplete && isActive) {
+    return <>
+      {isWalletReady(context) ? setupComplete : <section className="account-security">
+        <p role="status">Falta confirmar tu respaldo. No necesitas crear otra billetera.</p>
+        <button onClick={refresh}>Comprobar de nuevo</button>
+      </section>}
+      <PersonalRecovery context={context} onRecovered={refresh} alertsOnly />
+    </>;
+  }
   if (isActive && hideWhenActive) {
     if (isCelebrationPending) {
       return (
@@ -276,8 +295,10 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
         </div>
       </div>
     )}
-    {sessionExpired&&<a href="/login?returnTo=%2Fwallet.html">Iniciar sesión para continuar</a>}
-    {!sessionExpired&&stage==='start'&&!operation&&!isActive&&<button onClick={configureBackup} disabled={busy}>{busy?'Comprobando disponibilidad…':'Crear billetera'}</button>}
+    {setupComplete && !sessionExpired && context?.account && !isActive && !operation &&
+      <button onClick={refresh}>Comprobar activación</button>}
+    {sessionExpired&&<a href={'/login?returnTo='+encodeURIComponent('/wallet.html'+window.location.search)}>Iniciar sesión para continuar</a>}
+    {!sessionExpired&&stage==='start'&&!operation&&!isActive&&<button onClick={()=>configureBackup()} disabled={busy}>{busy?'Comprobando disponibilidad…':'Crear billetera'}</button>}
     {stage==='resume'&&!operation&&!isActive&&<form autoComplete="off" data-form-type="other" onSubmit={e=>{e.preventDefault();resumeBackup();}}>
       <div className="security-current-step-badge"><span className="step-badge-pill">Paso 2 de 4</span><strong>Retoma tus 12 palabras guardadas</strong></div>
       <p>Se actualizó la pantalla mientras configurabas tu llave de seguridad. Si ya habías anotado tus 12 palabras, puedes escribirlas aquí para continuar sin perder nada.</p>
