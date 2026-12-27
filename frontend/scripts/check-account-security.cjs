@@ -36,7 +36,7 @@ const {chromium}=require('playwright');
   const tick=()=>page.evaluate(()=>window.tick());
   async function unchanged(fn){const before=await page.evaluate(()=>({...window.stats}));await fn();await page.waitForTimeout(80);assert.deepEqual(await page.evaluate(()=>window.stats),before);}
 
-  await fixture('legacy');await page.getByRole('button',{name:'Configurar respaldo de mi billetera',exact:true}).click();
+  await fixture('legacy');await page.getByRole('button',{name:'Crear billetera',exact:true}).click();
   await page.getByText('Tu billetera anterior puede actualizarse.',{exact:false}).waitFor();
   assert.equal(await page.evaluate(()=>window.stats.signs+window.stats.posts),0);checks++;
 
