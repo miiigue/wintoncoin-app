@@ -131,15 +131,16 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
   }
   useEffect(() => {
     if (!operation||sessionExpired||['authorization','stopped','confirmed'].includes(activationState))return;
-    // Consulta inicial tras 3 s, luego cada 12 s como mínimo. Las rutas de la cuenta
-    // comparten un límite de 120 solicitudes/15 min con el resto de acciones del usuario.
+    // Consultas rápidas al iniciar y tras una firma. Después se respeta el
+    // presupuesto compartido de 120 solicitudes/15 min con espera progresiva.
     let cancelled=false;
     let timer=null;
-    let delayMs=3000;
+    let delayMs=1500;
     const scheduleNext=(nextDelay)=>{
       if(cancelled)return;
       timer=setTimeout(async()=>{
         if(cancelled)return;
+        timer=null;
         let outcome;
         if(document.visibilityState==='visible'){
           outcome=await checkActivation(false);
@@ -150,14 +151,25 @@ export default function AccountSecurity({onActivated, hideWhenActive = false}) {
           }else if(outcome?.error){
             delayMs=Math.min(30000,Math.max(15000,Math.round(delayMs*1.5)));
           }else{
-            delayMs=12000;
+            delayMs=Math.min(12000,delayMs*2);
           }
         }
         if(!outcome?.stopped)scheduleNext(delayMs);
       },nextDelay);
     };
+    const onVisibility=()=>{
+      if(document.visibilityState==='visible' && timer!==null){
+        clearTimeout(timer);
+        scheduleNext(250);
+      }
+    };
+    document.addEventListener('visibilitychange',onVisibility);
     scheduleNext(delayMs);
-    return ()=>{cancelled=true;if(timer)clearTimeout(timer);};
+    return ()=>{
+      cancelled=true;
+      document.removeEventListener('visibilitychange',onVisibility);
+      if(timer)clearTimeout(timer);
+    };
   }, [operation?.operationId,sessionExpired,activationState]);
 
   const isActive=context?.account?.state==='active';

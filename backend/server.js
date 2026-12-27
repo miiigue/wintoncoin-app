@@ -668,6 +668,7 @@ if (process.env.NODE_ENV !== 'test') {
         try {
             const tasks=[
                 ['administration',()=>require('./src/services/durableAdministration').reconcile()],
+                ['activation',()=>require('./src/services/activationFollow').recover(pool)],
                 ['marketplace',()=>require('./src/services/marketplacePayments').service().sweep()],
                 ['credit-policy',()=>require('./src/services/creditPolicyJobs').tick(pool,require('./src/services/creditScoringService'))]
             ];

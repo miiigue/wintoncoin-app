@@ -33,6 +33,21 @@ const migrationExecution=require('./legacyMigrationExecution');
 const factoryAbi=['function proxyCreationCode() view returns(bytes)','function createProxyWithNonce(address,bytes,uint256) returns(address)'];
 const passkeyAbi=['function getSigner(uint256,uint256,uint176) view returns(address)','function createSigner(uint256,uint256,uint176) returns(address)'];
 function backupMessage(id,userId,config){return ['WintonCoin: confirmar respaldo de recuperación',id,String(userId),String(config.chainId),config.hash].join('\n');}
+// Original plans omit userSignature on the two factory calls. Only these
+// specific calls may progress without a device, even after a concurrent retry.
+function automaticStep(config, index, step) {
+    if (!step || (step.userSignature !== undefined && step.userSignature !== false) || step.value !== '0') return false;
+    const pc=config.contracts;
+    const allowed=[
+        [pc.passkeyFactory.address,passkeyAbi,'createSigner'],
+        [pc.factory.address,factoryAbi,'createProxyWithNonce']
+    ][index];
+    if(!allowed || step.to?.toLowerCase()!==allowed[0].toLowerCase())return false;
+    const abi=new Interface(allowed[1]);
+    if(!step.data?.startsWith(abi.getFunction(allowed[2]).selector))return false;
+    abi.decodeFunctionData(allowed[2],step.data);
+    return true;
+}
 class RecoverableAccounts {
     constructor(pool,rpc=deployment.provider(),config=policy.configuration()) {
         this.pool=pool;this.rpc=rpc;this.config=config;
@@ -134,6 +149,30 @@ class RecoverableAccounts {
             return {success:true,operationId:id,address,passkey};
         } catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     }
+    // A receipt alone does not establish that the wallet is usable.
+    async readActivation(userId,id) {
+        const row=await this.store.get(id,userId);
+        if(row.kind!=='accountActivation'||row.payload.manifestHash!==this.config.hash ||
+            String(row.chain_id)!==String(this.config.chainId))throw error('Activación inválida.',400);
+        const result=publicResult(row);
+        if(result.success){
+            const account=await signing.account(this.pool,userId,this.config.chainId,{active:false});
+            if(account.address.toLowerCase()!==row.payload.account)throw error('La cuenta de la activación no coincide.',409);
+            if(account.state==='active')return result;
+            if(row.payload.legacyPlan && !row.payload.migrationApproved){
+                const migration=await migrationExecution.status(this,row,userId);
+                if(!migration.done)return {success:false,state:'prepared',operationId:id,migration:true,
+                    requiresSignature:true,next:migration.task.label,message:'Confirma la actualización para trasladar tu saldo y conservar tus permisos.'};
+            }
+            return {...result,success:false,state:'pending',pending:true,requiresSignature:false,
+                message:'Comprobando la configuración de tu billetera.',...require('./activationFollow').hint(id)};
+        }
+        const next=row.payload.plan[row.steps.length];
+        const needsSignature=row.state==='prepared' && next?.userSignature===true;
+        return {...result,next:next?.label,requiresSignature:needsSignature,
+            authorization:needsSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false}):null,
+            ...(!needsSignature && ['prepared','pending'].includes(row.state)?require('./activationFollow').hint(id):{})};
+    }
     async activationStatus(userId,id) {
         let row=await this.store.get(id,userId);
         if(row.kind!=='accountActivation'||row.payload?.manifestHash!==this.config.hash)throw error('Operación inválida.',400);
@@ -177,6 +216,13 @@ class RecoverableAccounts {
                 if(!user||user.account_status!=='active')throw error('La cuenta no está habilitada.',403);
                 const currentAddress=user.web3_wallet_address?.toLowerCase()||null;
                 if(currentAddress!==a.address.toLowerCase()&&currentAddress!==(row.payload.legacyAddress||null))throw error('La billetera cambió durante la activación.',409);
+                if(currentAddress===a.address.toLowerCase()){
+                    const existing=await client.query("SELECT state FROM smart_accounts WHERE identity_id=$1 AND chain_id=$2 AND address=$3 FOR UPDATE",[a.identity_id,String(this.config.chainId),currentAddress]);
+                    if(existing.rows[0]?.state==='active'){
+                        await client.query('COMMIT');
+                        return result;
+                    }
+                }
                 if(user.web3_wallet_address&&currentAddress!==a.address.toLowerCase()) {
                     const evidence=await this.assertOrMigrateLegacyAddress(userId,user,client,{id,account:row.payload.account,legacyAddress:row.payload.legacyAddress,allowances:migrationResult?.evidence});
                     await client.query(`INSERT INTO account_security_events(identity_id,event_type,actor_id,details) VALUES($1,$2,$3,$4)`,
@@ -237,11 +283,13 @@ class RecoverableAccounts {
             authorization:needsUserSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false}):null
         };
     }
-    async activate(userId,id,{signature,hash}={}) {
+    async activate(userId,id,{signature,hash}={},fromUser=false) {
         const row=await this.store.get(id,userId);
         if(row.kind!=='accountActivation'||row.payload.manifestHash!==this.config.hash)throw error('Activación inválida.');
         await policy.validateInfrastructure(this.rpc,this.config);
         if(row.state==='confirmed'&&row.payload.legacyPlan){
+            // A background retry can observe a newer state than the step it selected.
+            if(!fromUser)return {success:false,state:'prepared',requiresSignature:true,migration:true,operationId:id};
             await migrationExecution.status(this,row,userId);
             await this.pool.query("UPDATE chain_operations SET payload=payload||jsonb_build_object('migrationApproved',true,'migrationApprovedAt',COALESCE(payload->>'migrationApprovedAt',NOW()::text)) WHERE id=$1 AND user_id=$2",[id,userId]);
             const approved=await this.store.get(id,userId);
@@ -250,6 +298,10 @@ class RecoverableAccounts {
         }
         return this.store.authorize(id,userId,async fresh=>{
             const next=fresh.payload.plan[fresh.steps.length];
+            if(fresh.kind!=='accountActivation'||fresh.payload.manifestHash!==this.config.hash ||
+                String(fresh.chain_id)!==String(this.config.chainId) ||
+                (next?.userSignature!==true && !automaticStep(this.config,fresh.steps.length,next)))
+                throw error('Paso de activación no permitido.',409);
             let call=next;
             if(next.userSignature) {
                 const q=await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false});

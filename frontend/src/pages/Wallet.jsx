@@ -241,7 +241,7 @@ function Wallet() {
           </div>
         </header>
 
-        {!onChainState && accountAvailability !== 'pending' && <p className={styles.balanceNotice} role="status">Los importes 0.0000 son provisionales hasta confirmar tus saldos.</p>}
+        {!onChainState && accountAvailability !== 'pending' && <p className={styles.balanceNotice} role="status">Los saldos marcados con — están pendientes de confirmación.</p>}
 
         {/* ALERTA DE KYC ON-CHAIN (SI NO ESTÁ VERIFICADO EN COREPROTOCOL) */}
         {connectedWallet && onChainState && !isKycOk && (

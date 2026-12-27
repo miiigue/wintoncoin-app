@@ -5,6 +5,12 @@ const {authenticateToken}=require('../middleware/authMiddleware');
 const {trustedOrigin}=require('../middleware/adminSession');
 const {resolveWebAuthnRpContext}=require('../services/webauthnService');
 const {RecoverableAccounts}=require('../services/recoverableAccounts');
+const follow=require('../services/activationFollow');
+async function resumeAfter(userId,operation,id) {
+    const result=await operation;
+    follow.wake(service(),userId,id||result.operationId);
+    return result;
+}
 let instance;
 const service=()=>instance ||= new RecoverableAccounts(require('../config/db'));
 router.use(authenticateToken,(req,res,next)=>{
@@ -44,9 +50,11 @@ const run=(fn,{activation=false}={})=>async(req,res)=>{try{res.json(await fn(req
 router.get('/activation-readiness',run(req=>service().activationReadiness(req.user.userId)));
 router.get('/status',run(req=>service().status(req.user.userId)));
 router.post('/registration/options',run(req=>service().options(req.user.userId,resolveWebAuthnRpContext(req))));
-router.post('/registration/verify',run(req=>service().register(req.user.userId,req.body)));
-router.get('/activation/:id',run(req=>service().activationStatus(req.user.userId,req.params.id),{activation:true}));
-router.post('/activation/:id',run(req=>service().activate(req.user.userId,req.params.id,req.body),{activation:true}));
+router.post('/registration/verify',run(req=>resumeAfter(req.user.userId,service().register(req.user.userId,req.body))));
+router.get('/activation/:id',run(req=>follow.enabled()
+    ?service().readActivation(req.user.userId,req.params.id)
+    :service().activationStatus(req.user.userId,req.params.id),{activation:true}));
+router.post('/activation/:id',run(req=>resumeAfter(req.user.userId,service().activate(req.user.userId,req.params.id,req.body,true),req.params.id),{activation:true}));
 const recovery=()=>new (require('../services/personalRecovery').PersonalRecovery)(service());
 router.get('/recovery/status',run(req=>recovery().status(req.user.userId)));
 router.post('/recovery/options',run(req=>recovery().options(req.user.userId,resolveWebAuthnRpContext(req))));
