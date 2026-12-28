@@ -351,7 +351,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
         <button type="submit" disabled={busy} style={{ width: '100%', minHeight: '46px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.72)', background: 'linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%)', color: '#ffffff', fontWeight: 700, boxShadow: '0 6px 18px rgba(14, 165, 233, 0.28)' }}>{busy?'Preparando registro…':'Confirmar palabras y continuar'}</button>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-          <button type="button" disabled={busy} aria-pressed={showAnswers} onClick={()=>setShowAnswers(v=>!v)} style={{ minHeight: '44px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.38)', background: 'rgba(14, 116, 194, 0.14)', color: '#bae6fd', fontWeight: 600, fontSize: '0.88rem' }}>{showAnswers?'Ocultar texto':'Mostrar texto'}</button>
+          <button type="button" disabled={busy} aria-pressed={showAnswers} onClick={()=>setShowAnswers(v=>!v)} style={{ minHeight: '44px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.38)', background: 'rgba(14, 116, 194, 0.14)', color: '#bae6fd', fontWeight: 600, fontSize: '0.88rem' }}>{showAnswers?'Ocultar lo escrito':'Mostrar lo escrito'}</button>
           <button type="button" disabled={busy} onClick={()=>setStage('show')} style={{ minHeight: '44px', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.35)', background: 'rgba(15, 23, 42, 0.65)', color: '#cbd5e1', fontWeight: 600, fontSize: '0.88rem' }}>Revisar palabras</button>
         </div>
       </div>
