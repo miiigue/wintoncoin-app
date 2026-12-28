@@ -14,6 +14,9 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
   function clearDraft(c){const key=draftKey(c);if(key)try{localStorage.removeItem(key);}catch{}}
   const [sessionExpired,setSessionExpired]=useState(false);
   const [activationState,setActivationState]=useState('unknown');
+  // A reviewed quote is consumed once, on an explicit click. Never persist signatures.
+  const [activationQuote,setActivationQuote]=useState(null);
+  const groupedActivation=Boolean(activationQuote&&activationQuote.id===operation?.operationId);
   const [migrating,setMigrating]=useState(false);
   const inFlight=useRef(false),mounted=useRef(true);
   function startAction(){if(inFlight.current)return false;inFlight.current=true;setBusy(true);return true;}
@@ -98,8 +101,10 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
     if(!operation||sessionExpired)return { skipped: true };
     if(!startAction())return { skippedInFlight: true };
     try {
-      let result=await accountRequest('/activation/'+operation.operationId);
+      const reviewed=userInitiated&&groupedActivation&&Date.now()-activationQuote.at<30000;
+      let result=reviewed?activationQuote.result:await accountRequest('/activation/'+operation.operationId);
       if(!mounted.current)return;
+      setActivationQuote(null);
       setMigrating(Boolean(result.migration));
       if(result.success){
         const current=await refresh();
@@ -119,9 +124,16 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
       }
       if(result.requiresSignature){
         setActivationState('authorization');
+        if(!reviewed&&result.authorization?.transaction?.operation===1){
+          setActivationQuote({id:operation.operationId,at:Date.now(),result});
+          setMessage('Tu billetera está preparada. Confirma para terminar.');
+          return;
+        }
         if(!userInitiated){setMessage(result.migration?result.message:'Falta tu confirmación para continuar. Pulsa Confirmar siguiente paso.');return;}
-        const authorization=result.authorization?await signAccountTransaction(result.authorization,context):{};
+        const authorization=result.authorization?await signAccountTransaction(result.authorization,context,{activation:true}):{};
         if(!mounted.current)return;
+        setActivationState('waiting');
+        setMessage('Confirmación recibida. Estamos comprobando la activación.');
         result=await accountRequest('/activation/'+operation.operationId,authorization);
         if(!mounted.current)return;
       }
@@ -129,6 +141,10 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
       setMessage(result.message||'Operación en proceso. Comprobaremos su confirmación.');
       return { busy: Boolean(result.busy), deferred: Boolean(result.deferred), retryAfterMs: result.retryAfterMs };
     }catch(e){
+      if(e.name==='NotAllowedError'){
+        setMessage('No se completó la confirmación. Puedes volver a intentarlo con el mismo respaldo.');
+        return;
+      }
       reportError(e);
       // A deterministic conflict must not look like an activation still progressing.
       // Keep the same operation for review; never create or sign a replacement here.
@@ -303,14 +319,18 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
       <div className="security-current-step-badge"><span className="step-badge-pill">Paso 2 de 4</span><strong>Retoma tus 12 palabras guardadas</strong></div>
       <p>Se actualizó la pantalla mientras configurabas tu llave de seguridad. Si ya habías anotado tus 12 palabras, puedes escribirlas aquí para continuar sin perder nada.</p>
       <label>Palabras del respaldo pendiente<textarea value={resumeWords} onChange={e=>setResumeWords(e.target.value)} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} data-form-type="other" data-lpignore="true" data-1p-ignore="true"/></label>
-      <button disabled={busy}>Retomar mi respaldo</button>
-      <button type="button" disabled={busy} onClick={()=>setStage('discard')}>No guardé esas palabras</button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
+        <button type="submit" disabled={busy} style={{ width: '100%', minHeight: '46px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.72)', background: 'linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%)', color: '#ffffff', fontWeight: 700, boxShadow: '0 6px 18px rgba(14, 165, 233, 0.28)' }}>Retomar mi respaldo</button>
+        <button type="button" disabled={busy} onClick={()=>setStage('discard')} style={{ width: '100%', minHeight: '44px', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.35)', background: 'rgba(15, 23, 42, 0.65)', color: '#cbd5e1', fontWeight: 600 }}>No guardé esas palabras</button>
+      </div>
     </form>}
     {stage==='discard'&&!operation&&!isActive&&<div>
       <div className="security-current-step-badge"><span className="step-badge-pill">Nueva Llave</span><strong>Crear un nuevo respaldo</strong></div>
       <p>Si no alcanzaste a guardar las 12 palabras anteriores, no te preocupes. Puedes generar una nueva llave limpia para proteger tu cuenta.</p>
-      <button disabled={busy} onClick={async()=>{if(!startAction())return;try{const c=await accountRequest('/status');setContext(c);if(c.account||c.activationId){await refresh();return;}const r=await accountRequest('/activation-readiness');if(!r.ready)throw new Error('No se pudo comprobar la activación.');begin(c);setMessage('Guarda este nuevo respaldo. El anterior pendiente queda descartado.');}catch(e){reportError(e);}finally{endAction();}}}>Confirmar creación de otro respaldo</button>
-      <button onClick={()=>setStage('resume')} disabled={busy}>Volver</button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
+        <button disabled={busy} style={{ width: '100%', minHeight: '46px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.72)', background: 'linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%)', color: '#ffffff', fontWeight: 700, boxShadow: '0 6px 18px rgba(14, 165, 233, 0.28)' }} onClick={async()=>{if(!startAction())return;try{const c=await accountRequest('/status');setContext(c);if(c.account||c.activationId){await refresh();return;}const r=await accountRequest('/activation-readiness');if(!r.ready)throw new Error('No se pudo comprobar la activación.');begin(c);setMessage('Guarda este nuevo respaldo. El anterior pendiente queda descartado.');}catch(e){reportError(e);}finally{endAction();}}}>Confirmar creación de otro respaldo</button>
+        <button type="button" onClick={()=>setStage('resume')} disabled={busy} style={{ width: '100%', minHeight: '44px', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.35)', background: 'rgba(15, 23, 42, 0.65)', color: '#cbd5e1', fontWeight: 600 }}>Volver</button>
+      </div>
     </div>}
     {stage==='device'&&backup&&<div>
       <div className="security-current-step-badge"><span className="step-badge-pill">Paso 3 de 4</span><strong>Registra tu dispositivo</strong></div>
@@ -328,9 +348,13 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
       <div className="security-current-step-badge"><span className="step-badge-pill">Paso 2 de 4</span><strong>Confirma 3 palabras de seguridad</strong></div>
       <p>Para asegurarnos de que las anotaste bien, escribe solo las 3 palabras que te pedimos abajo según su número en tu lista (ejemplo: «Palabra 5» pide la quinta palabra que anotaste).</p>
       {positions.map((position,i)=><label key={position}>Palabra {position+1}<input type={showAnswers?"text":"password"} name={`winton-verify-pos-${position+1}`} aria-invalid={answerErrors.includes(position)} aria-describedby={answerErrors.includes(position)?`backup-error-${position}`:undefined} autoComplete="one-time-code" autoCapitalize="none" autoCorrect="off" spellCheck={false} data-form-type="other" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" value={answers[i]} disabled={busy} onChange={e=>setAnswers(old=>old.map((v,n)=>n===i?e.target.value:v))}/>{answerErrors.includes(position)&&<span id={`backup-error-${position}`} role="alert">Revisa la palabra en la posición {position+1}.</span>}</label>)}
-      <button type="button" disabled={busy} aria-pressed={showAnswers} onClick={()=>setShowAnswers(v=>!v)}>{showAnswers?'Ocultar lo escrito':'Mostrar lo escrito'}</button>
-      <button disabled={busy}>{busy?'Preparando registro…':'Confirmar palabras y continuar'}</button>
-      <button type="button" disabled={busy} onClick={()=>setStage('show')}>Revisar palabras</button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
+        <button type="submit" disabled={busy} style={{ width: '100%', minHeight: '46px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.72)', background: 'linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%)', color: '#ffffff', fontWeight: 700, boxShadow: '0 6px 18px rgba(14, 165, 233, 0.28)' }}>{busy?'Preparando registro…':'Confirmar palabras y continuar'}</button>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+          <button type="button" disabled={busy} aria-pressed={showAnswers} onClick={()=>setShowAnswers(v=>!v)} style={{ minHeight: '44px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.38)', background: 'rgba(14, 116, 194, 0.14)', color: '#bae6fd', fontWeight: 600, fontSize: '0.88rem' }}>{showAnswers?'Ocultar texto':'Mostrar texto'}</button>
+          <button type="button" disabled={busy} onClick={()=>setStage('show')} style={{ minHeight: '44px', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.35)', background: 'rgba(15, 23, 42, 0.65)', color: '#cbd5e1', fontWeight: 600, fontSize: '0.88rem' }}>Revisar palabras</button>
+        </div>
+      </div>
     </form>}
     {operation&&!isActive&&(
       <div className="activation-pending-banner">
@@ -343,13 +367,13 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
         </div>}
 
         <p className="activation-pending-desc">
-          {activationState==='authorization'?'👉 Pulsa el botón abajo para confirmar con tu huella o Face ID.':activationState==='stopped'?'No inicies otra billetera ni repitas una firma. Contacta con soporte e indica la referencia de esta operación. Después de que el equipo confirme la conciliación, vuelve a abrir esta página.':'Configurando tu billetera en la red blockchain. Espera unos momentos…'}
+          {activationState==='authorization'?(groupedActivation?'Con una sola confirmación de tu dispositivo habilitas la recuperación de tu billetera y registras tu respaldo. No se moverán fondos.':'Confirma este paso con la opción de seguridad de tu dispositivo.'):activationState==='stopped'?'No inicies otra billetera ni repitas una firma. Contacta con soporte e indica la referencia de esta operación. Después de que el equipo confirme la conciliación, vuelve a abrir esta página.':'Configurando tu billetera en la red blockchain. Espera unos momentos…'}
         </p>
 
         {activationState==='stopped'&&<p className="activation-pending-desc">Referencia de operación: <code>{operation.operationId}</code></p>}
 
         {activationState!=='stopped'&&<button className={activationState==='authorization'?'btn-action-highlight':''} disabled={busy||sessionExpired} onClick={()=>checkActivation(true)}>
-          {busy?'Comprobando…':activationState==='authorization'?(migrating?'Actualizar billetera y conservar saldo':'Confirmar siguiente paso'):'Consultar o continuar activación'}
+          {busy?'Comprobando…':activationState==='authorization'?(migrating?'Actualizar billetera y conservar saldo':groupedActivation?'Activar mi billetera':'Confirmar siguiente paso'):'Consultar o continuar activación'}
         </button>}
       </div>
     )}

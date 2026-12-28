@@ -2621,30 +2621,40 @@ hr {
     top: 12px;
     right: -1px;
     padding: 7px 15px;
-    /* Más grande */
-    background-color: var(--primary-color);
-    color: white;
+    /* Azul elegante glassmorphism para Solicitudes */
+    background: rgba(14, 116, 194, 0.78);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(125, 211, 252, 0.45);
+    border-right: none;
+    color: #ffffff;
     font-size: 0.95rem;
-    /* Más grande */
     font-weight: 700;
-    border-radius: 6px 0 0 6px;
-    box-shadow: -2px 2px 5px rgba(0, 0, 0, 0.2);
+    border-radius: 8px 0 0 8px;
+    box-shadow: -2px 4px 14px rgba(14, 116, 194, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 /* Paridad DRY de variantes cromáticas entre .cost-ribbon (legado) y .cost-ribbon-right (cards activas/React) */
 .cost-ribbon.sell-ribbon,
 .cost-ribbon-right.sell-ribbon {
-    background-color: #9e1b32;
-    /* Rojo zafiro elegante del token RED para publicaciones de Venta */
+    background: rgba(158, 27, 50, 0.84);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 165, 180, 0.32);
+    border-right: none;
+    box-shadow: -2px 4px 14px rgba(158, 27, 50, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
     color: #ffffff;
-    /* Texto blanco para máximo contraste */
 }
 
 .cost-ribbon.donation-ribbon,
 .cost-ribbon-right.donation-ribbon {
-    background-color: #e83e8c;
-    /* Rosa/Magenta para Donaciones y Causas Solidarias */
-    color: white;
+    background: rgba(232, 62, 140, 0.82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(249, 168, 212, 0.38);
+    border-right: none;
+    box-shadow: -2px 4px 14px rgba(232, 62, 140, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    color: #ffffff;
 }
 
 .cost-ribbon.booster-ribbon,
@@ -3936,18 +3946,27 @@ body.love-page {
 }
 
 .modal-option-button.request:hover {
-    border-color: #4a90e2;
-    /* Azul que usamos en las cintas */
+    border-color: #38bdf8;
+    background: rgba(14, 116, 194, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgba(14, 116, 194, 0.25);
 }
 
 .modal-option-button.sell:hover {
     border-color: #9e1b32;
-    /* Rojo zafiro elegante del token RED */
+    background: rgba(158, 27, 50, 0.18);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgba(158, 27, 50, 0.28);
 }
 
 .modal-option-button.donation:hover {
     border-color: #e83e8c;
-    /* Rosa/Magenta para donaciones */
+    background: rgba(232, 62, 140, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgba(232, 62, 140, 0.24);
 }
 
 .modal-option-button h3 {
@@ -3972,11 +3991,11 @@ body.love-page {
 }
 
 .modal-option-button.request .option-icon svg {
-    color: #4a90e2;
+    color: #38bdf8;
 }
 
 .modal-option-button.request h3 {
-    color: #4a90e2;
+    color: #38bdf8;
 }
 
 .modal-option-button.sell .option-icon svg {
