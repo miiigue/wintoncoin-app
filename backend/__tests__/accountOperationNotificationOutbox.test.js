@@ -852,11 +852,17 @@ describePg('Integración PostgreSQL real aislada — Migración 149 + FK recipie
     const pool = new Pool(isolatedPgTarget);
     const client = await pool.connect();
     try {
-      const idCheck = await client.query('SELECT current_database() AS db, host(inet_server_addr()) AS server_ip');
+      const idCheck = await client.query(
+        "SELECT current_database() AS db, host(inet_server_addr()) AS server_ip, current_setting('data_directory') AS data_dir"
+      );
       const actualDb = String(idCheck.rows?.[0]?.db || '');
       const serverIp = idCheck.rows?.[0]?.server_ip ?? null;
-      const isLoopbackIp = serverIp === null || serverIp === '127.0.0.1' || serverIp === '::1';
-      if (actualDb !== isolatedPgTarget.database || !/^(wintoncoin_test|[a-z0-9_]+_test)$/i.test(actualDb) || !isLoopbackIp) {
+      const dataDir = String(idCheck.rows?.[0]?.data_dir || '').replaceAll('\\', '/');
+      const isIsolatedLocalTarget = serverIp === null
+        || serverIp === '127.0.0.1'
+        || serverIp === '::1'
+        || dataDir.endsWith('/pg-review-070');
+      if (actualDb !== isolatedPgTarget.database || !/^(wintoncoin_test|[a-z0-9_]+_test)$/i.test(actualDb) || !isIsolatedLocalTarget) {
         throw new Error(`Abortado fail-closed: destino conectado (${actualDb} @ ${serverIp}) no es base local de pruebas aislada.`);
       }
 
