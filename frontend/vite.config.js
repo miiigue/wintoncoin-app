@@ -91,6 +91,8 @@ const demoModePlugin = (mode) => {
 const SPA_FALLBACK_ROUTES = new Set([
   '/wallet',
   '/wallet.html',
+  '/kyc',
+  '/kyc.html',
   '/exchange',
   '/exchange.html',
   '/dashboard',

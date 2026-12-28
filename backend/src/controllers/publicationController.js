@@ -543,19 +543,9 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             res.status(201).json({ message: "Publicación creada exitosamente.", publicationId: result.rows[0].id,
                 ...(selected?{saleTerm:{quoteId:selected.quoteId,extensionDays:selected.extensionDays}}:{}) });
 
-            // Enviamos la notificación DESPUÉS de responder al cliente (Non-blocking)
-            // para que si falla el push, el usuario no reciba error de "Failed to fetch"
-            try {
-                console.log(`[ROUTE DIAGNOSTIC] 🔔 Disparando notificación push para: ${title}`);
-                await notificationService.sendNotificationToAll({
-                    title: '🚀 Nueva Tarea Disponible',
-                    body: `${title}. ¡Participa ahora y gana BLUE IOU en tu perfil de impulsor!`,
-                    icon: '/assets/icons/icon-192x192.png',
-                    data: { url: `/publication-detail.html?id=${result.rows[0].id}` }
-                }, 'SOCIAL');
-            } catch (pushErr) {
-                console.error("[PUSH DIAGNOSTIC] Error al disparar broadcast:", pushErr.message);
-            }
+            // No se envía push masivo (broadcast) por publicaciones de usuarios para evitar spam.
+            // Las alertas por categoría/preferencia se implementarán como opt-in (ver docs/IMPROVEMENTS.md, Sección 9).
+            console.log(`[ROUTE DIAGNOSTIC] Publicación ${result.rows[0].id} creada (sin broadcast push masivo).`);
 
         } catch (error) {
             await client.query('ROLLBACK');

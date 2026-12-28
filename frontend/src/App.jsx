@@ -7,6 +7,7 @@ import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import ForgotPassword from './pages/ForgotPassword.jsx';
 import Wallet from './pages/Wallet.jsx';
+import KycVerification from './pages/KycVerification.jsx';
 import Exchange from './pages/Exchange.jsx';
 import AdminGate from './components/AdminGate.jsx';
 import AdminWeb3Panel from './pages/AdminWeb3Panel.jsx';
@@ -52,6 +53,8 @@ function App() {
       {/* Aplicación Web3 FinTech (Billetera & Exchange) - Sin Footer de marketing innecesario */}
       <Route path="/wallet" element={<Wallet />} />
       <Route path="/wallet.html" element={<Wallet />} />
+      <Route path="/kyc" element={<KycVerification />} />
+      <Route path="/kyc.html" element={<KycVerification />} />
       <Route path="/exchange" element={<Exchange />} />
       <Route path="/exchange.html" element={<Exchange />} />
       <Route path="/recovery" element={<Recovery />} />

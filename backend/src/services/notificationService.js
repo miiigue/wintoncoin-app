@@ -19,11 +19,14 @@ const pool = require('../config/db');
 // MARKETING: promociones, anuncios, campañas
 // TRANSACTIONAL: pagos, cobros, movimientos de fondos
 // GOVERNANCE: sistema Winton-Consensus (guardianes, votaciones)
-const VALID_NOTIFICATION_TYPES = ['SECURITY', 'SOCIAL', 'MARKETING', 'TRANSACTIONAL', 'GOVERNANCE'];
+const VALID_NOTIFICATION_TYPES = ['SECURITY', 'SOCIAL', 'MARKETING', 'TRANSACTIONAL', 'GOVERNANCE', 'OFFICIAL_TASKS'];
 
 // Tipos que NUNCA pueden ser bloqueados por preferencias del usuario
 // En fintech/bancario, alertas de seguridad y transacciones son obligatorias
 const MANDATORY_TYPES = ['SECURITY', 'TRANSACTIONAL'];
+
+// Tipos estrictamente opt-in (desactivados por defecto; nunca heredan SOCIAL ni permiso del navegador)
+const OPT_IN_ONLY_TYPES = ['OFFICIAL_TASKS'];
 
 // Icono y badge por defecto (centralizado para consistencia visual)
 const DEFAULT_ICON = '/assets/icons/icon-192x192.png';
@@ -86,9 +89,12 @@ function assertVapidReady() {
  * @param {string} type - Tipo recibido del caller
  * @returns {string} Tipo normalizado en MAYÚSCULAS
  */
-function normalizeType(type) {
-    const normalized = String(type || 'SOCIAL').toUpperCase().trim();
+function normalizeType(type, { strict = false } = {}) {
+    const normalized = String(type ?? '').toUpperCase().trim();
     if (!VALID_NOTIFICATION_TYPES.includes(normalized)) {
+        if (strict) {
+            throw new Error(`[PUSH SERVICE] Tipo de notificación inválido para difusión: "${type}"`);
+        }
         console.warn(`[PUSH SERVICE] Tipo de notificación desconocido: "${type}" — Usando SOCIAL como fallback`);
         return 'SOCIAL';
     }
@@ -159,8 +165,13 @@ function shouldSendByPreference(preferences, type) {
     const prefs = preferences || {};
     const typeKey = type.toLowerCase();
 
+    // Tipos estrictamente opt-in (ej. OFFICIAL_TASKS): requieren booleano true explícito
+    if (OPT_IN_ONLY_TYPES.includes(type)) {
+        return prefs[typeKey] === true;
+    }
+
     // Solo bloquear si el usuario explícitamente desactivó (=== false)
-    // undefined o true = permitido (opt-out model, estándar de la industria)
+    // undefined o true = permitido (opt-out model para tipos heredados)
     return prefs[typeKey] !== false;
 }
 
@@ -330,8 +341,8 @@ const sendNotificationToAll = async (rawPayload, type = 'SOCIAL', batchSize = 50
         // Verificar que VAPID esté configurado
         assertVapidReady();
 
-        // Normalizar tipo y payload
-        const normalizedType = normalizeType(type);
+        // Normalizar tipo de forma estricta (fail-closed: tipos desconocidos nunca derivan en difusión abierta)
+        const normalizedType = normalizeType(type, { strict: true });
         const payload = normalizePayload(rawPayload);
 
         console.log(`[PUSH BROADCAST] Iniciando broadcast. Tipo: ${normalizedType}`);
@@ -345,9 +356,19 @@ const sendNotificationToAll = async (rawPayload, type = 'SOCIAL', batchSize = 50
             // Para tipos obligatorios, enviar a TODOS sin filtrar preferencias
             query = 'SELECT ps.id, ps.endpoint, ps.keys_p256dh, ps.keys_auth FROM push_subscriptions ps JOIN users u ON ps.user_id = u.id';
             queryParams = [];
+        } else if (OPT_IN_ONLY_TYPES.includes(normalizedType)) {
+            // Estrictamente opt-in: solo usuarios con booleano true explícito (jsonb_typeof = 'boolean').
+            // Preferencia ausente, null, false o cuentas antiguas con social=true quedan excluidas.
+            query = `
+                SELECT ps.id, ps.endpoint, ps.keys_p256dh, ps.keys_auth
+                FROM push_subscriptions ps
+                JOIN users u ON ps.user_id = u.id
+                WHERE jsonb_typeof(u.notification_preferences->$1) = 'boolean'
+                  AND (u.notification_preferences->>$1)::boolean = TRUE
+            `;
+            queryParams = [normalizedType.toLowerCase()];
         } else {
-            // Para tipos opcionales, filtrar por preferencias del usuario
-            // Usa parametrización segura en lugar de concatenación de strings
+            // Para tipos opcionales heredados (social, marketing, governance)
             query = `
                 SELECT ps.id, ps.endpoint, ps.keys_p256dh, ps.keys_auth
                 FROM push_subscriptions ps
@@ -414,39 +435,55 @@ const sendNotificationToAll = async (rawPayload, type = 'SOCIAL', batchSize = 50
  */
 const getUserPreferences = async (userId) => {
     const result = await pool.query('SELECT notification_preferences FROM users WHERE id = $1', [userId]);
-    return result.rows[0]?.notification_preferences || {
+    const raw = result.rows[0]?.notification_preferences || {};
+    return {
         security: true,
-        social: true,
-        marketing: true,
         transactional: true,
-        governance: true
+        social: raw.social !== false,
+        marketing: raw.marketing !== false,
+        governance: raw.governance !== false,
+        official_tasks: raw.official_tasks === true
     };
 };
 
 /**
  * Actualiza las preferencias de notificación de un usuario.
  * REGLA FINTECH: `security` y `transactional` SIEMPRE son true (inmutables por el usuario).
+ * `official_tasks` es estrictamente opt-in: solo acepta booleano explícito y nace en false.
  *
  * @param {number} userId - ID del usuario
- * @param {Object} newPrefs - Nuevas preferencias (solo social, marketing, governance son editables)
+ * @param {Object} newPrefs - Nuevas preferencias (social, marketing, governance, official_tasks)
  * @returns {Object} Preferencias guardadas (normalizadas)
  */
 const updateUserPreferences = async (userId, newPrefs) => {
-    // Obtener preferencias actuales para merge seguro (no perder datos)
-    const currentPrefs = await getUserPreferences(userId);
+    // Actualización parcial atómica en JSONB: solo los campos explícitamente enviados
+    // (booleanos válidos) se escriben; nunca se sobrescriben preferencias revocadas en otra sesión.
+    // SECURITY y TRANSACTIONAL se fuerzan siempre a true (estándar bancario: no desactivables).
+    const patch = {
+        security: true,
+        transactional: true
+    };
+    if (typeof newPrefs?.social === 'boolean') patch.social = newPrefs.social;
+    if (typeof newPrefs?.marketing === 'boolean') patch.marketing = newPrefs.marketing;
+    if (typeof newPrefs?.governance === 'boolean') patch.governance = newPrefs.governance;
+    if (typeof newPrefs?.official_tasks === 'boolean') patch.official_tasks = newPrefs.official_tasks;
 
-    // Merge: solo actualizar campos que el usuario puede controlar
-    // SECURITY y TRANSACTIONAL se fuerzan a true (estándar bancario: no desactivables)
-    const cleanPrefs = {
+    const result = await pool.query(
+        `UPDATE users
+         SET notification_preferences = COALESCE(notification_preferences, '{}'::jsonb) || $1::jsonb
+         WHERE id = $2
+         RETURNING notification_preferences`,
+        [JSON.stringify(patch), userId]
+    );
+    const saved = result.rows[0]?.notification_preferences || patch;
+    return {
         security: true,
         transactional: true,
-        social: newPrefs?.social !== undefined ? !!newPrefs.social : currentPrefs.social,
-        marketing: newPrefs?.marketing !== undefined ? !!newPrefs.marketing : currentPrefs.marketing,
-        governance: newPrefs?.governance !== undefined ? !!newPrefs.governance : currentPrefs.governance
+        social: saved.social !== false,
+        marketing: saved.marketing !== false,
+        governance: saved.governance !== false,
+        official_tasks: saved.official_tasks === true
     };
-
-    await pool.query('UPDATE users SET notification_preferences = $1 WHERE id = $2', [cleanPrefs, userId]);
-    return cleanPrefs;
 };
 
 // ============================================================================
@@ -460,7 +497,10 @@ module.exports = {
     updateUserPreferences,
     sendNotificationToUser,
     sendNotificationToAll,
+    normalizeType,
+    shouldSendByPreference,
     // Exponer constantes para que otros módulos puedan validar
     VALID_NOTIFICATION_TYPES,
-    MANDATORY_TYPES
+    MANDATORY_TYPES,
+    OPT_IN_ONLY_TYPES
 };

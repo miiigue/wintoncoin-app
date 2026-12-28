@@ -22,37 +22,87 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
   const { isInstallable, isInstalled, promptInstall } = usePWA();
   const [socialEnabled, setSocialEnabled] = useState(true);
   const [marketingEnabled, setMarketingEnabled] = useState(true);
+  const [officialTasksEnabled, setOfficialTasksEnabled] = useState(false);
+  const [initialPrefs, setInitialPrefs] = useState(null);
+  const [loadStatus, setLoadStatus] = useState('idle'); // 'idle' | 'loading' | 'ready' | 'error'
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const [pwaStatus, setPwaStatus] = useState('');
 
-  // Cargar preferencias del backend al abrir el modal
+  // Cargar preferencias frescas del backend al abrir; descartar borrador y cancelar lecturas al cerrar.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setInitialPrefs(null);
+      setLoadStatus('idle');
+      setSocialEnabled(true);
+      setMarketingEnabled(true);
+      setOfficialTasksEnabled(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    setLoadStatus('loading');
+    setInitialPrefs(null);
 
     const loadSettings = async () => {
       try {
         const token = localStorage.getItem('token');
-        if (!token) return;
+        if (!token) {
+          if (active) setLoadStatus('error');
+          return;
+        }
         const API_URL = getApiUrl();
         const res = await fetch(`${API_URL}/api/notifications/settings`, {
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers: { 'Authorization': `Bearer ${token}` },
+          cache: 'no-store',
+          signal: controller.signal
         });
-        if (res.ok) {
-          const data = await res.json();
-          setSocialEnabled(data.social !== false);
-          setMarketingEnabled(data.marketing !== false);
-        }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (!active) return;
+        const loaded = {
+          social: data.social !== false,
+          marketing: data.marketing !== false,
+          official_tasks: data.official_tasks === true
+        };
+        setSocialEnabled(loaded.social);
+        setMarketingEnabled(loaded.marketing);
+        setOfficialTasksEnabled(loaded.official_tasks);
+        setInitialPrefs(loaded);
+        setLoadStatus('ready');
       } catch (err) {
+        if (!active || err?.name === 'AbortError') return;
         console.warn('[SettingsModal] Error al cargar preferencias:', err);
+        setInitialPrefs(null);
+        setLoadStatus('error');
       }
     };
 
     loadSettings();
-  }, [isOpen]);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [isOpen, loadAttempt]);
 
   if (!isOpen) return null;
 
+  const isControlsLocked = loadStatus !== 'ready' || isSaving;
+
   const handleSaveSettings = async () => {
+    if (loadStatus !== 'ready' || !initialPrefs) return;
+    // Enviar únicamente los campos modificados durante esta apertura (actualización parcial segura).
+    const changedSettings = {};
+    if (socialEnabled !== initialPrefs.social) changedSettings.social = socialEnabled;
+    if (marketingEnabled !== initialPrefs.marketing) changedSettings.marketing = marketingEnabled;
+    if (officialTasksEnabled !== initialPrefs.official_tasks) changedSettings.official_tasks = officialTasksEnabled;
+
+    if (Object.keys(changedSettings).length === 0) {
+      showCustomAlert('No hay cambios pendientes por guardar.');
+      return;
+    }
+
     setIsSaving(true);
     try {
       const token = localStorage.getItem('token');
@@ -68,16 +118,22 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
           'Authorization': `Bearer ${token}`
         },
         body: JSON.stringify({
-          settings: {
-            social: socialEnabled,
-            marketing: marketingEnabled,
-            security: true,
-            transactional: true
-          }
+          settings: changedSettings
         })
       });
 
       if (res.ok) {
+        const result = await res.json();
+        const saved = result?.settings || { ...initialPrefs, ...changedSettings };
+        const synced = {
+          social: saved.social !== false,
+          marketing: saved.marketing !== false,
+          official_tasks: saved.official_tasks === true
+        };
+        setSocialEnabled(synced.social);
+        setMarketingEnabled(synced.marketing);
+        setOfficialTasksEnabled(synced.official_tasks);
+        setInitialPrefs(synced);
         showCustomAlert('✅ Preferencias guardadas correctamente.');
       } else {
         showCustomAlert('Error al guardar las preferencias.');
@@ -132,6 +188,19 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
           <p style={{ fontSize: '0.9em', color: '#888', marginBottom: '20px' }}>
             Controla qué tipo de notificaciones deseas recibir.
           </p>
+          {loadStatus === 'loading' && (
+            <p role="status" style={{ fontSize: '0.88em', color: '#94a3b8', marginBottom: '14px' }}>
+              Cargando tus preferencias actuales…
+            </p>
+          )}
+          {loadStatus === 'error' && (
+            <div role="alert" style={{ marginBottom: '16px', padding: '10px 12px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fecaca', fontSize: '0.86em', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+              <span>No pudimos cargar tus preferencias. Reintenta antes de modificarlas.</span>
+              <button type="button" onClick={() => setLoadAttempt(n => n + 1)} style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(254, 202, 202, 0.4)', background: 'transparent', color: '#ffffff', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                Reintentar
+              </button>
+            </div>
+          )}
 
           {/* Switch 1: Seguridad y Transacciones (Bloqueado) */}
           <div className="notification-setting-item">
@@ -160,6 +229,7 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
                 type="checkbox"
                 id="notifSocialSwitch"
                 checked={socialEnabled}
+                disabled={isControlsLocked}
                 onChange={(e) => setSocialEnabled(e.target.checked)}
               />
               <span className="admin-slider"></span>
@@ -179,7 +249,28 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
                 type="checkbox"
                 id="notifMarketingSwitch"
                 checked={marketingEnabled}
+                disabled={isControlsLocked}
                 onChange={(e) => setMarketingEnabled(e.target.checked)}
+              />
+              <span className="admin-slider"></span>
+            </label>
+          </div>
+
+          {/* Switch 4: Tareas Oficiales Públicas (Opt-in estricto, desactivado por defecto) */}
+          <div className="notification-setting-item">
+            <div className="notification-setting-info">
+              <strong>🚀 Tareas oficiales públicas</strong>
+              <p style={{ fontSize: '0.85em', color: '#999', margin: '5px 0 0 0' }}>
+                Avisos cuando WintonCoin publique nuevas tareas oficiales. Desactivado por defecto.
+              </p>
+            </div>
+            <label className="admin-switch">
+              <input
+                type="checkbox"
+                id="notifOfficialTasksSwitch"
+                checked={officialTasksEnabled}
+                disabled={isControlsLocked}
+                onChange={(e) => setOfficialTasksEnabled(e.target.checked)}
               />
               <span className="admin-slider"></span>
             </label>
@@ -191,7 +282,7 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
             className="action-button"
             style={{ marginTop: '25px', width: '100%' }}
             onClick={handleSaveSettings}
-            disabled={isSaving}
+            disabled={isControlsLocked}
           >
             {isSaving ? 'Guardando...' : 'Guardar Preferencias'}
           </button>

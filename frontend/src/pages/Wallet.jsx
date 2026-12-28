@@ -300,26 +300,44 @@ function Wallet() {
 
         {!onChainState && accountAvailability !== 'pending' && <p className={styles.balanceNotice} role="status">Los saldos marcados con — están pendientes de confirmación.</p>}
 
-        {/* ALERTA DE KYC ON-CHAIN (SI NO ESTÁ VERIFICADO EN COREPROTOCOL) */}
+        {/* AVISO DE VERIFICACIÓN DE IDENTIDAD (KYC) */}
         {connectedWallet && onChainState && !isKycOk && (
           <div style={{
-            background: 'rgba(245, 158, 11, 0.15)',
-            border: '1px solid rgba(245, 158, 11, 0.4)',
-            borderRadius: '12px',
-            padding: '12px 16px',
+            background: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid rgba(245, 158, 11, 0.38)',
+            borderRadius: '14px',
+            padding: '14px 16px',
             marginBottom: '1.25rem',
-            color: '#fbbf24',
-            fontSize: '0.85rem',
+            color: '#fef3c7',
+            fontSize: '0.9rem',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: '8px'
+            gap: '12px'
           }}>
-            <div>
-              <strong>⚠️ Identidad KYC On-Chain no aprobada:</strong> Tu billetera ({connectedWallet.slice(0, 6)}...{connectedWallet.slice(-4)}) no está verificada en CoreProtocol.sol.
+            <div style={{ flex: '1 1 200px', lineHeight: 1.45 }}>
+              <strong>Verificación de seguridad pendiente.</strong> Necesitas verificar tu identidad para publicar y operar.
             </div>
-
+            <Link
+              to="/kyc"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minHeight: '42px',
+                padding: '0 16px',
+                borderRadius: '10px',
+                background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+                color: '#0f172a',
+                fontWeight: 700,
+                fontSize: '0.88rem',
+                textDecoration: 'none',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              Verificar mi identidad
+            </Link>
           </div>
         )}
 

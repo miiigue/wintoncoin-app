@@ -362,14 +362,14 @@ async function createPlatformPublication(req, res) {
                     );
                 }
             } else {
-                // Tarea pública: Broadcast global
+                // Tarea pública: solo a usuarios con suscripción explícita (opt-in) a tareas oficiales.
                 await notificationService.sendNotificationToAll({
                     title: '🚀 Nueva Tarea Oficial',
                     body: `¡Nueva oportunidad! 📝 ${title}. Participa ahora para ganar BLUE IOU.`,
                     icon: '/assets/icons/icon-192x192.png',
                     badge: '/assets/icons/icon-72x72.png',
                     data: { url: `/publication-detail.html?id=${newPubId}` }
-                }, 'SOCIAL');
+                }, 'OFFICIAL_TASKS');
             }
         } catch (pushErr) {
             console.error("[AdminPublicationsController] Error al disparar notificación:", pushErr.message);
