@@ -7236,8 +7236,14 @@ body.wallet-tour-active #prelaunchWalletModal {
 .cost-ribbon-right {
     margin-left: auto; /* Empuja el precio a la derecha si no hay banner central */
     flex-shrink: 0;
-    background-color: var(--primary-color);
-    color: white;
+    background: rgba(14, 116, 194, 0.78);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(125, 211, 252, 0.45);
+    border-top: none;
+    border-right: none;
+    box-shadow: -2px 4px 14px rgba(14, 116, 194, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    color: #ffffff;
     padding: 4px 14px;
     font-weight: 700;
     font-size: 1.15rem;
