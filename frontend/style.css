@@ -2634,10 +2634,10 @@ hr {
 /* Paridad DRY de variantes cromáticas entre .cost-ribbon (legado) y .cost-ribbon-right (cards activas/React) */
 .cost-ribbon.sell-ribbon,
 .cost-ribbon-right.sell-ribbon {
-    background-color: #ffc107;
-    /* Un amarillo vistoso para publicaciones de Venta */
-    color: #000;
-    /* Texto en negro */
+    background-color: #9e1b32;
+    /* Rojo zafiro elegante del token RED para publicaciones de Venta */
+    color: #ffffff;
+    /* Texto blanco para máximo contraste */
 }
 
 .cost-ribbon.donation-ribbon,
@@ -3941,8 +3941,8 @@ body.love-page {
 }
 
 .modal-option-button.sell:hover {
-    border-color: #ffc107;
-    /* Amarillo que usamos en las cintas */
+    border-color: #9e1b32;
+    /* Rojo zafiro elegante del token RED */
 }
 
 .modal-option-button.donation:hover {
@@ -3980,11 +3980,11 @@ body.love-page {
 }
 
 .modal-option-button.sell .option-icon svg {
-    color: #ffc107;
+    color: #d62845;
 }
 
 .modal-option-button.sell h3 {
-    color: #ffc107;
+    color: #d62845;
 }
 
 .modal-option-button.donation .option-icon svg {
@@ -4115,10 +4115,10 @@ body.love-page {
 }
 
 .detail-cost-badge.sell-ribbon {
-    background-color: #ffc107;
-    /* Amarillo */
-    color: #111;
-    /* Texto oscuro para contraste */
+    background-color: #9e1b32;
+    /* Rojo zafiro elegante del token RED */
+    color: #ffffff;
+    /* Texto blanco para máximo contraste */
 }
 
 .detail-cost-badge.donation-ribbon {
@@ -5566,21 +5566,21 @@ input:checked+.slider:before {
 /* Ajuste para el botón de acción secundaria (Venta Rápida) */
 .main-actions-container .button-link.secondary-action {
     background-color: transparent;
-    border: 2px solid #f1c40f;
-    /* Borde de color amarillo claro */
-    color: #f1c40f;
-    /* Texto del mismo color que el borde */
+    border: 1px solid rgba(56, 189, 248, 0.72);
+    /* Borde azul alineado a Publicar y Exchange */
+    color: #e0f2fe;
+    /* Texto azul claro alineado a Publicar y Exchange */
     font-weight: 700;
-    animation: glowing-border 2.5s ease-in-out infinite;
+    animation: none;
     /* Aplicamos la nueva animación */
     transition: background-color 0.3s, color 0.3s, transform 0.2s;
     /* Transición suave para el hover */
 }
 
 .main-actions-container .button-link.secondary-action:hover {
-    background-color: #f1c40f;
-    /* Al pasar el ratón, se rellena */
-    color: #111 !important;
+    background-color: rgba(56, 189, 248, 0.28);
+    /* Hover azul alineado a Publicar y Exchange */
+    color: #ffffff !important;
     /* El texto se vuelve oscuro */
     animation: none;
     /* Pausamos la animación para que el hover sea limpio */
@@ -5650,18 +5650,18 @@ input:checked+.slider:before {
 /* --- Animación de Brillo para Bordes (NUEVO) --- */
 @keyframes glowing-border {
     0% {
-        border-color: #f1c40f;
-        box-shadow: 0 0 3px #f1c40f;
+        border-color: rgba(56, 189, 248, 0.72);
+        box-shadow: 0 0 3px rgba(56, 189, 248, 0.45);
     }
 
     50% {
-        border-color: #f39c12;
-        box-shadow: 0 0 10px #f39c12, 0 0 5px #f39c12 inset;
+        border-color: rgba(56, 189, 248, 0.95);
+        box-shadow: 0 0 10px rgba(56, 189, 248, 0.55), 0 0 5px rgba(56, 189, 248, 0.35) inset;
     }
 
     100% {
-        border-color: #f1c40f;
-        box-shadow: 0 0 3px #f1c40f;
+        border-color: rgba(56, 189, 248, 0.72);
+        box-shadow: 0 0 3px rgba(56, 189, 248, 0.45);
     }
 }
 
