@@ -277,12 +277,13 @@ async function project(client,row,ctx={}) {
             await project(client,{...row,projection:initial},ctx);
             await require('./creditPolicyJobs').recordEvaluation(client,initial.policyVersionId,initial.userId,'confirmed');
         }
-        const existingKycRes=await client.query('SELECT id, referrer_id, kyc_verified FROM users WHERE LOWER(web3_wallet_address)=LOWER($1) FOR UPDATE',[p.wallet]);
-        if(existingKycRes.rowCount!==1)throw error('La identidad requiere conciliación.');
-        const verifiedUser=existingKycRes.rows[0];
-        const previousKycVerified=Boolean(verifiedUser.kyc_verified);
-        const result=await client.query('UPDATE users SET kyc_verified=$1 WHERE id=$2 RETURNING id, referrer_id',[p.value,verifiedUser.id]);
-        if(result.rowCount!==1)throw error('La identidad requiere conciliación.');
+        const result=await client.query(
+            'UPDATE users SET kyc_verified=$1 FROM (SELECT id AS prev_id, kyc_verified AS previous_kyc_verified FROM users WHERE LOWER(web3_wallet_address)=LOWER($2) FOR UPDATE) prev WHERE users.id=prev.prev_id RETURNING users.id, users.referrer_id, prev.previous_kyc_verified',
+            [p.value,p.wallet]
+        );
+        if(result.rowCount!==1 || !result.rows?.[0])throw error('La identidad requiere conciliación.');
+        const verifiedUser=result.rows[0];
+        const previousKycVerified=Boolean(verifiedUser.previous_kyc_verified);
         const { enqueueUserSync }=require('./creditPolicyJobs');
         if(p.value===true && verifiedUser?.id)await require('./creditReferralBonuses').recordVerifiedReferral(client,verifiedUser.id,verifiedUser.referrer_id);
         if(verifiedUser?.id && !p.initialCredit)await enqueueUserSync(client,verifiedUser.id,p.value===true?'KYC_VERIFIED':'KYC_REVOKED');

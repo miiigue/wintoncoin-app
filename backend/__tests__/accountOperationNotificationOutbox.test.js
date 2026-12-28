@@ -703,11 +703,8 @@ describe('Bloque 1 — Outbox aditivo de notificaciones de cuenta y operaciones 
       const kycClient = {
         query: async (sql, params) => {
           const q = String(sql).trim();
-          if (q.includes('SELECT id, referrer_id, kyc_verified FROM users')) {
-            return { rows: [{ id: 7, referrer_id: null, kyc_verified: previousKyc }], rowCount: 1 };
-          }
-          if (q.includes('UPDATE users SET kyc_verified=$1')) {
-            return { rows: [{ id: 7, referrer_id: null }], rowCount: 1 };
+          if (q.startsWith('UPDATE users SET kyc_verified=')) {
+            return { rows: [{ id: 7, referrer_id: null, previous_kyc_verified: previousKyc }], rowCount: 1 };
           }
           if (q.includes('INSERT INTO account_operation_notification_outbox') && q.includes("'in_app'")) {
             emitted.push(params[1]);
