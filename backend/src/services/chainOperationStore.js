@@ -277,13 +277,40 @@ async function project(client,row,ctx={}) {
             await project(client,{...row,projection:initial},ctx);
             await require('./creditPolicyJobs').recordEvaluation(client,initial.policyVersionId,initial.userId,'confirmed');
         }
-        const result=await client.query('UPDATE users SET kyc_verified=$1 WHERE LOWER(web3_wallet_address)=LOWER($2) RETURNING id, referrer_id',[p.value,p.wallet]);
+        const existingKycRes=await client.query('SELECT id, referrer_id, kyc_verified FROM users WHERE LOWER(web3_wallet_address)=LOWER($1) FOR UPDATE',[p.wallet]);
+        if(existingKycRes.rowCount!==1)throw error('La identidad requiere conciliación.');
+        const verifiedUser=existingKycRes.rows[0];
+        const previousKycVerified=Boolean(verifiedUser.kyc_verified);
+        const result=await client.query('UPDATE users SET kyc_verified=$1 WHERE id=$2 RETURNING id, referrer_id',[p.value,verifiedUser.id]);
         if(result.rowCount!==1)throw error('La identidad requiere conciliación.');
         const { enqueueUserSync }=require('./creditPolicyJobs');
-        const verifiedUser=result.rows?.[0];
         if(p.value===true && verifiedUser?.id)await require('./creditReferralBonuses').recordVerifiedReferral(client,verifiedUser.id,verifiedUser.referrer_id);
         if(verifiedUser?.id && !p.initialCredit)await enqueueUserSync(client,verifiedUser.id,p.value===true?'KYC_VERIFIED':'KYC_REVOKED');
         if(verifiedUser?.referrer_id)await enqueueUserSync(client,verifiedUser.referrer_id,p.value===true?'REFERRAL_KYC_VERIFIED':'REFERRAL_KYC_REVOKED');
+        // Encolar notificación KYC en la misma transacción SQL solo tras proyección efectiva y diferenciando revocación vs rechazo (CODEX-343).
+        let kycEventType=null;
+        if(p.value===true && !previousKycVerified) {
+            kycEventType='kyc_approved';
+        } else if(p.value===false && previousKycVerified) {
+            kycEventType='kyc_revoked';
+        } else if(p.value===false && !previousKycVerified && (p.decision==='rejected' || p.reason==='rejected')) {
+            kycEventType='kyc_rejected';
+        }
+        if(kycEventType && verifiedUser?.id) {
+            const { enqueueAccountOperationNotifications }=require('./accountOperationNotificationOutbox');
+            await enqueueAccountOperationNotifications(client,{
+                eventType:kycEventType,
+                category:'SECURITY',
+                transitionReference:`kyc:${row.id}:${kycEventType}`,
+                recipientUserId:verifiedUser.id,
+                channels:['in_app','push','email'],
+                payload:{
+                    reference:String(row.id).slice(0,8),
+                    initialLimitAssigned:Boolean(p.initialCredit),
+                    recordedAt:new Date().toISOString()
+                }
+            },ctx.env||process.env);
+        }
     }
 }
 class ChainOperationStore {
@@ -500,6 +527,7 @@ class ChainOperationStore {
         await client.query('UPDATE chain_operations SET updated_at=NOW() WHERE id=$1',[row.id]);
         if(String((await this.provider.getNetwork()).chainId)!==row.chain_id)throw error('Red incorrecta.',503);
         const steps=row.steps;
+        const confirmedReceipts=[];
         for(let i=0;i<steps.length;i++) {
             const step=steps[i];
             const receipt=await this.provider.getTransactionReceipt(step.hash);
@@ -535,10 +563,35 @@ class ChainOperationStore {
             const verified=await confirmedReceipt(this.provider,step.hash,{finality:this.finality,confirmations:this.confirmations});
             if(!verified||verified.blockHash!==receipt.blockHash||verified.status!==receipt.status)return publicResult(row);
             if(receipt.status!==1) {
-                await client.query("UPDATE chain_operations SET state='failed',error_code='CHAIN_REVERT',updated_at=NOW() WHERE id=$1",[row.id]);
+                if(String(row.request_key||'').startsWith('wallet:') && row.user_id) {
+                    const { enqueueAccountOperationNotifications }=require('./accountOperationNotificationOutbox');
+                    await client.query('BEGIN');
+                    try {
+                        await client.query("UPDATE chain_operations SET state='failed',error_code='CHAIN_REVERT',updated_at=NOW() WHERE id=$1",[row.id]);
+                        await enqueueAccountOperationNotifications(client,{
+                            eventType:'wallet_operation_failed',
+                            category:'TRANSACTIONAL',
+                            transitionReference:`wallet-failed:${row.id}:${step.hash}`,
+                            recipientUserId:row.user_id,
+                            channels:['in_app','push','email'],
+                            payload:{
+                                action:row.kind,
+                                reference:String(step.hash||row.id).slice(0,10),
+                                recordedAt:new Date().toISOString()
+                            }
+                        },this.env);
+                        await client.query('COMMIT');
+                    } catch(failErr) {
+                        await client.query('ROLLBACK');
+                        throw failErr;
+                    }
+                } else {
+                    await client.query("UPDATE chain_operations SET state='failed',error_code='CHAIN_REVERT',updated_at=NOW() WHERE id=$1",[row.id]);
+                }
                 return publicResult({...row,state:'failed'});
             }
             step.confirmed=true;step.blockHash=receipt.blockHash;
+            confirmedReceipts.push(receipt);
             await client.query('UPDATE chain_operations SET steps=$2,updated_at=NOW() WHERE id=$1',[row.id,JSON.stringify(steps)]);
         }
         if(steps.length<(row.payload.planLength || 1)) {
@@ -560,6 +613,24 @@ class ChainOperationStore {
                 await client.query(`INSERT INTO audit_log(event_type,actor_username,category,metadata)
                     VALUES ('WEB3_MINT_TEST_TOKENS',$1,'admin',$2::jsonb)`,
                     [info.actor.username,JSON.stringify({...info,operationId:row.id,txHash:steps.at(-1).hash})]);
+            }
+            if(String(row.request_key||'').startsWith('wallet:') && row.user_id) {
+                const { extractWalletConfirmedEffects, enqueueAccountOperationNotifications }=require('./accountOperationNotificationOutbox');
+                const finalReceipt=confirmedReceipts.at(-1);
+                let canonicalContracts=null;
+                try { canonicalContracts=this.deployment?.configuration?.(this.env)?.contracts||null; }
+                catch { canonicalContracts=null; }
+                const effects=extractWalletConfirmedEffects({...row,steps},finalReceipt,canonicalContracts);
+                for(const effect of effects) {
+                    await enqueueAccountOperationNotifications(client,{
+                        eventType:effect.eventType,
+                        category:'TRANSACTIONAL',
+                        transitionReference:`wallet:${row.id}:${steps.at(-1)?.hash||'final'}:${effect.eventType}`,
+                        recipientUserId:row.user_id,
+                        channels:['in_app','push','email'],
+                        payload:effect.payload
+                    },this.env);
+                }
             }
             await client.query("UPDATE chain_operations SET state='confirmed',error_code=NULL,updated_at=NOW() WHERE id=$1",[row.id]);
             await client.query('COMMIT');

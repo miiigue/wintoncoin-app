@@ -44,6 +44,13 @@ function startBackgroundJobs(pool) {
             finally { setTimeout(paymentNotifs, result?.claimed === 10 ? 100 : 2000); }
         };
         setTimeout(paymentNotifs, 10000);
+        const accountOpNotifs = async () => {
+            let result;
+            try { result = await require('./accountOperationNotificationJob')(pool); }
+            catch { console.warn('[ACCT-NOTIF-OUTBOX] Reintento en próximo ciclo'); }
+            finally { setTimeout(accountOpNotifs, result?.claimed === 10 ? 100 : 2000); }
+        };
+        setTimeout(accountOpNotifs, 12000);
     }
 
     // No SQL clock is allowed to release BLUE or settle RED.

@@ -24,6 +24,7 @@ const AUTO_STEP_PROPAGATED_ERROR_CODES=Object.freeze(new Set([
     'MORA_CHANGED_POST_CONFIRMATION',
     'EXISTING_PREPARED_INTENT_MISMATCH'
 ]));
+const {enqueueAccountOperationNotifications}=require('./accountOperationNotificationOutbox');
 const {ensureIdentity}=require('./accountIdentity');
 const policy=require('./safeAccountPolicy');
 const signing=require('./safeExecution');
@@ -49,10 +50,10 @@ function automaticStep(config, index, step) {
     return true;
 }
 class RecoverableAccounts {
-    constructor(pool,rpc=deployment.provider(),config=policy.configuration()) {
-        this.pool=pool;this.rpc=rpc;this.config=config;
+    constructor(pool,rpc=deployment.provider(),config=policy.configuration(),{env=process.env}={}) {
+        this.pool=pool;this.rpc=rpc;this.config=config;this.env=env;
         const isDemoFastFinality=String(config?.chainId)==='11155420';
-        this.store=new ChainOperationStore(pool,rpc,isDemoFastFinality?{finality:null,confirmations:2}:{});
+        this.store=new ChainOperationStore(pool,rpc,isDemoFastFinality?{finality:null,confirmations:2,env}:{env});
     }
     async activationReadiness(userId) {
         const context=await this.status(userId); // Also checks the account schema.
@@ -145,6 +146,17 @@ class RecoverableAccounts {
               VALUES($1,$2,$3,$4,$5,$6,'accountActivation',$7,'{}','prepared')`,[id,userId,'account:'+id,String(this.config.chainId),signing.relayer().address.toLowerCase(),'account:'+address.toLowerCase(),JSON.stringify({plan,planLength:plan.length,account:address.toLowerCase(),manifestHash:this.config.hash,legacyPlan,legacyAddress:c.payload.legacyAddress||null})]);
             await client.query('UPDATE account_security_challenges SET consumed_at=NOW() WHERE id=$1',[id]);
             await client.query('INSERT INTO account_security_events(identity_id,event_type,actor_id,details) VALUES($1,$2,$3,$4)',[identity.id,'backup_proved',String(userId),JSON.stringify({address,chainId:String(this.config.chainId)})]);
+            await enqueueAccountOperationNotifications(client,{
+                eventType:'wallet_backup_confirmed',
+                category:'SECURITY',
+                transitionReference:`backup:${id}`,
+                recipientUserId:userId,
+                channels:['in_app','email'],
+                payload:{
+                    reference:String(id).slice(0,8),
+                    recordedAt:new Date().toISOString()
+                }
+            },this.env);
             await client.query('COMMIT');
             return {success:true,operationId:id,address,passkey};
         } catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
@@ -223,7 +235,9 @@ class RecoverableAccounts {
                         return result;
                     }
                 }
+                let legacyReplaced=false;
                 if(user.web3_wallet_address&&currentAddress!==a.address.toLowerCase()) {
+                    legacyReplaced=true;
                     const evidence=await this.assertOrMigrateLegacyAddress(userId,user,client,{id,account:row.payload.account,legacyAddress:row.payload.legacyAddress,allowances:migrationResult?.evidence});
                     await client.query(`INSERT INTO account_security_events(identity_id,event_type,actor_id,details) VALUES($1,$2,$3,$4)`,
                         [a.identity_id,'legacy_address_replaced',String(userId),JSON.stringify({oldAddress:user.web3_wallet_address,newAddress:a.address,chainId:String(this.config.chainId),evidence,migration:migrationResult?.evidence||null})]);
@@ -231,6 +245,18 @@ class RecoverableAccounts {
                 await client.query('UPDATE users SET web3_wallet_address=$1 WHERE id=$2',[a.address,userId]);
                 await client.query("UPDATE smart_accounts SET state='active' WHERE identity_id=$1 AND chain_id=$2",[a.identity_id,String(this.config.chainId)]);
                 await require('./creditPolicyJobs').enqueueUserSync(client,userId,'WALLET_ACTIVATED');
+                await enqueueAccountOperationNotifications(client,{
+                    eventType:'wallet_activated',
+                    category:'SECURITY',
+                    transitionReference:`activation:${id}`,
+                    recipientUserId:userId,
+                    channels:['in_app','push','email'],
+                    payload:{
+                        reference:String(id).slice(0,8),
+                        legacyReplaced,
+                        recordedAt:new Date().toISOString()
+                    }
+                },this.env);
                 await client.query('COMMIT');
                 require('./creditScoringService').syncCreditLimitOnChain(userId).catch(err=>{
                     console.warn('[RECOVERABLE_ACCOUNTS] Sincronización inicial de límite RED encolada para reintento durable:',err.message);

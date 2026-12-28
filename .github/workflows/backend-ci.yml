@@ -54,6 +54,7 @@ jobs:
         id: backend_checks
         env:
           DATABASE_URL: postgres://review070:postgrespassword@127.0.0.1:5432/wintoncoin_test
+          TEST_DATABASE_URL: postgres://review070:postgrespassword@127.0.0.1:5432/wintoncoin_test
           PGPASSWORD: postgrespassword
           PG_REVIEW_PORT: 5432
           WINTON_MIGRATION_TEST_PORT: 5432
