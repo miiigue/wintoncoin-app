@@ -23,6 +23,18 @@ console.log('[AdminPanel] ES Module loaded - Full version');
 
 document.addEventListener('DOMContentLoaded', () => {
 
+    // Formateo decimal exacto de cadena (sin Number/float) compartido por Dashboard y Billetera.
+    const formatExactDecimal = (val) => {
+        if (val == null || !/^-?\d+(\.\d+)?$/.test(String(val))) return 'No disponible';
+        const raw = String(val);
+        const neg = raw.startsWith('-');
+        const abs = neg ? raw.slice(1) : raw;
+        const [whole, dec = ''] = abs.split('.');
+        const trimmed = dec.replace(/0+$/, '');
+        const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        return `${neg ? '-' : ''}${grouped}${trimmed ? `,${trimmed}` : ''}`;
+    };
+
     // --- Función de Utilidad para Escapar HTML (Sanitización) ---
     function escapeHtml(text) {
         if (text === null || text === undefined) return '';
@@ -2971,17 +2983,6 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
         `;
 
-        // Formateo decimal exacto de cadena (sin Number/float) para no colapsar diferencias de 6 decimales.
-        const formatExactDecimal = (val) => {
-            if (val == null || !/^-?\d+(\.\d+)?$/.test(String(val))) return 'No disponible';
-            const raw = String(val);
-            const neg = raw.startsWith('-');
-            const abs = neg ? raw.slice(1) : raw;
-            const [whole, dec = ''] = abs.split('.');
-            const trimmed = dec.replace(/0+$/, '');
-            const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-            return `${neg ? '-' : ''}${grouped}${trimmed ? `,${trimmed}` : ''}`;
-        };
         const setParityField = (name, text) => {
             const el = elements.dashboardContainer?.querySelector(`[data-parity-field="${name}"]`);
             if (el) el.textContent = text;
@@ -4311,24 +4312,64 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderPlatformWallet(walletData) {
         if (!elements.platformWalletStatsContainer) return;
+        const formatSqlOrUnavailable = (value, suffix) => (
+            value != null ? `${formatBalance(value)} ${suffix}` : 'No disponible'
+        );
+
         elements.platformWalletStatsContainer.innerHTML = `
             <div class="stat-card">
-                <h4>Comisiones (Ganancias Netas)</h4>
-                <p class="stat-value saldo-blue-text">${formatBalance(walletData.commissionBalance)} BLUE</p>
+                <h4>Tesorería BLUE (On-Chain)</h4>
+                <p class="stat-value saldo-blue-text" data-wallet-parity-field="treasuryBlueBalance">Consultando...</p>
+                <div data-wallet-parity-field="treasuryMeta" style="font-size: 0.78rem; color: var(--admin-text-secondary); margin-top: 4px;">
+                    Lectura autoritativa desde red
+                </div>
             </div>
             <div class="stat-card">
-                <h4>Saldo RED de la Plataforma</h4>
-                <p class="stat-value saldo-red-text">${formatBalance(walletData.redBalance)} RED</p>
+                <h4>Comisiones Contables (SQL)</h4>
+                <p class="stat-value saldo-blue-text">${formatSqlOrUnavailable(walletData?.commissionBalance, 'BLUE')}</p>
+                <div style="font-size: 0.78rem; color: var(--admin-text-secondary); margin-top: 4px;">
+                    Saldo contable interno · no equivale a ganancias netas ni tesorería on-chain
+                </div>
             </div>
             <div class="stat-card">
-                <h4>Saldo BLUE de la Plataforma (Disponible)</h4>
-                <p class="stat-value saldo-blue-text">${formatBalance(walletData.liquidBlue)} BLUE</p>
+                <h4>Compromiso RED Contable (SQL)</h4>
+                <p class="stat-value saldo-red-text">${formatSqlOrUnavailable(walletData?.redBalance, 'RED')}</p>
+                <div style="font-size: 0.78rem; color: var(--admin-text-secondary); margin-top: 4px;">
+                    Registro interno SQL · sin inferencia on-chain
+                </div>
             </div>
             <div class="stat-card">
-                <h4>Saldo BLUE de la Plataforma (Pendiente)</h4>
-                <p class="stat-value saldo-escrow-text">${formatBalance(walletData.escrowBlue)} BLUE</p>
+                <h4>BLUE Disp. / Pend. Contable (SQL)</h4>
+                <p class="stat-value saldo-blue-text" style="font-size: 1.05rem;">${formatSqlOrUnavailable(walletData?.liquidBlue, 'BLUE')}</p>
+                <div style="font-size: 0.82rem; color: var(--admin-text-secondary); margin-top: 4px;">
+                    Pendiente: ${formatSqlOrUnavailable(walletData?.escrowBlue, 'BLUE')}
+                </div>
             </div>
         `;
+
+        const setWalletParityField = (name, text) => {
+            const el = elements.platformWalletStatsContainer?.querySelector(`[data-wallet-parity-field="${name}"]`);
+            if (el) el.textContent = text;
+        };
+        const markWalletParityUnavailable = () => {
+            setWalletParityField('treasuryBlueBalance', 'No disponible');
+            setWalletParityField('treasuryMeta', 'Sin lectura on-chain confirmada');
+        };
+
+        // Hidratar el saldo BLUE de Tesorería desde la misma fuente autoritativa on-chain del Dashboard.
+        fetch(`${API_URL}/api/admin/web3/demo-liquidity`, { credentials: 'include', cache: 'no-store' })
+            .then(async (res) => {
+                if (!res.ok) { markWalletParityUnavailable(); return; }
+                const report = await res.json();
+                const parity = report?.globalParity;
+                if (!report?.success || !parity?.available || !parity?.treasuryAvailable || parity?.treasuryBlueBalance == null) {
+                    markWalletParityUnavailable();
+                    return;
+                }
+                setWalletParityField('treasuryBlueBalance', `${formatExactDecimal(parity.treasuryBlueBalance)} BLUE`);
+                setWalletParityField('treasuryMeta', `Bloque #${parity.blockNumber} · lectura on-chain`);
+            })
+            .catch(markWalletParityUnavailable);
     }
 
     function renderCommissionLog(log) {

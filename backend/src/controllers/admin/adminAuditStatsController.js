@@ -175,11 +175,18 @@ async function getPlatformWalletBalance(req, res) {
             throw new Error(`El usuario de la plataforma '${platformUsername}' no fue encontrado.`);
         }
 
+        // Preservar null cuando falta el dato contable en SQL; no convertir ausencias en cero.
+        const parseNullableAmount = (raw) => {
+            if (raw === null || raw === undefined || raw === '') return null;
+            const parsed = parseFloat(raw);
+            return Number.isFinite(parsed) ? parsed : null;
+        };
+
         res.json({
-            commissionBalance: parseFloat(commissionResult.rows[0]?.total_blue_commission_balance || '0'),
-            liquidBlue:        parseFloat(userResult.rows[0].liquid_blue_balance || '0'),
-            escrowBlue:        parseFloat(userResult.rows[0].escrow_blue_balance || '0'),
-            redBalance:        parseFloat(userResult.rows[0].red_balance || '0')
+            commissionBalance: parseNullableAmount(commissionResult.rows[0]?.total_blue_commission_balance),
+            liquidBlue:        parseNullableAmount(userResult.rows[0].liquid_blue_balance),
+            escrowBlue:        parseNullableAmount(userResult.rows[0].escrow_blue_balance),
+            redBalance:        parseNullableAmount(userResult.rows[0].red_balance)
         });
     } catch (error) {
         console.error("[AdminAuditStatsController] Error al obtener balance de billetera:", error);
