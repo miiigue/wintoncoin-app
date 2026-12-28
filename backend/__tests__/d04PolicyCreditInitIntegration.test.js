@@ -171,11 +171,15 @@ function makeStatefulPool(initialState = {}) {
             u.red_credit_limit_override = params[0];
             return { rowCount: 1, rows: [] };
         }
-        if (sql.startsWith('UPDATE users SET kyc_verified=$1 WHERE LOWER(web3_wallet_address)=LOWER($2) RETURNING id, referrer_id')) {
+        if (
+            sql.startsWith('UPDATE users SET kyc_verified=$1 FROM (SELECT id AS prev_id, kyc_verified AS previous_kyc_verified FROM users WHERE LOWER(web3_wallet_address)=LOWER($2) FOR UPDATE) prev WHERE users.id=prev.prev_id RETURNING users.id, users.referrer_id, prev.previous_kyc_verified') ||
+            sql.startsWith('UPDATE users SET kyc_verified=$1 WHERE LOWER(web3_wallet_address)=LOWER($2) RETURNING id, referrer_id')
+        ) {
             const u = state.users.find(x => String(x.web3_wallet_address || '').toLowerCase() === String(params[1]).toLowerCase());
             if (!u) return { rowCount: 0, rows: [] };
+            const previousKycVerified = Boolean(u.kyc_verified);
             u.kyc_verified = Boolean(params[0]);
-            return { rowCount: 1, rows: [{ id: u.id, referrer_id: u.referrer_id || null }] };
+            return { rowCount: 1, rows: [{ id: u.id, referrer_id: u.referrer_id || null, previous_kyc_verified: previousKycVerified }] };
         }
 
         // credit_policy_versions
