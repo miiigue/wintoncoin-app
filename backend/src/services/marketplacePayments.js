@@ -1,11 +1,12 @@
 'use strict';
-const {Contract,Interface,Wallet,parseUnits,formatUnits,id:hash}=require('ethers');
+const {Contract,Interface,parseUnits,formatUnits,id:hash}=require('ethers');
 const deployment=require('./marketplaceDeployment');
 const v6=require('./marketplacePaymentV6');
 const {paymentBlocker}=require('./marketplaceKycV6');
 const {ChainOperationStore,locked,publicResult,error}=require('./chainOperationStore');
 const {confirmedReceipt}=require('./chainConfirmation');
 const {canRenewUnsentPayment}=require('./marketplaceExpiry');
+const {paymentSigner}=require('./paymentRelayers');
 const signerKey=row=>'signer:'+row.chain_id+':'+row.sender;
 // El gate operativo de Demo ya ejecutó validateV6Demo contra el manifiesto fijado.
 function verifiedDemo(gate,config){
@@ -51,7 +52,9 @@ class MarketplacePayments {
   this.pool=pool;this.rpc=rpc;this.config=config;this.options=options;
   // Controllers keep a business transaction open. A separate pool prevents
   // concurrent requests from consuming every connection needed to save a signature.
-  this.journalPool=options.journalPool||new (require('pg').Pool)({...pool.options,max:4,connectionTimeoutMillis:5000});
+  const extra=config.epoch==='V6_DEMO'&&process.env.IS_DEMO_ENV==='true'&&process.env.WINTON_ENVIRONMENT_ID==='demo'
+   ? Math.min(7,process.env.DEMO_PAYMENT_RELAYER_KEYS?.split(',').length||0):0;
+  this.journalPool=options.journalPool||new (require('pg').Pool)({...pool.options,max:4+extra,connectionTimeoutMillis:5000});
   this.store=new ChainOperationStore(this.journalPool,rpc,{deployment,...options});
   this.walletService=options.walletService||require('./walletService');
  }
@@ -85,6 +88,10 @@ class MarketplacePayments {
     await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[payer.id]);
     const locked=await require('./termSaleAcceptance').getActiveTermReserveUnits(client,{walletAddress:payer.web3_wallet_address});
     if(locked>0n)throw error('Hay capacidad reservada. Resuelve primero la venta pendiente.',409);
+    if(!p.acceptanceId){
+      const buyerLocked=await require('./buyerCoverageService').getActiveBuyerReserveUnits(client,{walletAddress:payer.web3_wallet_address,includeInFlightOps:false});
+      if(buyerLocked>0n)throw error('Tienes compras pendientes con capacidad reservada. Completa o cancela esas compras primero.',409);
+    }
   }
   await safeExecution.account(this.pool,payer.id,this.config.chainId);
   const amount=parseUnits(String(p.amount),6);
@@ -95,7 +102,7 @@ class MarketplacePayments {
   else reference='quick-sale:'+p.publicationId;
   const coreAddress=deployment.isV6Epoch(this.config.epoch)?this.config.contracts.PaymentEngine:this.config.contracts.CoreProtocol;
   const key=['marketplace',this.config.chainId,coreAddress.toLowerCase(),reference].join(':');
-  const signer=new Wallet(this.options.relayerKey||process.env.RELAYER_PRIVATE_KEY);
+  const signer=paymentSigner(this.config,payer.id,null,this.options);
   const payload={...p,epoch:this.config.epoch,publicationTitle:publicationSnapshot.title||null,publicationSnapshot:hash(JSON.stringify(publicationSnapshot)),paymentKey:key,amount:formatUnits(amount,6),payerId:payer.id,payeeId:payee.id,payerWallet:payer.web3_wallet_address.toLowerCase(),payeeWallet:payee.web3_wallet_address.toLowerCase(),fingerprint:this.config.fingerprint,core:coreAddress};
   // The controller holds the publication lock. Persist outside its transaction;
   // user_id is intentionally NULL to avoid waiting on its users FK row locks.
@@ -158,13 +165,14 @@ class MarketplacePayments {
   if(result.rowCount!==1)throw error('El pago cambió. Consulta su estado.',409);
  }
  async authorize(userId,operationId,signature) {
+  const started=Date.now();
   // En Demo, store.authorize verifica el despliegue y el gate bajo el lock del firmante.
   const demo=this.config.epoch==='V6_DEMO'&&String(this.config.chainId)==='11155420';
   if(!demo)await require('./economicWriteGate').assertOperational({pool:this.pool,config:this.config,operation:'marketplace_authorize'});
   const row=await this.store.get(operationId);
   if(row.kind!=='marketplace'||row.payload.payerId!==userId)throw error('Pago no encontrado.',404);
   if(typeof signature!=='string'||!/^0x(?:[0-9a-f]{2}){65,16384}$/i.test(signature))throw error('Autorización inválida.',400);
-  await this.store.authorize(operationId,null,async fresh=>{
+  await require('./demoPaymentQueue').authorizePayment(this.store,operationId,async fresh=>{
    const p=fresh.payload;
    if(fresh.kind!=='marketplace'||p.payerId!==userId||!p.authorization||fresh.steps.length!==0||
       fresh.sender!==row.sender||!require('util').isDeepStrictEqual(p.authorization,row.payload.authorization))
@@ -188,7 +196,9 @@ class MarketplacePayments {
      const participants=(await client.query('SELECT account_status FROM users WHERE id IN ($1,$2)',[p.payerId,p.payeeId])).rows;
      if(participants.length!==2||participants.some(u=>u.account_status!=='active'))throw error('Participante no habilitado.',403);
      const call=deployment.isV6Epoch(p.epoch)?v6.paymentCall(this.config.contracts,p.authorization,signature):{to:p.core,value:'0',data:new Interface(abi).encodeFunctionData('processAuthorizedMixedPayment',[p.authorization,signature]),label:'Pago autorizado por el usuario'};
-     const from=safeExecution.relayer().address;
+     const signer=paymentSigner(this.config,userId,fresh.sender,this.options);
+     const from=signer.address;
+     if(from.toLowerCase()!==fresh.sender.toLowerCase())throw error('El operador de pago requiere revisión.',409);
      try {await this.rpc.call({...call,from});}
      catch(err){
       if(!deployment.isV6Epoch(p.epoch)||err.code!=='CALL_EXCEPTION')throw err;
@@ -197,16 +207,17 @@ class MarketplacePayments {
       console.warn('[MARKETPLACE] Simulación rechazada',{operationId,selector:reason?selector:'unknown'});
       throw error((reason||'El contrato rechazó la simulación de este pago.')+' No se envió este intento.',409);
      }
-     const step=await safeExecution.sponsoredStep(this.journalPool,this.rpc,this.config.chainId,userId,fresh,call);
+     const step=await safeExecution.sponsoredStep(this.journalPool,this.rpc,this.config.chainId,userId,fresh,call,signer);
      await client.query('COMMIT');
-     console.info('[payment-trace]',{phase:'authorized',ref:String(operationId).slice(0,8),kind:'marketplace'});
+     console.info('[payment-trace]',{phase:'authorized',ms:Date.now()-started,ref:String(operationId).slice(0,8),kind:'marketplace'});
      return [step];
     }catch(e){await client.query('ROLLBACK');throw e;}
    });
   });
-  return this.status(userId,operationId);
+  if(demo)console.info('[payment-trace]',{phase:'authorization_returned',ref:String(operationId).slice(0,8),ms:Date.now()-started});
+  return this.status(userId,operationId,false);
  }
- async status(userId,operationId) {
+ async status(userId,operationId,preview=true) {
   const row=await this.store.get(operationId);
   if(row.kind!=='marketplace'||row.payload.payerId!==userId)throw error('Pago no encontrado.',404);
   // Usar la misma instantánea de la operación, nunca los rótulos del navegador.
@@ -250,7 +261,16 @@ class MarketplacePayments {
    if(canRenewUnsentPayment(row,block?.timestamp,settled))return {...expiredPayment(row),paymentContext};
   }
   if(row.state==='prepared'&&row.payload.authorization)await assertTreasuryReady(new Contract(row.payload.core,abi,this.rpc),row.payload.authorization.amount,row.payload.authorization.feeBps);
-  // Cuando el pago ya está liquidado (settled === true), construir el comprobante con datos reales confirmados.
+  if(preview&&!settled&&row.state==='pending'&&row.steps?.length===1&&
+     row.payload.fingerprint===this.config.fingerprint&&row.payload.epoch===this.config.epoch&&
+     String(row.chain_id)===String(this.config.chainId)&&this.config.epoch==='V6_DEMO'){
+   const amount=await require('./incomingPayments').includedAmount({
+    kind:row.kind,hash:paymentResult.txHash,authorization:row.payload.authorization,wallet:row.payload.payeeWallet
+   },this.rpc,this.config);
+   if(amount!==null)return {...paymentResult,included:true,authorization:null,success:false,settled:false,
+    message:'La red incluyó tu pago. Falta la confirmación definitiva. Puedes cerrar esta ventana sin repetirlo.'};
+  }
+  // Solo una liquidación registrada permite emitir el comprobante.
   let receiptSummary=null;
   if(settled){
    const a=row.payload?.authorization||{};
@@ -332,6 +352,7 @@ class MarketplacePayments {
     if(p.acceptanceId) {
      const r=await client.query("UPDATE publication_acceptances SET status='confirmed_paid' WHERE id=$1 AND publication_id=$2 AND status <> 'confirmed_paid' RETURNING id",[p.acceptanceId,p.publicationId]);
      if(r.rowCount!==1)throw error('La participación pagada requiere conciliación.');
+     await require('./buyerCoverageService').releaseBuyerReserveByAcceptance(client,p.acceptanceId,{status:'settled',reason:'marketplace_payment_confirmed'});
      if(p.completion)await client.query("UPDATE publication_acceptances SET form_responses=COALESCE($2,form_responses),evidence_urls=COALESCE(NULLIF($3::text[],'{}'),evidence_urls),form_responses_submitted_at=COALESCE(form_responses_submitted_at,NOW()) WHERE id=$1",[p.acceptanceId,p.completion.formResponses,p.completion.evidenceUrls]);
     } else if(p.category==='donation') {
      await client.query("INSERT INTO publication_acceptances(publication_id,acceptor_username,status,blue_cost) VALUES($1,$2,'confirmed_paid',$3)",[p.publicationId,p.payer,p.amount]);

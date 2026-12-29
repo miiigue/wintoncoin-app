@@ -56,11 +56,25 @@ async function deliver(pool,rpc,config,store,row){
         if(approvals.length!==2)return;
         const signatures=Object.fromEntries(approvals.map(a=>[a.participant+'Signature','0x'+a.signature.toString('hex')]));
         const plan=await store.prepare(ref,signatures,digest);
+        const participants={payerId:row.buyer_id,payeeId:row.seller_id,publicationId:row.publication_id,
+            payerWallet:row.agreement.quote.request.message.buyer.toLowerCase(),
+            payeeWallet:row.agreement.quote.request.message.seller.toLowerCase()};
         if(!op)op=await journal.prepare({key:requestKey,chainId:config.chainId,sender,
             resource:'payment:'+row.wallet,kind:'sale',payload:{digest,acceptanceId:ref,
-                payerId:row.buyer_id,epoch:config.epoch,fingerprint:config.fingerprint,callHash:plan.evidence.calldataHash}});
-        await journal.authorize(op.id,null,async fresh=>{
-            if(fresh.payload.callHash!==plan.evidence.calldataHash||fresh.payload.fingerprint!==config.fingerprint||
+                ...participants,epoch:config.epoch,fingerprint:config.fingerprint,callHash:plan.evidence.calldataHash}});
+        // Complete metadata only for the identical, still unsigned legacy intent.
+        if(op.kind==='sale'&&op.state==='prepared'&&!op.payload.payeeWallet&&
+           op.payload.digest===digest&&op.payload.callHash===plan.evidence.calldataHash&&
+           op.payload.fingerprint===config.fingerprint&&String(op.payload.payerId)===String(row.buyer_id)&&
+           op.resource_key==='payment:'+participants.payerWallet&&op.sender===sender.toLowerCase()){
+            await pool.query(`UPDATE chain_operations SET payload=payload||$2::jsonb
+                WHERE id=$1 AND state='prepared' AND steps='[]'::jsonb AND payload=$3::jsonb`,
+                [op.id,JSON.stringify(participants),JSON.stringify(op.payload)]);
+        }
+        await require('./demoPaymentQueue').authorizePayment(journal,op.id,async fresh=>{
+            if(fresh.sender!==sender.toLowerCase()||fresh.kind!=='sale'||fresh.payload.acceptanceId!==ref||
+                Object.entries(participants).some(([key,value])=>String(fresh.payload[key])!==String(value))||
+                fresh.payload.callHash!==plan.evidence.calldataHash||fresh.payload.fingerprint!==config.fingerprint||
                 fresh.payload.digest!==digest||fresh.steps.length)throw error('Cambio de autorización.',409);
             const active=await pool.query("SELECT 1 FROM term_sale_acceptances WHERE acceptance_id=$1 AND state='prepared' AND digest=$2 AND (agreement->'offer'->>'deadline')::bigint>EXTRACT(EPOCH FROM NOW())",[ref,digest]);
             if(!active.rowCount)throw error('La autorización venció o fue retirada.',409);
@@ -83,7 +97,23 @@ async function handle(pool,action,userId,id,body={},query={}){
     const ref=key(id);
     let context=await review(pool,ref,actor);
     const {row,view}=context;
-    if(action==='review')return view;
+    if(action==='review'){
+        if(view.state==='submitted'&&view.txHash&&config.epoch==='V6_DEMO'&&config.fingerprint&&view.quote){
+            const match=await pool.query(`SELECT 1 FROM chain_operations WHERE kind='sale' AND chain_id=$1
+                AND payload->>'fingerprint'=$2 AND payload->>'digest'=$3 AND payload->>'acceptanceId'=$4
+                AND state IN ('pending','confirmed') AND steps->0->>'hash'=$5 AND jsonb_array_length(steps)=1`,
+                [config.chainId,config.fingerprint,row.digest,ref,view.txHash]);
+            if(match.rowCount===1){
+                const service=require('./marketplacePayments').service();
+                if(service.config.fingerprint===config.fingerprint){
+                    const amount=await require('./incomingPayments').includedAmount({kind:'sale',hash:view.txHash,
+                        quote:view.quote,digest:row.digest,wallet:view.quote.request.message.seller},service.rpc,config);
+                    if(amount!==null)view.included=true;
+                }
+            }
+        }
+        return view;
+    }
     const provider=deployment.provider();
     try{
         const store=createTermSaleStore({pool,provider,config,settler:config.manifest.saleOperator});

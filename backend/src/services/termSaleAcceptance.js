@@ -58,6 +58,11 @@ async function project(db,row,receipt) {
     const paid=await db.query(`UPDATE publication_acceptances SET status='confirmed_paid'
         WHERE id=$1 AND publication_id=$2 AND status='approved' AND paid_recorded_at IS NULL`,[acceptance,publication]);
     check(paid.rowCount===1,'Pago a plazo requiere conciliación');
+    await require('./buyerCoverageService').releaseBuyerReserveByAcceptance(
+        db,
+        acceptance,
+        { status: 'settled', reason: 'term_sale_confirmed' }
+    );
     // Actual confirmed commitment, seller net and separate fees. No local mint.
     for(const [user,type,blue,red,fee] of [[buyer,'payment_sent',-BigInt(blueAmount),redAmount,payerFee],
         [seller,'payment_received',net,'0',publisherFee]]) {
@@ -125,13 +130,14 @@ function createTermSaleStore({pool,provider,config,settler}) {
         // Ordinary payments may consume BLUE. Reserve the full price plus fees
         // and never authorize two uses of the same BLUE balance concurrently.
         const active=await reserves(db,{walletAddress,excludeAcceptanceId:ref});
+        const buyerReserves=await require('./buyerCoverageService').getActiveBuyerReserveUnits(db,{walletAddress,excludeAcceptanceId:ref});
         check(policy.extraDays!==0 || !active.ordinary,'Ya hay una venta ordinaria pendiente');
         const {buyerFeeBps,sellerFeeBps,policyVersion,deadline,extraDays,termsText}=policy;
         check(typeof termsText==='string' && termsText.trim() && Buffer.byteLength(termsText)<=65536);
         return {acceptanceId:ref,publicationId:String(pub.id),category:'sell',buyerId:actor,
             sellerId:String(seller.id),buyer:walletAddress,seller:getAddress(seller.wallet),
             lockedRewardAmount:sale.price,buyerFeeBps,sellerFeeBps,policyVersion,deadline,extraDays,
-            termsHash:id(termsText),reservedBase:String(tasks+active.total),reservedTerm:String(active.term)};
+            termsHash:id(termsText),reservedBase:String(tasks+active.total+buyerReserves),reservedTerm:String(active.term)};
     }
     // Optimistic read, RPC with no SQL connection held, then verify *all* inputs
     // under lock, including the buyer's other reservations. Never sign stale data.

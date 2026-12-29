@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {formatUnits} from 'ethers';
 import {accountRequest,signSale} from '../modules/recoverableAccount.js';
 import {operationRequest} from '../modules/pinOperations.js';
+import {includedNotice,observePayment} from '../modules/paymentProgress.js';
 import {verifySale} from '../modules/saleConsent.js';
 import './SaleExtensionPreview.css';
 
@@ -42,12 +43,34 @@ function Review({saleId,publication,autoLoad}) {
       const sending=action==='sign'||action==='resume';
       const retry='Consulta el estado de esta venta antes de volver a firmar.';
       setData(null);
-      setNotice(sending && [429,503].includes(error?.status)
-        ? 'No pudimos confirmar el envío. El servicio o la cuota de patrocinio de red podrían estar temporalmente limitados. Espera unos minutos. '+retry
-        : 'No pudimos confirmar el estado. '+retry);
+      if(action==='quote' && error?.message && [400,402,403,409].includes(Number(error?.status))) {
+        setNotice(error.message);
+      } else {
+        setNotice(sending && [429,503].includes(error?.status)
+          ? 'No pudimos confirmar el envío. El servicio o la cuota de patrocinio de red podrían estar temporalmente limitados. Espera unos minutos. '+retry
+          : 'No pudimos confirmar el estado. '+retry);
+      }
     }finally{lock.current=false;setBusy(false);}
   }
   useEffect(()=>{alive.current=true;if(autoLoad)void act();return ()=>{alive.current=false;};},[]);
+  // A submitted sale only needs a read. Never repeat a signature or POST from a timer.
+  useEffect(()=>{
+    if(data?.state!=='submitted'||busy)return;
+    return observePayment({
+      lock, read:load,
+      onResult:fresh=>{
+        if(fresh.role!==data.role||fresh.txHash!==data.txHash||!['submitted','confirmed'].includes(fresh.state)){
+          setData(null);setNotice('El estado cambió. Consulta la venta antes de continuar.');return false;
+        }
+        setData(fresh);setNotice('');
+        return fresh.state==='submitted';
+      },
+      onError:()=>{
+        setData(prev=>prev&&({...prev,included:false}));
+        setNotice('No se pudo comprobar el pago. No repitas la firma.');
+      }
+    });
+  },[data?.state,data?.role,data?.txHash,busy]);
   const row=data?.quote, m=row?.request?.message, a=row?.amounts;
   const buyer=data?.role==='buyer', timed=Number(m?.extraDays)>0;
   const signed=data?.signed===true;
@@ -76,7 +99,7 @@ function Review({saleId,publication,autoLoad}) {
       <button type="button" disabled={busy} onClick={()=>act('withdraw')}>Retirar cotización vencida</button>}</p>:
       signed && <p>{data.buyerSigned && data.sellerSigned?'Ambas firmas están registradas.':'Tu firma está registrada. La venta espera la otra firma.'}</p>)}
     {data?.state==='prepared'&&<p>El pago está preparado. Aún falta verificar su envío. Puedes reanudar esta operación sin firmar de nuevo.</p>}
-    {data?.state==='submitted'&&<p>El pago espera confirmación de la red. Puedes consultar su estado sin repetir el envío ni la firma.</p>}
+    {data?.state==='submitted'&&<p role="status">{includedNotice(data)||'El pago espera confirmación de la red. Puedes consultar su estado sin repetir el envío ni la firma.'}</p>}
     {(data?.state==='prepared'||(data?.state==='frozen'&&data.buyerSigned&&data.sellerSigned&&!expired(data)))&&<button type="button" disabled={busy} onClick={()=>act('resume')}>Reanudar sin otra firma</button>}
     {data?.state==='withdrawn'&&<><p>La cotización se retiró. {buyer?'Revisa las nuevas condiciones antes de autorizar.':'Espera a que el comprador solicite otra cotización.'}</p>
       {buyer&&<button type="button" disabled={busy} onClick={()=>act('quote')}>Solicitar nueva cotización</button>}</>}

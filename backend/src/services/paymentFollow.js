@@ -28,6 +28,8 @@ async function follow(service,page={}){
     if(!safe||!Number.isSafeInteger(safe.number))return 0;
 
     // Fase 1: Lectura concurrente acotada de recibos (solo lectura, sin adquirir locks de firmante).
+    // Scheduling hint only. Never settle from cached evidence, even after a restart.
+    const observed=page.observed??=new Map();
     const ready=[];
     const queue=rows.slice();
     const workers=Math.min(RECEIPT_READ_CONCURRENCY,queue.length);
@@ -36,7 +38,20 @@ async function follow(service,page={}){
             const row=queue.shift();
             if(!row?.hash)continue;
             try{
+                const hint=observed.get(row.hash);
+                if(hint&&hint.height>safe.number&&Date.now()-hint.at<15000)continue;
                 const receipt=await rpc.getTransactionReceipt(row.hash);
+                if(!receipt){observed.delete(row.hash);continue;}
+                if(Number.isSafeInteger(receipt.blockNumber)&&receipt.blockNumber>safe.number){
+                    if(!hint||hint.height!==receipt.blockNumber)console.info('[payment-trace]',{
+                        phase:'receipt_observed',ref:String(row.id).slice(0,8),receiptBlock:receipt.blockNumber,
+                        safeBlock:safe.number,blocksBehind:receipt.blockNumber-safe.number
+                    });
+                    if(observed.size>=2048)observed.delete(observed.keys().next().value);
+                    observed.set(row.hash,{height:receipt.blockNumber,at:Date.now()});
+                    continue;
+                }
+                observed.delete(row.hash);
                 if(receipt&&Number.isSafeInteger(receipt.blockNumber)&&receipt.blockNumber<=safe.number){
                     ready.push({row,receiptBlock:receipt.blockNumber});
                 }

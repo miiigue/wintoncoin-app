@@ -7,6 +7,7 @@ function part(start,end){
  return source.slice(i,j);
 }
 const controller=[
+ require('./payment-progress-fixture.cjs'),
  part('    const recoveryKey=', '    let modalDismissed'),
  part('    async function handleActionClick(', '    async function sharePublication('),
  part('    async function prepareMarketplacePayment(', '    async function handleRatingSubmit('),

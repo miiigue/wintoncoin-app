@@ -67,11 +67,13 @@ const {chromium}=require('playwright');
 
     // 1. Provisional del receptor: abre modal accesible, NO cierra al tocar fuera del backdrop.
     const item1={id:'11111111-1111-4111-8111-111111111111',kind:'marketplace',amount:'2.0',payer:'Test5',concept:'Lavar auto',settled:false};
-    sendEvent([item1]);
+    activeRes.write('data: '+JSON.stringify([item1])+'\r\n\r\n');
     const dialog=page.getByRole('dialog');
     await dialog.waitFor();
-    assert.match(await dialog.innerText(),/Has recibido un pago · En verificación/);
-    assert.match(await dialog.innerText(),/\+2\.0 BLUE/);
+    assert.match(await dialog.innerText(),/Pago detectado · En verificación/);
+    assert.match(await dialog.innerText(),/2\.0 BLUE/);
+    assert.doesNotMatch(await dialog.innerText(),/\+2\.0 BLUE/);
+    assert.equal(await page.evaluate(()=>window.onChangeCount||0),0);
     assert.match(await dialog.innerText(),/@Test5/);
     assert.match(await dialog.innerText(),/Lavar auto/);
     assert.match(await dialog.innerText(),/Espera la confirmación antes de entregar/);
@@ -120,7 +122,7 @@ const {chromium}=require('playwright');
     // Al finalizar la firma, se muestra el modal encolado.
     await page.evaluate(()=>document.getElementById('fake-sig')?.remove());
     await dialog.waitFor();
-    assert.match(await dialog.innerText(),/Has recibido un pago · En verificación/);
+    assert.match(await dialog.innerText(),/Pago detectado · En verificación/);
 
     // Si desaparece del stream antes de liquidarse (reorg simulado), cambia a verificación adicional.
     sendEvent([]);
@@ -148,7 +150,7 @@ const {chromium}=require('playwright');
 
     // 3. Verificar comprobante unificado del pagador y confirmed_paid de tareas en publication-detail.js.
     const pubSource=fs.readFileSync(path.join(root,'src/pages/publication-detail.js'),'utf8');
-    const recoveryBlock=pubSource.slice(pubSource.indexOf('    const recoveryKey='),pubSource.indexOf('    let modalDismissed'));
+    const recoveryBlock=require('./payment-progress-fixture.cjs')+pubSource.slice(pubSource.indexOf('    const recoveryKey='),pubSource.indexOf('    let modalDismissed'));
     const paidBranch=pubSource.slice(pubSource.indexOf("                    case 'confirmed_paid':",pubSource.indexOf('switch (userStatus)')),pubSource.indexOf("                    case 'not_participating':",pubSource.indexOf('switch (userStatus)'))).replace("case 'confirmed_paid':",'').replace(/break;\s*$/, '');
     const renderPaid=new Function('pub','escapeHtml',`let messageHTML='',acceptButtonHTML='';const verb='Aceptar Tarea';${paidBranch}return {messageHTML,acceptButtonHTML};`);
     const taskPaid=renderPaid({is_sell_post:false,blue_cost:'2.0000',author_username:'Test5'},s=>String(s).replace(/</g,'&lt;'));

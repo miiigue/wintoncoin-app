@@ -3,6 +3,7 @@ const {randomUUID}=require('crypto');
 const {keccak256,Transaction,Contract,Interface,getAddress,parseUnits,id:signatureId}=require('ethers');
 const {confirmedReceipt}=require('./chainConfirmation');
 const economicWriteGate=require('./economicWriteGate');
+const paymentQueue=require('./demoPaymentQueue');
 const marketplaceDeployment=require('./marketplaceDeployment');
 const error=(message,status=409)=>Object.assign(new Error(message),{status});
 const PRELAUNCH_QUARANTINE='PRELAUNCH_QUARANTINED';
@@ -28,14 +29,27 @@ const SAFE_CONTAINMENT_KINDS=['pause','pause_protocol','pause_vault','pause_exch
 
 // Session advisory locks survive SQL commits but are released on connection loss.
 // Never send a transaction before its exact signed bytes have committed.
-async function locked(pool,key,fn) {
+async function locked(pool,key,fn,extraKeys=[]) {
+    let releaseExtra=[],discard=false;
     const client=await pool.connect(); let acquired=false;
     try {
         acquired=(await client.query('SELECT pg_try_advisory_lock(hashtextextended($1, 778)) AS acquired',[key])).rows[0].acquired;
         if(!acquired)throw Object.assign(error('Ya hay una operación en curso. Espera su confirmación.',409),{code:SIGNER_LOCK_BUSY_CODE});
+        if(extraKeys.length){
+            discard=true; // Unknown acquisition outcome must not return a locked session to the pool.
+            const claims=await client.query('SELECT k,pg_try_advisory_lock(hashtextextended(k,778)) AS acquired FROM unnest($1::text[]) AS keys(k)',[extraKeys]);
+            releaseExtra=claims.rows.filter(x=>x.acquired===true).map(x=>x.k);
+            discard=claims.rows.length!==extraKeys.length;
+            if(discard||releaseExtra.length!==extraKeys.length)
+                throw Object.assign(error('Hay un pago simultáneo para esta cuenta o publicación.',409),{code:SIGNER_LOCK_BUSY_CODE});
+
+        }
         return await fn(client);
     } finally {
-        let discard=false;
+        if(releaseExtra.length)try{
+            const released=await client.query('SELECT pg_advisory_unlock(hashtextextended(k,778)) AS released FROM unnest($1::text[]) AS keys(k)',[releaseExtra]);
+            if(released.rows.length!==releaseExtra.length||!released.rows.every(x=>x.released===true))discard=true;
+        }catch{discard=true;}
         if(acquired)try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1,778))',[key]); } catch { discard=true; }
         client.release(discard);
     }
@@ -343,21 +357,50 @@ class ChainOperationStore {
     }
     async authorize(id,userId,build) {
         const initial=await this.get(id,userId);
+        const paymentKeys=paymentQueue.lockKeys(initial,this.env);
+        if(!paymentKeys&&initial.state==='prepared')throw error('Revisa el pago antes de volver a autorizarlo.',409);
         return locked(this.pool,'signer:'+initial.chain_id+':'+initial.sender,async client=>{
             let row=await this.get(id,userId,client);
             if(row.state==='conflict' && RECOVERABLE_QUARANTINE_CODES.includes(row.error_code)) {
                 row=await this.releaseRecoverableQuarantine(row,client);
             }
             if(row.state!=='prepared')return publicResult(row);
+            if(!paymentKeys||row.sender!==initial.sender||row.chain_id!==initial.chain_id||
+                !require('util').isDeepStrictEqual(paymentKeys,paymentQueue.lockKeys(row,this.env)))
+                throw error('Cambió la operación. Consulta su estado.',409);
             const gate=await this.ensureBroadcastAllowed(row,client);
             if(!gate.allowed)return gate.result;
-            const blocked=await client.query(`SELECT id FROM chain_operations
+            let includedAfter=null;
+            const concurrent=paymentKeys?.length&&this.finality==='safe'&&row.steps.length===0;
+            const blocked=concurrent?await client.query(`SELECT id,kind,chain_id,sender,resource_key,state,steps,
+                jsonb_build_object('payerId',payload->>'payerId','payeeId',payload->>'payeeId',
+                    'payerWallet',payload->>'payerWallet','payeeWallet',payload->>'payeeWallet',
+                    'publicationId',payload->>'publicationId','fingerprint',payload->>'fingerprint',
+                    'epoch',payload->>'epoch') AS payload
+                FROM chain_operations WHERE chain_id=$1 AND id<>$4 AND state IN ('pending','conflict')
+                AND (resource_key=$3 OR
+                    (sender=$2 AND EXISTS(SELECT 1 FROM jsonb_array_elements(steps) AS s
+                     WHERE COALESCE((s->>'confirmed')::boolean,false)=false)) OR
+                    (kind IN ('marketplace','sale') AND (
+                        NOT (payload ?& ARRAY['payerId','payeeId','payerWallet','payeeWallet','publicationId'])
+                        OR payload->>'payerId'=ANY($5::text[]) OR payload->>'payeeId'=ANY($5::text[])
+                        OR lower(payload->>'payerWallet')=ANY($6::text[]) OR lower(payload->>'payeeWallet')=ANY($6::text[])
+                        OR payload->>'publicationId'=$7)))
+                LIMIT 257`,[row.chain_id,row.sender,row.resource_key,row.id,
+                    [row.payload.payerId,row.payload.payeeId].map(String),
+                    [row.payload.payerWallet,row.payload.payeeWallet].map(x=>x.toLowerCase()),
+                    String(row.payload.publicationId)])
+                :await client.query(`SELECT id FROM chain_operations
                 WHERE chain_id=$1 AND state IN ('pending','conflict') AND id<>$4
                   AND (resource_key=$3 OR (sender=$2 AND EXISTS(
                       SELECT 1 FROM jsonb_array_elements(steps) AS s
                       WHERE COALESCE((s->>'confirmed')::boolean,false)=false
                   ))) LIMIT 1`,[row.chain_id,row.sender,row.resource_key,row.id]);
-            if(blocked.rowCount) {
+            if(concurrent&&blocked.rowCount&&blocked.rowCount<=256){
+                try { includedAfter=await paymentQueue.predecessor(this.provider,row,paymentKeys,blocked.rows); }
+                catch { includedAfter=false; } // An ambiguous RPC result cannot release a nonce.
+            }
+            if(blocked.rowCount&&(!concurrent||blocked.rowCount>256||includedAfter===false)) {
                 // Keep the signer nonce queue fail-closed. Log only opaque operation IDs for
                 // operator reconciliation; never disclose another user's operation to the caller.
                 console.warn('[CHAIN_OPERATION] signer queue blocked',{
@@ -369,6 +412,12 @@ class ChainOperationStore {
             if(!Array.isArray(additions)||additions.length!==1)throw error('Solo se firma un paso después de confirmar el anterior.');
             for(const step of additions) {
                 const tx=Transaction.from(step.raw);
+                if(includedAfter){
+                    if(tx.nonce!==includedAfter.nonce+1||step.nonce!==tx.nonce||
+                        !await paymentQueue.canonical(this.provider,includedAfter))
+                        throw Object.assign(error('Revisando la secuencia de pagos.',409),{code:SIGNER_QUEUE_BLOCKED_CODE});
+                    step.includedAfter=includedAfter;
+                }
                 if(tx.from?.toLowerCase()!==row.sender || String(tx.chainId)!==row.chain_id || keccak256(step.raw)!==step.hash)throw error('Firma o red inconsistente');
             }
             const steps=[...row.steps,...additions];
@@ -377,7 +426,7 @@ class ChainOperationStore {
             const updated=await client.query("UPDATE chain_operations SET steps=$2,state='pending',updated_at=NOW() WHERE id=$1 AND state='prepared' RETURNING id",[id,JSON.stringify(steps)]);
             if(!updated.rowCount)throw error('La operación dejó de estar disponible para firma (cambio o cancelación concurrente).',409);
             return this.advanceLocked({...row,state:'pending',steps},client);
-        });
+        },paymentKeys||[]);
     }
     async quarantine(row,client,errorCode) {
         await client.query("UPDATE chain_operations SET state='conflict',error_code=$2,updated_at=NOW() WHERE id=$1 AND state IN ('prepared','pending')",[row.id,errorCode]);
@@ -546,6 +595,8 @@ class ChainOperationStore {
                 if(row.payload.kycContract && !await new Contract(row.payload.kycContract,['function isKYCVerified(address) view returns(bool)'],this.provider).isKYCVerified(row.payload.kycAccount||row.sender))
                     return publicResult(row); // Suspend delivery while KYC is suspended; don't discard signed evidence.
                 const used=await this.provider.getTransactionCount(row.sender,'latest');
+                if(step.includedAfter&&(used<tx.nonce||
+                    !await paymentQueue.canonical(this.provider,step.includedAfter)))return publicResult(row);
                 if(used>tx.nonce) {
                     await client.query("UPDATE chain_operations SET state='conflict',error_code='NONCE_USED_WITHOUT_RECEIPT',updated_at=NOW() WHERE id=$1",[row.id]);
                     return publicResult({...row,state:'conflict'});

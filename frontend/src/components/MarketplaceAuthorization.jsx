@@ -5,14 +5,7 @@ import {operationRequest} from '../modules/pinOperations.js';
 import {signMarketplace} from '../modules/recoverableAccount.js';
 import './OperationAuthorization.css';
 
-// Sondeo progresivo acotado SOLO tras envío registrado (2s -> 3s -> 4s -> 6s -> 10s) con dispersión aleatoria.
-const POLL_SCHEDULE_MS=[2000,3000,4000,6000,10000];
-function nextPollDelay(attempt,retryAfterMs){
-  if(Number.isFinite(retryAfterMs)&&retryAfterMs>0)return retryAfterMs;
-  const base=POLL_SCHEDULE_MS[Math.min(attempt,POLL_SCHEDULE_MS.length-1)];
-  const jitter=Math.round(base*(Math.random()*0.3-0.15));
-  return Math.max(1000,base+jitter);
-}
+import {observePayment, isTrackedPayment, includedNotice} from '../modules/paymentProgress.js';
 
 function SponsorshipInfo({onDismiss}) {
   const dialog=useRef(null);
@@ -122,63 +115,37 @@ function Dialog({id,quote,onClose}) {
     };
   },[checkOnly]);
   const [registered,setRegistered]=useState(false);
-  const [executed,setExecuted]=useState(false);
+  const [included,setIncluded]=useState(false);
   const terminal=result=>result.settled===true||result.state==='failed'||result.state==='conflict'||result.state==='abandoned'||(result.state==='expired'&&result.canRenew===true);
   function present(result){
     if(closed.current)return;
     verifyPaymentContext(id,result,quote.paymentContext);
     if(terminal(result)){close(result);return;}
-    const tracked=['pending','confirmed'].includes(result.state)&&/^0x[0-9a-f]{64}$/i.test(result.txHash);
-    setRegistered(tracked);
-    setExecuted(tracked&&result.state==='confirmed');
+    const notice=includedNotice(result);
+    setRegistered(isTrackedPayment(result));
+    setIncluded(Boolean(notice));
     setRetryAvailable(mayRetry(result));
     setPhase('pending');
-    setMessage(result.authorization
+    setMessage(notice || (result.authorization
       ? mayRetry(result)?'El servidor confirma que no hay un envío registrado. Puedes revisar el mismo pago o cerrar para solicitar la cancelación.':'Verificando si la autorización llegó al servidor. No vuelvas a firmar.'
-      : 'Estamos comprobando el pago. Puedes cerrar esta ventana. No repitas el envío.');
+      : 'Estamos comprobando el pago. Puedes cerrar esta ventana. No repitas el envío.'));
   }
   useEffect(()=>{
     if(!checkOnly)return;
-    let cancelled=false,timer,attempt=0;
-    const schedule=(retryAfterMs=null)=>{
-      clearTimeout(timer);
-      if(cancelled||closed.current)return;
-      timer=setTimeout(poll,registered?nextPollDelay(attempt,retryAfterMs):Math.max(10000,retryAfterMs||0));
-    };
-    const poll=async()=>{
-      if(cancelled||closed.current)return;
-      if(document.hidden){return;}
-      let retryAfterMs=null;
-      if(!inFlight.current){
-        inFlight.current=true;setBusy(true);setPhase('checking');
-        try{
-          const result=await operationRequest('/marketplace/'+id);
-          attempt++;
-          if(!cancelled)present(result);
-        }catch(err){
-          attempt++;
-          retryAfterMs=err?.retryAfterMs||null;
-          if(!cancelled){setRetryAvailable(false);setMessage('No pudimos actualizar el estado. Conservamos el pago y volveremos a consultar.');}
-        }finally{inFlight.current=false;if(!cancelled)setBusy(false);}
-      }
-      schedule(retryAfterMs);
-    };
-    const onVisibility=()=>{
-      if(!document.hidden&&!cancelled&&!closed.current&&!inFlight.current){
-        clearTimeout(timer);
-        void poll();
-      }
-    };
-    document.addEventListener('visibilitychange',onVisibility);
-    schedule();
-    return ()=>{cancelled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',onVisibility);};
+    return observePayment({
+      lock:inFlight, tracked:registered,
+      read:()=>operationRequest('/marketplace/'+id),
+      onResult:result=>{present(result);return !closed.current;},
+      onError:()=>{setIncluded(false);setRetryAvailable(false);setMessage('No pudimos actualizar el estado. Conservamos el pago. Consulta este mismo pago antes de continuar.');},
+      onBusy:value=>{setBusy(value);if(value)setPhase('checking');}
+    });
   },[checkOnly,id,registered]);
   async function confirm(){
     if(inFlight.current||showSponsorInfo||noSponsorship||(!checkOnly&&quotaInFlight.current))return;
     inFlight.current=true;setBusy(true);
     let submitting=false;
     try {
-      setPhase('checking');setMessage('Consultando el estado de este pago…');
+      setPhase('checking');setIncluded(false);setMessage('Consultando el estado de este pago…');
       const [fresh,available]=await Promise.all([
         operationRequest('/marketplace/'+id),
         checkOnly?null:readQuota()
@@ -218,9 +185,9 @@ function Dialog({id,quote,onClose}) {
   return <div className="operation-backdrop"><section className="operation-dialog" role="dialog" aria-modal="true" aria-labelledby="marketplace-sign-title" data-priority="signature">
     <div style={{display:'flex',alignItems:'center',gap:'10px',marginBottom:'12px'}}>
       <span style={{fontSize:'1.5rem'}}>{checkOnly?'⏳':'🔐'}</span>
-      <h2 id="marketplace-sign-title" style={{margin:0,fontSize:'1.3rem'}}>{checkOnly?(executed?'Pago enviado · En verificación':'Comprobando el pago'):'Confirmar pago'}</h2>
+      <h2 id="marketplace-sign-title" style={{margin:0,fontSize:'1.3rem'}}>{checkOnly?(included?'Pago incluido · En verificación':'Comprobando el pago'):'Confirmar pago'}</h2>
     </div>
-    {checkOnly&&<p role="status">Lo estamos revisando por ti. Puedes cerrar esta ventana sin repetir el pago.</p>}
+    {checkOnly&&!included&&<p role="status">Lo estamos revisando por ti. Puedes cerrar esta ventana sin repetir el pago.</p>}
     {a&&<div style={{background:'rgba(255,255,255,0.05)',padding:'12px 14px',borderRadius:'10px',marginBottom:'14px',border:'1px solid rgba(255,255,255,0.08)'}}>
       {concept&&<p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Concepto:</strong> {concept}</p>}
       <p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Destinatario:</strong> {recipient?`@${recipient} `:''}<span className="operation-address" style={{color:'#38bdf8',fontSize:'0.85rem'}}>{a.payee}</span></p>

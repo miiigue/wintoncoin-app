@@ -1,5 +1,6 @@
 'use strict';
-const {id,Interface}=require('ethers');
+const {id,Interface,Wallet}=require('ethers');
+const operator=Wallet.createRandom();
 const riskAbi=new Interface(['function isKYCVerified(address) view returns(bool)']);
 const {MarketplacePayments}=require('../src/services/marketplacePayments');
 const gate=require('../src/services/economicWriteGate');
@@ -12,7 +13,7 @@ const config={chainId:'11155420',epoch:'V6_DEMO',fingerprint:'0x'+'a'.repeat(64)
  contracts:{PaymentAuthorization:address(1),PaymentEngine:address(2),RiskRegistry:address(6),ProtocolTreasuryV6:address(7)}};
 const publication={id:5,title:'Venta'};
 function fixture({busy=false,changed=false,blocked=null}={}){
- const row={id:'op',kind:'marketplace',chain_id:config.chainId,sender:address(3),steps:[],state:'prepared',
+ const row={id:'op',kind:'marketplace',chain_id:config.chainId,sender:operator.address.toLowerCase(),steps:[],state:'prepared',
   payload:{payerId:11,payeeId:8,payerWallet:address(4),payeeWallet:address(5),publicationId:'5',
    publicationSnapshot:id(JSON.stringify(publication)),epoch:config.epoch,fingerprint:config.fingerprint,
    authorization:{payer:address(4),payee:address(5),deadline:100,amount:'2000000',feeBps:500,duration:3600,nonce:0,
@@ -36,7 +37,7 @@ function fixture({busy=false,changed=false,blocked=null}={}){
   const [account]=riskAbi.decodeFunctionData('isKYCVerified',tx.data);
   return riskAbi.encodeFunctionResult('isKYCVerified',[account!==blocked]);
  })};
- const svc=new MarketplacePayments(db,rpc,config,{journalPool:db,walletService:{},relayerKey:'0x'+'1'.repeat(64)});
+ const svc=new MarketplacePayments(db,rpc,config,{journalPool:db,walletService:{},relayerKey:operator.privateKey});
  return {row,svc,db,rpc};
 }
 afterEach(()=>jest.restoreAllMocks());
@@ -44,7 +45,7 @@ afterEach(()=>jest.restoreAllMocks());
 test('solo firma vigente, sin pasos y con firmante libre permite revisión manual',async()=>{
  const {svc,db}=fixture();
  expect(await svc.status(11,'op')).toMatchObject({canRetryAuthorization:true,authorization:{message:{amount:'2000000'}}});
- expect(db.query).toHaveBeenCalledWith(expect.stringContaining('pg_try_advisory_lock'),['signer:11155420:'+address(3)]);
+ expect(db.query).toHaveBeenCalledWith(expect.stringContaining('pg_try_advisory_lock'),['signer:11155420:'+operator.address.toLowerCase()]);
  for(const options of [{busy:true},{changed:true}]){
   expect(await fixture(options).svc.status(11,'op')).toMatchObject({requiresSignature:false,canRetryAuthorization:false,authorization:null});
  }
@@ -97,7 +98,6 @@ test('simulación rechazada por capacidad explica el motivo sin firmar ni expone
  const validate=jest.spyOn(deployment,'validate').mockResolvedValue({});
  jest.spyOn(policy,'configuration').mockReturnValue({});
  jest.spyOn(policy,'validateAccount').mockResolvedValue({});
- jest.spyOn(safe,'relayer').mockReturnValue({address:row.sender});
  const sponsor=jest.spyOn(safe,'sponsoredStep').mockResolvedValue({});
  const log=jest.spyOn(console,'warn').mockImplementation(()=>{});
  svc.store.authorize=async(_,__,build)=>build(row,null,state);

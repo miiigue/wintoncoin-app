@@ -27,6 +27,55 @@ function amountFor(row,receipt,contracts){
     return formatUnits(e.sellerNet,6);
 }
 
+// Provisional only. Coalesce concurrent requests, never reuse a previous
+// observation for a new poll. No signed bytes or user data enter this map.
+const inFlight=new WeakMap();
+function sharedRead(rpc,key,read){
+    let pending=inFlight.get(rpc);
+    if(!pending){pending=new Map();inFlight.set(rpc,pending);}
+    if(pending.has(key))return pending.get(key);
+    if(pending.size>=24)throw Error('Lecturas ocupadas');
+    const result=Promise.resolve().then(read).finally(()=>pending.delete(key));
+    pending.set(key,result);
+    return result;
+}
+
+async function preview(row,rpc,config,{cache,blocks,network}={}){
+    if(config.epoch!=='V6_DEMO'||config.chainId!=='11155420'||!config.fingerprint||
+       !isHexString(row.hash,32))return null;
+    let timer;
+    // Limit user-visible latency without opening a second request while the
+    // underlying provider is still retrying. A timeout never means a failure.
+    const deadline=new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('Lectura pendiente')),1200);
+    });
+    try{
+        const checkNetwork=network||sharedRead(rpc,'chain',()=>rpc.getNetwork());
+        if(String((await Promise.race([checkNetwork,deadline])).chainId)!==config.chainId)return null;
+        const receipt=cache?.get(row.hash)||await Promise.race([
+            sharedRead(rpc,row.hash,()=>rpc.getTransactionReceipt(row.hash)),deadline]);
+        const amount=amountFor(row,receipt,config.contracts);
+        if(!amount)return null;
+        const n=receipt.blockNumber;
+        let check=blocks?.get(n);
+        if(!check||Date.now()-check.at>2000){
+            check={at:Date.now(),result:sharedRead(rpc,n,()=>rpc.getBlock(n))};
+            blocks?.set(n,check);
+        }
+        const block=await Promise.race([check.result,deadline]);
+        if(block?.hash!==receipt.blockHash||(block.number!=null&&block.number!==n)){
+            cache?.delete(row.hash);
+            return null;
+        }
+        return {amount,receipt};
+    }finally{clearTimeout(timer);}
+}
+
+async function includedAmount(row,rpc,config){
+    try{return (await preview(row,rpc,config))?.amount??null;}
+    catch{return null;}
+}
+
 const query=`SELECT o.created_at::text AS cursor_time,o.id,o.kind,o.steps->0->>'hash' AS hash,o.payload->'authorization' AS authorization,
     CASE WHEN o.kind='sale' THEN a.publication_id::text ELSE o.payload->>'publicationId' END AS publication_id,
     (s.operation_id IS NOT NULL OR a.state IS NOT DISTINCT FROM 'confirmed') AS settled,
@@ -98,29 +147,23 @@ function createFeed({pool,rpc,config}){
         running=true;
         const started=Date.now(), users=[...clients.keys()];
         const views=new Map(), active=new Set(), blocks=new Map();
+        const scope={cache,blocks};
         let errors=0, cursor=null, pages=0;
         try{
             do{
                 const {rows}=await pool.query(query,[config.fingerprint,users,cursor?.cursor_time||null,cursor?.id||null]);
-                if(!pages++ && rows.length && String((await rpc.getNetwork()).chainId)!=='11155420')throw Error('Red incorrecta');
+                pages++;
                 cursor=rows.length===128?rows.at(-1):null;
                 const queue=rows.filter(row=>isHexString(row.hash,32));
-                await Promise.all(Array.from({length:10},async()=>{
+                await Promise.all(Array.from({length:Math.min(10,queue.length)},async()=>{
                     while(queue.length&&connections){
                         const row=queue.shift(),key=String(row.recipient);
                         if(!clients.has(key))continue;
                         try{
-                            const receipt=cache.get(row.hash)||await rpc.getTransactionReceipt(row.hash);
-                            if(!receipt)continue;
-                            const amount=amountFor(row,receipt,config.contracts);
-                            if(!amount)continue;
-                            const n=receipt.blockNumber;
-                            let check=blocks.get(n);
-                            if(!check||Date.now()-check.at>2000){
-                                check={at:Date.now(),result:rpc.getBlock(n)};
-                                blocks.set(n,check);
-                            }
-                            if((await check.result)?.hash!==receipt.blockHash){cache.delete(row.hash);continue;}
+                            scope.network ||= sharedRead(rpc,'chain',()=>rpc.getNetwork());
+                            const verified=await preview(row,rpc,config,scope);
+                            if(!verified)continue;
+                            const {amount,receipt}=verified;
                             active.add(row.hash);
                             if(cache.size<5000)cache.set(row.hash,receipt);
                             if(!views.has(key))views.set(key,[]);
@@ -147,7 +190,8 @@ function createFeed({pool,rpc,config}){
             const durationMs=Date.now()-started;
             if(errors||durationMs>3000)console.warn('[incoming-payments]',{errors,durationMs,connections,pages,active:active.size});
             running=false;
-            if(connections)timer=setTimeout(tick,errors?5000:1500);
+            // Keep polling cadence independent of ordinary RPC latency.
+            if(connections)timer=setTimeout(tick,errors?2500:Math.max(250,1500-durationMs));
             else cache.clear();
         }
     }
@@ -164,4 +208,4 @@ function stream(req,res){
     if(!Number.isFinite(ttl)||ttl<=0)return res.sendStatus(401);
     feed.subscribe(req.user.userId,res,ttl);
 }
-module.exports={query,stream,createFeed,amountFor};
+module.exports={query,stream,createFeed,amountFor,includedAmount};

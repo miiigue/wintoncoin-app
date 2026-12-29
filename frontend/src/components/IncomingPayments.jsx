@@ -128,6 +128,8 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
       if (document.hidden || localStorage.getItem('token') !== token) return;
       controller = new AbortController();
       const { signal } = controller;
+      const started = Date.now();
+      let renewed = false;
       const watchdog = () => {
         clearTimeout(expiry);
         expiry = setTimeout(() => { stop(); timer = setTimeout(connect, 3000); }, 25000);
@@ -148,11 +150,16 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
         while (!signal.aborted) {
           const { done, value } = await reader.read();
           if (signal.aborted) return;
-          if (done) break;
+          if (done) {
+            // Server renews the authenticated feed after 90s. Reopen a healthy
+            // stream quickly, keeping backoff for short or broken connections.
+            renewed = Date.now() - started >= 85000;
+            break;
+          }
           if (localStorage.getItem('token') !== token) { stop(); return; }
           watchdog();
           buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
+          const frames = buffer.split(/\r?\n\r?\n/);
           buffer = frames.pop();
           for (const frame of frames) {
             if (!frame.startsWith('data: ')) continue;
@@ -175,8 +182,8 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
       } catch { /* Reconnect with backoff. A broken stream never confirms a payment. */ }
       if (!signal.aborted) {
         stop();
-        timer = setTimeout(connect, delay + Math.random() * 1000);
-        delay = Math.min(30000, delay * 2);
+        timer = setTimeout(connect, renewed ? 150 + Math.random() * 350 : delay + Math.random() * 1000);
+        delay = renewed ? 2000 : Math.min(30000, delay * 2);
       }
     }
     function visibility() { stop(); if (!document.hidden) void connect(); }
@@ -226,7 +233,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           {items.map(item => (
             <div key={item.id} style={{ marginTop: 8 }}>
               <b style={{ color: item.settled ? '#56efc0' : '#ffd17a' }}>
-                {item.settled ? 'Confirmado' : 'En verificación'} · +{item.amount} BLUE
+                {item.settled ? 'Confirmado · +' : 'En verificación · '}{item.amount} BLUE
               </b>
               <div>
                 <small>
@@ -263,7 +270,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
                     ? '¡Cobro confirmado!'
                     : activeModal.stage === 'recheck'
                       ? 'Pago en verificación adicional'
-                      : 'Has recibido un pago · En verificación'}
+                      : 'Pago detectado · En verificación'}
                 </h2>
                 {queue.length > 0 && (
                   <small style={{ color: '#94a3b8' }}>+{queue.length} aviso{queue.length > 1 ? 's' : ''} adicional{queue.length > 1 ? 'es' : ''} en cola</small>
@@ -281,7 +288,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
               }}
             >
               <div style={{ fontSize: '1.4rem', fontWeight: 700, color: activeModal.stage === 'confirmed' ? '#56efc0' : '#ffd17a', marginBottom: 8 }}>
-                +{activeModal.amount} BLUE
+                {activeModal.stage === 'confirmed' ? '+' : ''}{activeModal.amount} BLUE
               </div>
               {activeModal.payer && (
                 <p style={{ margin: '4px 0', fontSize: '0.94rem' }}>
@@ -301,7 +308,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
             {activeModal.stage === 'verifying' && (
               <>
                 <p style={{ margin: '0 0 10px', fontSize: '0.94rem', color: '#e2e8f0' }}>
-                  La red ha procesado el pago. Estamos completando las verificaciones de seguridad. Puedes continuar utilizando WintonCoin. Te avisaremos cuando esté confirmado.
+                  La red incluyó el pago. Falta la confirmación de seguridad. Puedes continuar utilizando WintonCoin. Te avisaremos cuando esté confirmado.
                 </p>
                 <p
                   role="note"

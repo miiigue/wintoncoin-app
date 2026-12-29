@@ -457,6 +457,7 @@ async function processDirectPaymentCompletion(client, acceptance, pubId, preLaun
     // Actualizar el estado de la aceptación a 'confirmed_paid' (solo si existe acceptance_id)
     if (acceptance_id) {
         await client.query(`UPDATE publication_acceptances SET status = 'confirmed_paid' WHERE id = $1`, [acceptance_id]);
+        await require('./buyerCoverageService').releaseBuyerReserveByAcceptance(client, acceptance_id, { status: 'settled', reason: 'direct_payment_confirmed' });
     }
 
     return { success: true, message: resultMessage, web3IntentId };
@@ -528,8 +529,15 @@ async function getActiveTaskReserveUnits(queryable, { walletAddress, tasksOnly =
     );
     const rawLocked = holdRes?.rows?.[0]?.total_locked;
     const tasks = parseStrictMicroUnits(rawLocked ?? '0', 'web3_escrow_holds.amount_locked');
-    if (tasksOnly || !require('./v6ChainBridge').activeV6Config()?.contracts?.SaleTermsV61) return tasks;
-    return tasks + await require('./termSaleAcceptance').getActiveTermReserveUnits(queryable, {walletAddress});
+    if (tasksOnly) return tasks;
+    const v6Contracts = require('./v6ChainBridge').activeV6Config()?.contracts;
+    const termReserves = v6Contracts?.SaleTermsV61
+        ? await require('./termSaleAcceptance').getActiveTermReserveUnits(queryable, {walletAddress})
+        : 0n;
+    const buyerReserves = v6Contracts
+        ? await require('./buyerCoverageService').getActiveBuyerReserveUnits(queryable, { walletAddress })
+        : 0n;
+    return tasks + termReserves + buyerReserves;
 }
 
 /**
@@ -573,6 +581,7 @@ module.exports = {
     updateUserBoosterLevel,
     getDebtResponsibleUser,
     getDebtResponsibleUserById,
+    parseStrictMicroUnits,
     getActiveTaskReserveUnits,
     applyTaskReserveToCredit,
     processRequestCompletion,

@@ -98,13 +98,25 @@ export function closeCustomAlert() {
  * Muestra un modal de confirmación personalizado.
  * @param {string} message El mensaje a mostrar.
  * @param {function} onConfirm La función a ejecutar si el usuario confirma.
+ * @param {Object} [options] Etiquetas opcionales `{ confirmText, cancelText }`.
  */
-export function showCustomConfirm(message, onConfirm) {
+export function showCustomConfirm(message, onConfirm, options = {}) {
     const modal = document.getElementById('customConfirmModal');
     const messageElement = document.getElementById('customConfirmMessage');
-    
+    const confirmBtn = document.getElementById('customConfirmOkBtn') || modal?.querySelector('.btn-confirm, [data-confirm="ok"], button.btn-primary');
+    const cancelBtn = document.getElementById('customConfirmCancelBtn') || modal?.querySelector('.btn-cancel, [data-confirm="cancel"], button.btn-secondary');
+
     if (modal && messageElement) {
+        messageElement.style.whiteSpace = 'pre-line';
         messageElement.textContent = message;
+        if (confirmBtn) {
+            if (!confirmBtn.dataset.defaultText) confirmBtn.dataset.defaultText = confirmBtn.textContent;
+            confirmBtn.textContent = options.confirmText || confirmBtn.dataset.defaultText || 'Confirmar';
+        }
+        if (cancelBtn) {
+            if (!cancelBtn.dataset.defaultText) cancelBtn.dataset.defaultText = cancelBtn.textContent;
+            cancelBtn.textContent = options.cancelText || cancelBtn.dataset.defaultText || 'Cancelar';
+        }
         onConfirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
         modal.style.display = 'flex';
     } else {
@@ -124,6 +136,10 @@ export function closeCustomConfirm() {
     const modal = document.getElementById('customConfirmModal');
     if (modal) {
         modal.style.display = 'none';
+        const confirmBtn = document.getElementById('customConfirmOkBtn') || modal.querySelector('.btn-confirm, [data-confirm="ok"], button.btn-primary');
+        const cancelBtn = document.getElementById('customConfirmCancelBtn') || modal.querySelector('.btn-cancel, [data-confirm="cancel"], button.btn-secondary');
+        if (confirmBtn?.dataset.defaultText) confirmBtn.textContent = confirmBtn.dataset.defaultText;
+        if (cancelBtn?.dataset.defaultText) cancelBtn.textContent = cancelBtn.dataset.defaultText;
     }
     onConfirmCallback = null;
 }

@@ -6,6 +6,7 @@
 import {publicationKycWarning} from '../modules/publicationKyc.js';
 import {web3OnChainService} from '../modules/web3OnChainService.js';
 import {operationRequest} from '../modules/pinOperations.js';
+import {nextPollDelay, isTrackedPayment, includedNotice} from '../modules/paymentProgress.js';
 import {authorizeMarketplace} from '../components/MarketplaceAuthorization.jsx';
 import IncomingPayments from '../components/IncomingPayments.jsx';
 import React from 'react';
@@ -47,16 +48,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let recoveryNotice='';
     let recoveryTimer=null;
     let recoveryAttempt=0, trackedPaymentId=null;
-    const RECOVERY_POLL_SCHEDULE=[2000,3000,4000,6000,10000];
     const recipientKey=recoveryKey+':recipient';
     function nextRecoveryDelay(retryAfterMs){
-        if(Number.isFinite(retryAfterMs)&&retryAfterMs>0)return retryAfterMs;
         const id=sessionStorage.getItem(recoveryKey);
-        const submitted=id&&trackedPaymentId===id;
-        if(!submitted)return 10000;
-        const base=RECOVERY_POLL_SCHEDULE[Math.min(recoveryAttempt,RECOVERY_POLL_SCHEDULE.length-1)];
-        const jitter=Math.round(base*(Math.random()*0.3-0.15));
-        return Math.max(1000,base+jitter);
+        return nextPollDelay(recoveryAttempt,retryAfterMs,Boolean(id&&trackedPaymentId===id));
     }
     function scheduleRecovery(retryAfterMs=null){
         clearTimeout(recoveryTimer);
@@ -263,7 +258,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if(cancellingPurchase||sessionStorage.getItem(recoveryKey)!==id)return false;
             const remembered=sessionStorage.getItem(recipientKey);
             if(!matchesPayment(result,id,expectedRecipient||remembered) || (remembered&&remembered!==result.paymentContext.recipient))return stopForReview(manual);
-            trackedPaymentId=['pending','confirmed'].includes(result.state)&&/^0x[0-9a-f]{64}$/i.test(result.txHash)?id:null;
+            trackedPaymentId=isTrackedPayment(result)?id:null;
             const savedRecipient=result.paymentContext.recipient;
             const savedConcept=result.paymentContext.concept||null;
             if(result.authorization){
@@ -304,7 +299,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if(manual)showCustomAlert((result.message||'El pago requiere revisión.')+' Referencia: '+id);
                 return false;
             }
-            recoveryNotice=result.message||'El pago anterior sigue pendiente de confirmación.';
+            recoveryNotice=includedNotice(result)||result.message||'El pago anterior sigue pendiente de confirmación.';
             if(manual)showCustomAlert(recoveryNotice+' Referencia: '+id);
             recoveryAttempt++;
             scheduleRecovery();return false;
@@ -1395,14 +1390,34 @@ document.addEventListener('DOMContentLoaded', () => {
         let endpoint, body = {}, method = 'POST';
 
         switch (action) {
-            case 'pay-quick-sale':
-                showCustomConfirm(`¿Confirmas el pago de ${document.querySelector('.detail-cost-badge').innerText} a ${document.querySelector('.detail-meta strong').innerText}?`, async () => {
+            case 'pay-quick-sale': {
+                const pubCost = window.currentPublication?.blue_cost;
+                const costLabel = pubCost != null ? `${String(pubCost).replace('.', ',')} BLUE` : 'esta compra';
+                const sellerLabel = window.currentPublication?.author_username
+                    ? `@${window.currentPublication.author_username}`
+                    : (document.querySelector('.detail-meta strong')?.textContent?.trim() || 'el vendedor');
+                showCustomConfirm(`¿Confirmas el pago de ${costLabel} a ${sellerLabel}?`, async () => {
                     endpoint = `/api/quick-sale/${publicationId}/pay`;
                     body = { buyerUsername: storedUsername };
-                    await payWithConsent(endpoint,body,window.currentPublication?.blue_cost,window.currentPublication?.author_username);
+                    await payWithConsent(endpoint, body, window.currentPublication?.blue_cost, window.currentPublication?.author_username);
                 });
                 return;
+            }
             case 'accept': {
+                if (button?.dataset?.busy === 'true') return;
+                if (button) {
+                    button.dataset.busy = 'true';
+                    button.dataset.originalText = button.textContent;
+                    button.disabled = true;
+                    button.textContent = 'Comprobando...';
+                }
+                const restoreAcceptBtn = () => {
+                    if (button) {
+                        button.dataset.busy = 'false';
+                        button.disabled = false;
+                        if (button.dataset.originalText) button.textContent = button.dataset.originalText;
+                    }
+                };
                 // [PRE-FLIGHT GUARD] El usuario debe tener su Clave de Seguridad antes de postularse/aceptar una tarea
                 if (window.currentUserHasPin === undefined) {
                     try {
@@ -1420,13 +1435,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 if (window.currentUserHasPin === false) {
+                    restoreAcceptBtn();
                     openSetupPinModal();
                     return;
                 }
 
-                endpoint = `/publications/${publicationId}/accept`;
-                body = { acceptorUsername: storedUsername };
-                break;
+                try {
+                    const acceptResult = await fetchFromServer(`/publications/${publicationId}/accept`, 'POST', { acceptorUsername: storedUsername });
+                    if (acceptResult) {
+                        showCustomAlert(acceptResult.message || '¡Solicitud enviada con éxito!', () => {
+                            window.location.reload();
+                        });
+                    }
+                } finally {
+                    restoreAcceptBtn();
+                }
+                return;
             }
             case 'direct-donation': {
                 const amountInput = document.getElementById('detail-don-input');
@@ -1780,11 +1804,32 @@ Puedes ver los detalles aquí:`;
                     });
                 }
 
+                // Interceptar bloqueo por billetera no activada (403 WALLET_REQUIRED_FOR_ONCHAIN_TASKS)
+                if (response.status === 403 && (result.code === 'WALLET_REQUIRED_FOR_ONCHAIN_TASKS' || result.requires_wallet)) {
+                    showCustomConfirm(
+                        result.message || 'Para continuar necesitas activar tu billetera primero.',
+                        () => { window.location.href = '/wallet?mode=setup'; },
+                        { confirmText: 'Ir a mi Billetera', cancelText: 'Ahora no' }
+                    );
+                    return null;
+                }
+
                 // Interceptar bloqueo por KYC obligatorio para pagos on-chain (Cumplimiento AML / FinTech)
                 if (response.status === 403 && (result.code === 'KYC_REQUIRED_FOR_ONCHAIN_TASKS' || result.requires_kyc)) {
                     showCustomConfirm(
                         (result.message || 'Para aceptar tareas con pago en blockchain debes tener tu verificación de identidad (KYC) aprobada.') + '\n\n¿Deseas ir a tu Billetera para completar tu verificación?',
-                        () => { window.location.href = 'wallet.html'; }
+                        () => { window.location.href = '/wallet'; },
+                        { confirmText: 'Ir a mi Billetera', cancelText: 'Ahora no' }
+                    );
+                    return null;
+                }
+
+                // Interceptar cobertura insuficiente del comprador (Opción 2: RED / BLUE libre o en espera)
+                if (response.status === 402 && (result.code === 'INSUFFICIENT_BUYER_COVERAGE' || result.code === 'INSUFFICIENT_BUYER_COVERAGE_OVERDUE')) {
+                    showCustomConfirm(
+                        (result.message || 'No te alcanza el saldo BLUE ni tu capacidad RED para esta compra.') + '\n\nPuedes revisar tu billetera para sumar BLUE o liberar capacidad.',
+                        () => { window.location.href = '/wallet'; },
+                        { confirmText: 'Ir a mi Billetera', cancelText: 'Ahora no' }
                     );
                     return null;
                 }

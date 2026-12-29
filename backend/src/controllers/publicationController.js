@@ -425,6 +425,9 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                             client, {walletAddress: userFinRow.web3_wallet_address}
                         );
                     }
+                    alreadyLockedUnits += await require('../services/buyerCoverageService').getActiveBuyerReserveUnits(
+                        client, { walletAddress: userFinRow.web3_wallet_address }
+                    );
                     const onChainAudit = await web3Bridge.getUserAuditDetailed(userFinRow.web3_wallet_address, 0, 1, 'latest');
                     if (!onChainAudit?.success) {
                         throw { status: 503, message: 'No se pudo confirmar tu capacidad on-chain en V6. Intenta nuevamente.' };
@@ -922,16 +925,21 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             return res.status(400).json({ message: "Se requiere el nombre de usuario del comprador." });
         }
 
+        // Pre-consulta on-chain V6 FUERA de la transacción SQL (evita retener locks durante RPC)
+        const buyerCoverageService = require('../services/buyerCoverageService');
+        const quickSalePrefetch = await buyerCoverageService.prefetchBuyerAuditForUsername(pool, buyerUsername);
+
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
+            await client.query("SET LOCAL lock_timeout = '2s'");
 
-            // 1. Obtener los datos de la publicación y bloquear la fila
+            // 1. Obtener los datos de la publicación y bloquear solo la fila de `publications` (OF p evita deadlock AB-BA en users)
             const pubResult = await client.query(
                 `SELECT p.*, u.username as author_username 
              FROM publications p
              JOIN users u ON p.author_id = u.id
-             WHERE p.id = $1 FOR UPDATE`,
+             WHERE p.id = $1 FOR UPDATE OF p`,
                 [id]
             );
 
@@ -1005,7 +1013,17 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             });
             const preLaunchMode = settings.pre_launch_mode_enabled === 'true';
 
-            // 3. Procesar el pago usando la misma lógica que las otras publicaciones (cumple reglas económicas)
+            // 3. Validar cobertura neta del comprador en Venta Rápida descontando reservas activas
+            //    (tareas + ventas a plazo + compras pendientes) para impedir bypass de reservas (AG-12).
+            await buyerCoverageService.verifyBuyerCoverageForAcceptance(client, {
+                pub: { ...publication, category: 'sell', is_sell_post: true },
+                acceptor: buyer,
+                lockedRewardAmount: publication.blue_cost,
+                preLaunchMode,
+                prefetchedAudit: quickSalePrefetch
+            });
+
+            // 4. Procesar el pago usando la misma lógica que las otras publicaciones (cumple reglas económicas)
             // Esto crea tokens RED/BLUE según las reglas, no transfiere tokens existentes
             const cost = parseFloat(publication.blue_cost);
             const sellerUsername = publication.author_username;
@@ -1061,8 +1079,28 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
 
         } catch (error) {
             await client.query('ROLLBACK');
+            if (error?.code === 'INSUFFICIENT_BUYER_COVERAGE' || error?.code === 'INSUFFICIENT_BUYER_COVERAGE_OVERDUE' || error?.code === 'PAYMENT_LIMIT_EXCEEDED') {
+                try {
+                    await logAuditEvent(pool, req, {
+                        eventType: 'publication.quick_sale_blocked_insufficient_coverage',
+                        actorUsername: buyerUsername,
+                        publicationId: parseInt(id, 10),
+                        category: 'sell',
+                        metadata: { code: error.code, details: error.details || null }
+                    });
+                } catch (auditErr) {
+                    console.error('[QUICK-SALE] No se pudo registrar auditoría de cobertura insuficiente:', auditErr.message);
+                }
+            }
             console.error(`Error al procesar el pago de la Venta Rápida ${id}:`, error);
-            res.status(error.status || 500).json({ code:error.code,operationId:error.operationId,state:error.state,message: error.message || "Error crítico en la transacción." });
+            res.status(error.status || 500).json({
+                code: error.code,
+                operationId: error.operationId,
+                state: error.state,
+                requires_wallet: error.requires_wallet === true || undefined,
+                details: error.details,
+                message: error.message || "Error crítico en la transacción."
+            });
         } finally {
             client.release();
         }
@@ -1073,9 +1111,14 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
         const { id } = req.params;
         const { acceptorUsername, donationAmount, pin, expectedFeeBps, paymentRequestId } = req.body;
 
+        // Pre-consulta on-chain V6 FUERA del lock SQL (estándar anti-deadlock / pool-safe)
+        const buyerCoverageService = require('../services/buyerCoverageService');
+        const prefetchedBuyerAudit = await buyerCoverageService.prefetchBuyerAuditForUsername(pool, acceptorUsername);
+
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
+            await client.query("SET LOCAL lock_timeout = '2s'");
 
             // 1. Verificar existencia del aceptador
             const acceptorResult = await client.query(
@@ -1108,7 +1151,9 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                   ) SELECT username FROM participants WHERE id = $1
                     AND EXISTS (SELECT 1 FROM participants WHERE id = $2 AND username = $3)`,
                   [pub.author_id, acceptor.id, acceptorUsername])
-                : await client.query('SELECT username FROM users WHERE id = $1 FOR SHARE', [pub.author_id]);
+                : pub.category === 'sell' || pub.is_sell_post
+                    ? await client.query('SELECT username FROM users WHERE id = $1', [pub.author_id])
+                    : await client.query('SELECT username FROM users WHERE id = $1 FOR SHARE', [pub.author_id]);
             if (!author.rows[0]) throw {status:404, message:'Autor no disponible.'};
             pub.author_username = author.rows[0].username;
             if (pub.author_username === acceptorUsername) {
@@ -1212,6 +1257,15 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 if (isNaN(amount) || amount <= 0) {
                     throw { status: 400, message: "Por favor, indica un monto válido para donar." };
                 }
+
+                // Verificar cobertura neta del donante en modo blockchain descontando reservas activas (AG-06 P0-1)
+                await buyerCoverageService.verifyBuyerCoverageForAcceptance(client, {
+                    pub,
+                    acceptor,
+                    lockedRewardAmount: String(donationAmount).trim(),
+                    preLaunchMode,
+                    prefetchedAudit: prefetchedBuyerAudit
+                });
 
                 // AUDITORÍA FINTECH: Agregamos el flag 'is_booster_task' para propagar el modo de cobro off-chain.
                 const virtualAcceptance = {
@@ -1317,14 +1371,30 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 activeMultiplier: acceptMultiplier
             });
 
+            // ═══════════════════════════════════════════════════════════════════════
+            // OPCIÓN 2 — VERIFICACIÓN ESTRICTA DE COBERTURA DEL COMPRADOR (V6):
+            // En compras (`sell`: normales, rápidas o a plazo) en modo blockchain,
+            // bloquea la aceptación si el comprador (o su tutor) no tiene capacidad RED
+            // ni BLUE libre/en parking suficiente para cubrir precio + comisión vigente,
+            // y reserva atómicamente ese importe mientras la compra esté pendiente.
+            // ═══════════════════════════════════════════════════════════════════════
+            const buyerCoverage = await buyerCoverageService.verifyBuyerCoverageForAcceptance(client, {
+                pub,
+                acceptor,
+                lockedRewardAmount: lockedSnapshot.locked_reward_amount,
+                preLaunchMode,
+                prefetchedAudit: prefetchedBuyerAudit
+            });
+
             // Descontar cupo
             await client.query(`UPDATE publications SET available_slots = available_slots - 1 WHERE id = $1`, [id]);
 
             if (pub.auto_approve) {
-                await client.query(
+                const acceptedInsert = await client.query(
                     `INSERT INTO publication_acceptances
                         (publication_id, acceptor_username, status, blue_cost, locked_base_cost, locked_multiplier, locked_reward_amount, locked_unit, locked_at)
-                     VALUES ($1, $2, 'approved', $3, $4, $5, $6, $7, NOW())`,
+                     VALUES ($1, $2, 'approved', $3, $4, $5, $6, $7, NOW())
+                     RETURNING id`,
                     [
                         id,
                         acceptorUsername,
@@ -1335,6 +1405,20 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                         lockedSnapshot.locked_unit
                     ]
                 );
+                if (buyerCoverage.shouldReserve) {
+                    const acceptanceId = acceptedInsert.rows?.[0]?.id;
+                    if (!acceptanceId) {
+                        throw { status: 500, code: 'BUYER_RESERVE_FAILED', message: 'No pudimos registrar la reserva de tu compra. Intenta nuevamente.' };
+                    }
+                    await buyerCoverageService.lockBuyerReserve(client, {
+                        acceptanceId,
+                        publicationId: id,
+                        buyerUserId: acceptor.id,
+                        responsibleUserId: buyerCoverage.responsibleUserId,
+                        walletAddress: buyerCoverage.walletAddress,
+                        amountUnits: buyerCoverage.amountUnits
+                    });
+                }
                 await client.query(`INSERT INTO notifications (recipient_username, message) VALUES ($1, $2)`, [acceptorUsername, `¡Has sido aprobado automáticamente para 🎉 "${pub.title}"!`]);
 
                 // PUSH NOTIFICATION (Auto-Aprobación)
@@ -1363,10 +1447,11 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 await client.query('COMMIT');
                 res.status(200).json({ message: "¡Aceptaste y fuiste aprobado automáticamente!" });
             } else {
-                await client.query(
+                const pendingInsert = await client.query(
                     `INSERT INTO publication_acceptances
                         (publication_id, acceptor_username, status, blue_cost, locked_base_cost, locked_multiplier, locked_reward_amount, locked_unit, locked_at)
-                     VALUES ($1, $2, 'pending_approval', $3, $4, $5, $6, $7, NOW())`,
+                     VALUES ($1, $2, 'pending_approval', $3, $4, $5, $6, $7, NOW())
+                     RETURNING id`,
                     [
                         id,
                         acceptorUsername,
@@ -1377,6 +1462,20 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                         lockedSnapshot.locked_unit
                     ]
                 );
+                if (buyerCoverage.shouldReserve) {
+                    const acceptanceId = pendingInsert.rows?.[0]?.id;
+                    if (!acceptanceId) {
+                        throw { status: 500, code: 'BUYER_RESERVE_FAILED', message: 'No pudimos registrar la reserva de tu compra. Intenta nuevamente.' };
+                    }
+                    await buyerCoverageService.lockBuyerReserve(client, {
+                        acceptanceId,
+                        publicationId: id,
+                        buyerUserId: acceptor.id,
+                        responsibleUserId: buyerCoverage.responsibleUserId,
+                        walletAddress: buyerCoverage.walletAddress,
+                        amountUnits: buyerCoverage.amountUnits
+                    });
+                }
                 await client.query(`INSERT INTO notifications (recipient_username, message) VALUES ($1, $2)`, [pub.author_username, `El usuario ${acceptorUsername} quiere realizar la tarea 📩 "${pub.title}".`]);
 
                 // PUSH NOTIFICATION (Solicitud de Tarea)
@@ -1407,8 +1506,28 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             }
         } catch (error) {
             await client.query('ROLLBACK');
+            if (error?.code === 'INSUFFICIENT_BUYER_COVERAGE' || error?.code === 'INSUFFICIENT_BUYER_COVERAGE_OVERDUE') {
+                try {
+                    await logAuditEvent(pool, req, {
+                        eventType: 'publication.accept_blocked_insufficient_coverage',
+                        actorUsername: acceptorUsername,
+                        publicationId: parseInt(id, 10),
+                        category: 'sell',
+                        metadata: { code: error.code, details: error.details || null }
+                    });
+                } catch (auditErr) {
+                    console.error('[PUB ACCEPT] No se pudo registrar auditoría de cobertura insuficiente:', auditErr.message);
+                }
+            }
             console.error("Error en /accept:", error);
-            res.status(error.status || 500).json({ code:error.code,operationId:error.operationId,state:error.state,message: error.message || "Error interno al procesar la solicitud." });
+            res.status(error.status || 500).json({
+                code: error.code,
+                operationId: error.operationId,
+                state: error.state,
+                requires_wallet: error.requires_wallet === true || undefined,
+                details: error.details,
+                message: error.message || "Error interno al procesar la solicitud."
+            });
         } finally {
             client.release();
         }
@@ -1430,13 +1549,13 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
         try {
             await client.query('BEGIN');
 
-            // 1. Verificar existencia y estado de la publicación
+            // 1. Verificar existencia y estado de la publicación (OF p evita lock innecesario en users)
             const pubResult = await client.query(
                 `SELECT p.*, u.username as author_username
                  FROM publications p
                  JOIN users u ON p.author_id = u.id
                  WHERE p.id = $1 AND p.deleted_at IS NULL
-                 FOR UPDATE`,
+                 FOR UPDATE OF p`,
                 [id]
             );
             const pub = pubResult.rows[0];
@@ -1467,10 +1586,15 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             }
             await require('../services/marketplacePayments').assertPublicationMutable(client,pub.id);
 
-            // 3. Cambiar el estado de la aceptación a 'cancelled'
+            // 3. Cambiar el estado de la aceptación a 'cancelled' y liberar reserva de cobertura del comprador
             await client.query(
                 `UPDATE publication_acceptances SET status = 'cancelled' WHERE id = $1`,
                 [acceptance.id]
+            );
+            await require('../services/buyerCoverageService').releaseBuyerReserveByAcceptance(
+                client,
+                acceptance.id,
+                { status: 'released', reason: 'buyer_desisted' }
             );
 
             // 4. Devolver el cupo a la publicación (incrementar slots disponibles)
@@ -1528,13 +1652,13 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             await client.query('BEGIN');
             await require('../services/marketplacePayments').assertPublicationMutable(client,id);
 
-            // 1. Verificar existencia de la publicación
+            // 1. Verificar existencia de la publicación (OF p evita deadlock AB-BA en users)
             const pubResult = await client.query(
                 `SELECT p.*, u.username as author_username
                      FROM publications p
                      JOIN users u ON p.author_id = u.id
                      WHERE p.id = $1 AND p.deleted_at IS NULL
-                     FOR UPDATE`,
+                     FOR UPDATE OF p`,
                 [id]
             );
 
@@ -1568,6 +1692,11 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             }
 
             const acceptance = updateResult.rows[0];
+            await require('../services/buyerCoverageService').releaseBuyerReserveByAcceptance(
+                client,
+                acceptance.id,
+                { status: 'released', reason: 'discarded' }
+            );
 
             // 4. Devolver el cupo (la solicitud ya no ocupa un slot)
             await client.query(`UPDATE publications SET available_slots = available_slots + 1 WHERE id = $1`, [id]);
@@ -2270,7 +2399,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                  FROM publications p
                  JOIN users u ON p.author_id = u.id
                  WHERE p.id = $1
-                 FOR UPDATE`,
+                 FOR UPDATE OF p`,
                 [id]
             );
             const pub = pubResult.rows[0];
@@ -2295,12 +2424,25 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 [id, deleterUsername]
             );
 
-            // Liberar inmediatamente cualquier reserva RED asociada para restituir la capacidad al instante.
+            // Liberar inmediatamente cualquier reserva RED (autor y compradores pendientes) y cancelar pending_approval
             const releasedHoldRes = await client.query(
                 `UPDATE web3_escrow_holds
                  SET status = 'released', released_at = NOW()
                  WHERE publication_id = $1 AND status = 'locked'
                  RETURNING id, amount_locked`,
+                [id]
+            );
+            const releasedBuyerRes = await client.query(
+                `UPDATE buyer_purchase_reserves
+                 SET status = 'released', release_reason = 'publication_deleted', released_at = NOW()
+                 WHERE publication_id = $1 AND status = 'locked'
+                 RETURNING id, acceptance_id`,
+                [id]
+            );
+            await client.query(
+                `UPDATE publication_acceptances
+                 SET status = 'cancelled'
+                 WHERE publication_id = $1 AND status = 'pending_approval'`,
                 [id]
             );
 
@@ -2312,7 +2454,9 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 metadata: {
                     soft_delete: true,
                     escrow_released_count: releasedHoldRes.rowCount,
-                    escrow_released_ids: releasedHoldRes.rows.map(r => r.id)
+                    escrow_released_ids: releasedHoldRes.rows.map(r => r.id),
+                    buyer_reserves_released_count: releasedBuyerRes.rowCount,
+                    buyer_reserves_released_ids: releasedBuyerRes.rows.map(r => r.id)
                 }
             });
 

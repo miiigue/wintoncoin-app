@@ -25,7 +25,9 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
             CREATE TABLE publication_acceptances(id bigint primary key,publication_id bigint,acceptor_username text,
                 locked_reward_amount numeric(30,6) default 100,locked_unit text default 'BLUE',locked_at timestamptz default now(),
                 status text default 'approved',paid_recorded_at timestamptz);
-            CREATE TABLE chain_operations(kind text,payload jsonb,state text);
+            CREATE TABLE chain_operations(id uuid default gen_random_uuid(),kind text,payload jsonb,state text,
+                steps jsonb default '[]'::jsonb,updated_at timestamptz default now());
+            CREATE TABLE marketplace_payment_settlements(operation_id uuid primary key);
             CREATE TABLE web3_escrow_holds(author_id bigint,responsible_user_id bigint,amount_locked numeric,
                 publication_id bigint,status text);
             CREATE TABLE transactions(id serial primary key,user_id bigint,type text,description text,
@@ -37,6 +39,7 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
         await require('../migrations/142_sale_terms').up(pool);
         await require('../migrations/145_sale_approvals').up(pool);
         await require('../migrations/146_sale_agreement_history').up(pool);
+        await require('../migrations/150_buyer_purchase_reserves').up(pool);
         await rows("ALTER TABLE publications ADD COLUMN title TEXT DEFAULT 'Venta'");
         const buyer='0x'+'1'.repeat(40),seller='0x'+'2'.repeat(40),config={fingerprint:id('local')};
         const deadline=Math.floor(Date.now()/1000)+3600;
@@ -73,9 +76,17 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
         const reserve=()=>getActiveTermReserveUnits(pool,{walletAddress:buyer});
         await assert.rejects(store.freeze(1,2,policy(0)));
         await assert.rejects(store.freeze(1,1,policy(30)));
-        await rows("INSERT INTO chain_operations VALUES('marketplace',$1,'prepared')",[{acceptanceId:1}]);
+        await rows("INSERT INTO chain_operations(kind,payload,state) VALUES('marketplace',$1,'prepared')",[{acceptanceId:1}]);
         await assert.rejects(store.freeze(1,1,policy(0)));
         await rows("UPDATE chain_operations SET state='abandoned'");
+        // Verificar exclusión real de liquidaciones en marketplace_payment_settlements (CODEX-351)
+        const settledOp=(await rows(
+            "INSERT INTO chain_operations(kind,payload,state) VALUES('marketplace',$1,'pending') RETURNING id",
+            [{payerWallet:buyer,amount:'20.0',authorization:{amount:'20000000',feeBps:'500',blueAmount:'0',redAmount:'21000000',deadline}}]
+        ))[0];
+        await rows('INSERT INTO marketplace_payment_settlements(operation_id) VALUES($1)',[settledOp.id]);
+        const {getActiveBuyerReserveUnits}=require('../src/services/buyerCoverageService');
+        assert.equal(await getActiveBuyerReserveUnits(pool,{walletAddress:buyer}),0n);
         const outcomes=await Promise.allSettled([1,2].map(ref=>store.freeze(ref,1,policy(0))));
         assert.equal(outcomes.filter(o=>o.status==='fulfilled').length,1);
         const ref=outcomes.findIndex(o=>o.status==='fulfilled')+1;
@@ -137,7 +148,6 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
             relayer:()=>({address:operator}),sponsoredStep:async()=>({hash:id('test-delivery')})});
         let op,submissions=0;
         await rows('ALTER TABLE chain_operations ADD COLUMN request_key TEXT');
-        await rows('ALTER TABLE chain_operations ADD COLUMN steps JSONB');
         await assert.rejects(store.freeze(3,1,policy(30)));
         const second=await store.freeze(3,1,{...policy(30),deadline:deadline+1});
         await assert.rejects(store.withdraw(3,1,first.digest));
@@ -156,7 +166,7 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
         const failed=id('failed');
         await store.recordSubmitted(3,failed,second.digest);
         await assert.rejects(release(second.digest,'reverted'));
-        await rows("INSERT INTO chain_operations VALUES ('sale',$1,'failed',$2,$3)",
+        await rows("INSERT INTO chain_operations(kind,payload,state,request_key,steps) VALUES ('sale',$1,'failed',$2,$3)",
             [{digest:second.digest},'sale:'+config.chainId+':'+second.digest,JSON.stringify([{hash:failed}])]);
         await release(second.digest,'reverted');
         assert.equal((await rows("SELECT evidence->>'tx_hash' AS hash FROM sale_retirements WHERE reason='reverted'"))[0].hash,failed);

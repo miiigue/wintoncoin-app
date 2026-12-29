@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const source=fs.readFileSync(path.join(__dirname,'../src/pages/publication-detail.js'),'utf8');
-const recovery=source.slice(source.indexOf('    const recoveryKey='),source.indexOf('    let modalDismissed'));
+const recovery=require('./payment-progress-fixture.cjs')+source.slice(source.indexOf('    const recoveryKey='),source.indexOf('    let modalDismissed'));
 // Exercise the actual paid-state rendering branch against server eligibility.
 const paidBranch=source.slice(source.indexOf("                    case 'confirmed_paid':",source.indexOf('switch (userStatus)')),source.indexOf("                    case 'not_participating':",source.indexOf('switch (userStatus)'))).replace("case 'confirmed_paid':",'').replace(/break;\s*$/, '');
 const renderPaid=new Function('pub','escapeHtml',`let messageHTML='',acceptButtonHTML='';const verb='Comprar';${paidBranch}return {messageHTML,acceptButtonHTML};`);
@@ -64,8 +64,10 @@ assert.equal(renderPaid({is_sell_post:true,available_slots:3},x=>x).acceptButton
   await page.evaluate(()=>{operationRequest=()=>new Promise(r=>window.finishQuery=r);window.test.recoverPayment();});
   assert.equal(await page.locator('[data-sale-payment]:disabled').count(),2);
   assert.match(await page.locator('[data-sale-payment-status]').innerText(),/consultando/);
-  await page.evaluate(()=>window.finishQuery({...base,state:'pending'}));await enabled();
+  await page.evaluate(()=>window.finishQuery({...base,state:'pending',included:true,txHash:'0x'+'e'.repeat(64)}));await enabled();
   assert.equal(await stored(),uuid);
+  assert.match(await page.locator('[data-sale-payment-status]').innerText(),/La red incluyó el pago/);
+  assert.equal(await page.evaluate(()=>window.opens),1);
   await page.evaluate(()=>{operationRequest=async()=>({...base,state:'confirmed',settled:true,receipt:{reference:id,recipient:'seller',concept:'Prueba',amount:'2',total:'2'}});return window.test.recoverPayment(true);});
   assert.equal(await stored(),null);
   assert.equal(await page.evaluate(()=>window.opens),1);
@@ -91,6 +93,33 @@ assert.equal(renderPaid({is_sell_post:true,available_slots:3},x=>x).acceptButton
   assert.equal(await stored(),null);
   assert.deepEqual(await page.evaluate(()=>calls.map(x=>x.url)),['/complete','/publications/50/desist','/publications/50/desist']);
   assert.equal(await page.evaluate(()=>window.opens),1);
+  assert.deepEqual(errors,[]);
+  // A submitted term sale follows the same GET-only path without asking for a signature.
+  const build=await require('esbuild').build({
+    stdin:{resolveDir:path.resolve(__dirname,'..'),loader:'jsx',contents:`
+      import {mountSaleReviews} from './src/components/SaleReview.jsx';
+      window.saleReads=0;window.saleWrites=0;
+      window.unmountReviews=mountSaleReviews(document.body.appendChild(document.createElement('div')),'50');
+    `},
+    bundle:true,write:false,plugins:[{name:'sale-fixtures',setup(b){
+      b.onLoad({filter:/pinOperations\.js$/},()=>({contents:`
+        export async function operationRequest(path,body){
+          if(body)window.saleWrites++;
+          if(path.includes('?'))return {success:true,saleCheckoutEnabled:true,saleReviewIds:['3']};
+          const n=++window.saleReads;
+          return {success:true,role:'buyer',publicationId:'50',acceptanceId:'3',txHash:'0x'+'f'.repeat(64),
+            state:n<3?'submitted':'confirmed',included:n===2,receipt:n===3?{}:null};
+        }
+      `}));
+      b.onLoad({filter:/recoverableAccount\.js$/},()=>({contents:'export function accountRequest(){throw Error()} export function signSale(){throw Error()}'}));
+      b.onLoad({filter:/saleConsent\.js$/},()=>({contents:'export function verifySale(){throw Error()}'}));
+      b.onLoad({filter:/\.css$/},()=>({contents:'',loader:'js'}));
+    }}]
+  });
+  await page.addScriptTag({content:build.outputFiles[0].text});
+  await page.getByText('La red incluyó el pago.',{exact:false}).waitFor({timeout:6000});
+  await page.getByText('Pago confirmado. Referencia',{exact:false}).waitFor({timeout:6000});
+  assert.deepEqual(await page.evaluate(()=>[window.saleReads,window.saleWrites]),[3,0]);
   assert.deepEqual(errors,[]);
   console.log('PASS: sale DOM, duplicate buttons, one preparation, 409, pending cancellation, receipt and single rating. Synthetic network only.');
  }finally{await browser.close();}

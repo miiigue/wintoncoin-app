@@ -111,9 +111,24 @@ async function releaseOrphanedEscrows(pool) {
             console.log(`[ESCROW CLEANUP] ✅ Liberados ${releasedCount} escrows huérfanos: ${orphanedResult.rows.map(r => `#${r.id} (pub:${r.publication_id}, ${r.amount_locked} BLUE)`).join(', ')}`);
         }
 
+        const releasedBuyerReserves = await require('./buyerCoverageService').releaseOrphanedBuyerReserves(client);
+        for (const row of releasedBuyerReserves) {
+            await logAuditEvent(client, null, {
+                eventType: 'buyer_reserve.auto_released',
+                actorUsername: 'SYSTEM_CRON',
+                publicationId: row.publication_id,
+                metadata: {
+                    reserve_id: row.id,
+                    acceptance_id: row.acceptance_id,
+                    buyer_user_id: row.buyer_user_id,
+                    amount_units: String(row.amount_units),
+                    reason: 'acceptance_closed_or_expired'
+                }
+            });
+        }
         await client.query('COMMIT');
 
-        return { released: releasedCount, errors: 0 };
+        return { released: releasedCount + releasedBuyerReserves.length, errors: 0 };
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('[ESCROW CLEANUP] ❌ Error en liberación de escrows:', error.message);
