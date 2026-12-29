@@ -216,12 +216,23 @@ document.addEventListener('DOMContentLoaded', () => {
     function updatePendingPaymentUI(){
         if(typeof document==='undefined')return;
         const id=sessionStorage.getItem(recoveryKey);
+        const activeRecipient=(sessionStorage.getItem(recipientKey)||'').trim().toLowerCase();
         document.querySelectorAll('button[data-action="confirm-payment"], button[data-sale-payment]').forEach(button=>{
-            button.disabled=recoveringPayment||preparingPayment||cancellingPurchase;
-            button.setAttribute('aria-busy',String(button.disabled));
-            button.textContent=recoveringPayment?'Consultando pago…':preparingPayment?'Preparando pago…':id?'Consultar pago pendiente':button.hasAttribute('data-sale-payment')?'Ya recibí mi compra · Revisar pago':'Confirmar Pago';
-            button.title=id?'Hay un pago anterior pendiente. Consulta su estado antes de iniciar otro.':'';
-            button.classList.toggle('confirming-state',Boolean(id));
+            const buttonUser=(button.dataset.user||button.dataset.username||'').trim().toLowerCase();
+            const isOtherParticipant=Boolean(id&&activeRecipient&&buttonUser&&buttonUser!==activeRecipient);
+            button.disabled=recoveringPayment||preparingPayment||cancellingPurchase||isOtherParticipant;
+            button.setAttribute('aria-busy',String(Boolean((recoveringPayment||preparingPayment||cancellingPurchase)&&!isOtherParticipant)));
+            button.textContent=isOtherParticipant
+                ?'Espera el otro pago'
+                :recoveringPayment?'Consultando pago…'
+                :preparingPayment?'Preparando pago…'
+                :id?'Consultar pago pendiente'
+                :button.hasAttribute('data-sale-payment')?'Ya recibí mi compra · Revisar pago'
+                :'Confirmar Pago';
+            button.title=isOtherParticipant
+                ?'Hay un pago en curso para otro participante. Espera a que finalice antes de continuar.'
+                :id?'Hay un pago anterior pendiente. Consulta su estado antes de iniciar otro.':'';
+            button.classList.toggle('confirming-state',Boolean(id&&!isOtherParticipant));
         });
         document.querySelectorAll('[data-sale-payment-status]').forEach(note=>{
             note.textContent=cancellingPurchase?'Comprobando si la compra se puede cancelar…':recoveringPayment?'Estamos consultando tu pago. No necesitas volver a autorizarlo.':preparingPayment?'Estamos preparando el resumen para que revises el importe antes de autorizar.':id?(recoveryNotice||'Tu compra tiene un pago pendiente. Consulta su estado antes de volver a autorizar.'):'Tu compra está aprobada. Cuando recibas el producto o servicio, revisa el pago y autorízalo con tu dispositivo.';
