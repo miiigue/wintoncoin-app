@@ -28,6 +28,7 @@ const {enqueueAccountOperationNotifications}=require('./accountOperationNotifica
 const {ensureIdentity}=require('./accountIdentity');
 const policy=require('./safeAccountPolicy');
 const signing=require('./safeExecution');
+const {isDemoActivation,recoverySteps}=require('./activationRecoveryPlan');
 const deployment=require('./marketplaceDeployment');
 const legacyMigration=require('./legacyWalletMigration');
 const migrationExecution=require('./legacyMigrationExecution');
@@ -60,14 +61,15 @@ class RecoverableAccounts {
         const user=(await this.pool.query('SELECT web3_wallet_address,account_status FROM users WHERE id=$1',[userId])).rows[0];
         if(!user||user.account_status!=='active')throw error('Tu cuenta no está habilitada. Contacta con soporte.',403);
         if(user.web3_wallet_address)await this.assertOrMigrateLegacyAddress(userId,user);
-        await require('./accountActivationReadiness').check({pool:this.pool,rpc:this.rpc,config:this.config,userId});
+        await require('./accountActivationReadiness').check({pool:this.pool,rpc:this.rpc,config:this.config,userId,env:this.env});
         return {success:true,ready:true,replacingLegacy:Boolean(user.web3_wallet_address&&!context.account),checkedAt:new Date().toISOString(),alreadyActive:context.account?.state==='active'};
     }
     async status(userId) {
         const result=await this.pool.query(`SELECT a.* FROM smart_accounts a JOIN account_identities i ON i.id=a.identity_id WHERE i.user_id=$1 AND a.chain_id=$2`,[userId,String(this.config.chainId)]);
         const a=result.rows[0];
         const activation=a&&a.state!=='active'?(await this.pool.query("SELECT id FROM chain_operations WHERE user_id=$1 AND kind='accountActivation' AND payload->>'account'=$2 ORDER BY created_at DESC LIMIT 1",[userId,a.address])).rows[0]:null;
-        return {success:true,userId,activationId:activation?.id,account:a?{address:a.address,state:a.state,passkey:a.passkey,backupConfirmed:Boolean(a.backup_confirmed_at)}:null,
+        return {success:true,userId,activationId:activation?.id,account:a?{address:a.address,state:a.state,passkey:a.passkey,backupConfirmed:Boolean(a.backup_confirmed_at),
+                ...(a.state==='prepared' && isDemoActivation(this.config,this.env)?{recoveryAddress:a.recovery_address}:{})}:null,
             configuration:{...this.config,assistedRecoveryEnabled:false,assistedRecoveryFee:null,
                 ...(String(this.config.chainId)==='11155420' && require('./saleOffer').checkout()?.contracts.SaleTermsV61 ?
                     {saleContract:require('./saleOffer').checkout().contracts.SaleTermsV61}:{})}};
@@ -139,8 +141,7 @@ class RecoverableAccounts {
             const plan=[
                 {to:pc.passkeyFactory.address,data:new Interface(passkeyAbi).encodeFunctionData('createSigner',[coordinates.x,coordinates.y,verifier]),value:'0',label:'Registrar dispositivo'},
                 {to:pc.factory.address,data:new Interface(factoryAbi).encodeFunctionData('createProxyWithNonce',[pc.singleton.address,initializer,nonce]),value:'0',label:'Crear cuenta permanente'},
-                {to:address,data:new Interface(policy.abi).encodeFunctionData('enableModule',[pc.recoveryModule.address]),value:'0',label:'Activar recuperación',userSignature:true},
-                {to:pc.recoveryModule.address,data:new Interface(policy.recoveryAbi).encodeFunctionData('addGuardianWithThreshold',[recoveryAddress,1]),value:'0',label:'Registrar respaldo',userSignature:true}
+                ...recoverySteps(this.config,address,recoveryAddress,this.env)
             ];
             await client.query(`INSERT INTO chain_operations(id,user_id,request_key,chain_id,sender,resource_key,kind,payload,projection,state)
               VALUES($1,$2,$3,$4,$5,$6,'accountActivation',$7,'{}','prepared')`,[id,userId,'account:'+id,String(this.config.chainId),signing.relayer().address.toLowerCase(),'account:'+address.toLowerCase(),JSON.stringify({plan,planLength:plan.length,account:address.toLowerCase(),manifestHash:this.config.hash,legacyPlan,legacyAddress:c.payload.legacyAddress||null})]);
@@ -182,7 +183,7 @@ class RecoverableAccounts {
         const next=row.payload.plan[row.steps.length];
         const needsSignature=row.state==='prepared' && next?.userSignature===true;
         return {...result,next:next?.label,requiresSignature:needsSignature,
-            authorization:needsSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false}):null,
+            authorization:needsSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false,env:this.env}):null,
             ...(!needsSignature && ['prepared','pending'].includes(row.state)?require('./activationFollow').hint(id):{})};
     }
     async activationStatus(userId,id) {
@@ -306,7 +307,7 @@ class RecoverableAccounts {
             ...(autoStepWarning?{deferred:true,deferredCode:autoStepCode,retryAfterMs:5000,message:autoStepWarning}:{}),
             requiresSignature:needsUserSignature,
             next:next?.label,
-            authorization:needsUserSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false}):null
+            authorization:needsUserSignature?await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false,env:this.env}):null
         };
     }
     async activate(userId,id,{signature,hash}={},fromUser=false) {
@@ -330,7 +331,7 @@ class RecoverableAccounts {
                 throw error('Paso de activación no permitido.',409);
             let call=next;
             if(next.userSignature) {
-                const q=await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false});
+                const q=await signing.quote(this.pool,this.rpc,this.config,userId,next,{active:false,env:this.env});
                 if(q.hash!==hash)throw error('La autorización cambió. Confirma de nuevo.');
                 call=await signing.build(this.rpc,this.config,q,signature);
             }

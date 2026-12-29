@@ -1,6 +1,6 @@
 import {signPasskeyHash} from './passkeyAuthorization.js';
 
-import {HDNodeWallet,Contract,JsonRpcProvider,TypedDataEncoder} from 'ethers';
+import {Interface,ZeroAddress,getAddress,HDNodeWallet,Contract,JsonRpcProvider,TypedDataEncoder} from 'ethers';
 import {getApiUrl} from './config.js';
 
 export async function accountRequest(path,body) {
@@ -72,13 +72,37 @@ async function sdkFor(account,configuration) {
   for(const [key,name] of [['multiSend','multiSendAddress'],['multiSendCallOnly','multiSendCallOnlyAddress'],['passkeySharedSigner','safeWebAuthnSharedSignerAddress']])if(contracts[key])network[name]=contracts[key].address;
   return Safe.init({provider:configuration.publicRpcUrl,safeAddress:account.address,contractNetworks:{[configuration.chainId]:network},signer:{...account.passkey,getFn}});
 }
-export async function signAccountTransaction(authorization,context) {
+// Rebuild both calls from the pending wallet, never sign an arbitrary delegatecall.
+function activationCalls(t,{account,configuration}) {
+  const invalid=()=>{throw new Error('La activación no coincide con tu respaldo. Vuelve a consultar tu billetera.');};
+  const {multiSendCallOnly,recoveryModule}=configuration.contracts;
+  if(import.meta.env?.MODE!=='demo'||String(configuration.chainId)!=='11155420'||
+     account.state==='active'||!account.backupConfirmed||!account.recoveryAddress||
+     !multiSendCallOnly?.address||!recoveryModule?.address||
+     getAddress(t.to)!==getAddress(multiSendCallOnly.address)||getAddress(t.to)===ZeroAddress||
+     [t.value,t.safeTxGas,t.baseGas,t.gasPrice].some(v=>v!=='0')||
+     t.gasToken!==ZeroAddress||t.refundReceiver!==ZeroAddress||t.nonce!=='0')invalid();
+  const moduleAddress=getAddress(recoveryModule.address),guardian=getAddress(account.recoveryAddress);
+  if(moduleAddress===ZeroAddress||guardian===ZeroAddress)invalid();
+  const abi=new Interface(['function enableModule(address)','function addGuardianWithThreshold(address,uint256)']);
+  return [
+    {to:getAddress(account.address),value:'0',operation:0,data:abi.encodeFunctionData('enableModule',[moduleAddress])},
+    {to:moduleAddress,value:'0',operation:0,data:abi.encodeFunctionData('addGuardianWithThreshold',[guardian,1])}
+  ];
+}
+
+export async function signAccountTransaction(authorization,context,{activation=false}={}) {
   const data=context||await accountRequest('/status');
   if(!data.account||data.account.address.toLowerCase()!==authorization.account.toLowerCase()||String(data.configuration.chainId)!==String(authorization.chainId)||data.configuration.hash!==authorization.manifestHash)
     throw new Error('La cuenta o la red cambió. Vuelve a revisar la operación.');
-  const sdk=await sdkFor(data.account,data.configuration);
   const t=authorization.transaction;
-  const transaction=await sdk.createTransaction({transactions:[{to:t.to,value:t.value,data:t.data,operation:0}],options:{...t,nonce:Number(t.nonce)}});
+  const grouped=activation&&t.operation===1;
+  if(!grouped&&t.operation!==0)throw new Error('Tipo de operación no autorizado.');
+  const transactions=grouped?activationCalls(t,data):[{to:t.to,value:t.value,data:t.data,operation:0}];
+  const sdk=await sdkFor(data.account,data.configuration);
+  const transaction=await sdk.createTransaction({transactions,onlyCalls:true,options:{...t,nonce:Number(t.nonce)}});
+  if(grouped&&(transaction.data.operation!==1||getAddress(transaction.data.to)!==getAddress(t.to)||
+     transaction.data.data.toLowerCase()!==t.data.toLowerCase()))throw new Error('La activación no coincide con las acciones autorizadas.');
   if(await sdk.getTransactionHash(transaction)!==authorization.hash)throw new Error('La operación recibida no coincide con la que se va a firmar.');
   transaction.addSignature(await signPasskeyHash(sdk,authorization.hash));
   return {hash:authorization.hash,signature:transaction.encodedSignatures()};

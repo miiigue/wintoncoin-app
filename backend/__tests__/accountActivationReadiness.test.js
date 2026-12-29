@@ -17,6 +17,21 @@ test('no inicia con red equivocada',async()=>{const f=fixture();f.config.chainId
 test('no oculta fallo de contratos',async()=>{const f=fixture();policy.validateInfrastructure.mockRejectedValue(Error('contract mismatch'));await expect(check(f)).rejects.toThrow('contract mismatch');});
 test('no inicia sin presupuesto',async()=>{const f=fixture();f.settings.gas_sponsor_enabled='false';await expect(check(f)).rejects.toThrow('presupuesto');});
 test('reserva potencial contempla cuatro pasos',async()=>{const f=fixture();f.used.total='70';await expect(check(f)).rejects.toThrow('presupuesto');});
+test('Demo agrupa el respaldo: exige tres pasos, sin reducir el margen de cada paso',async()=>{
+ const f=fixture();
+ Object.assign(f.env,{IS_DEMO_ENV:'true',WINTON_ENVIRONMENT_ID:'demo'});
+ const market=require('../src/services/marketplaceDeployment');
+ jest.spyOn(market,'configuration').mockReturnValue(f.config);
+ jest.spyOn(market,'validate').mockResolvedValue({});
+ f.used.total='70';
+ f.rpc.getBalance.mockResolvedValue(30n);
+ await expect(check(f)).resolves.toBe(true);
+ f.used.total='71';
+ await expect(check(f)).rejects.toThrow('presupuesto');
+ f.used.total='70';
+ f.rpc.getBalance.mockResolvedValue(29n);
+ await expect(check(f)).rejects.toThrow('fondos');
+});
 test('no inicia con cuota agotada',async()=>{const f=fixture();f.used.user_count=3;await expect(check(f)).rejects.toThrow('presupuesto');});
 test('no inicia sin fondos del ejecutor',async()=>{const f=fixture();f.rpc.getBalance.mockResolvedValue(0n);await expect(check(f)).rejects.toThrow('fondos');});
 test('no inicia sin protección de identidad',async()=>{const f=fixture();f.env.IDENTITY_DOCUMENT_HMAC_KEY='';await expect(check(f)).rejects.toThrow('identidad');});

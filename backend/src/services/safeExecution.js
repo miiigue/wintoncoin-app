@@ -1,6 +1,7 @@
 'use strict';
 const {Contract,Wallet}=require('ethers');
 const policy=require('./safeAccountPolicy');
+const {isDemoActivation,validateRecoveryStep}=require('./activationRecoveryPlan');
 const {locked,error}=require('./chainOperationStore');
 const {signStep}=require('./chainSigning');
 async function account(pool,userId,chainId,{active=true}={}) {
@@ -14,11 +15,18 @@ function relayer(env=process.env) {
     if(!env.RELAYER_PRIVATE_KEY)throw error('No está configurado el envío patrocinado.',503);
     return new Wallet(env.RELAYER_PRIVATE_KEY);
 }
-async function quote(pool,rpc,config,userId,call,{active=true}={}) {
+async function quote(pool,rpc,config,userId,call,{active=true,env=process.env}={}) {
     const a=await account(pool,userId,config.chainId,{active});
     if(a.manifest_hash!==config.hash)throw error('La configuración de la cuenta requiere revisión.');
+    // Keep ordinary Safe operations CALL-only. Only a canonical new Demo
+    // recovery plan may use the pinned MultiSendCallOnly delegatecall.
+    const operation=!active && (isDemoActivation(config,env) || call.operation===1)
+        ? validateRecoveryStep(config,a,call,env) : 0;
     const safe=await policy.validateAccount(rpc,config,a,{allowUnconfiguredRecovery:!active});
     const tx=policy.transaction(call,await safe.nonce());
+    if(operation===1 && (tx.nonce!=='0'||a.state!=='prepared'||!a.backup_confirmed_at))
+        throw error('La activación ya cambió. Consulta el estado de tu billetera.',409);
+    tx.operation=operation;
     return {account:a.address,transaction:tx,hash:await safe.getTransactionHash(...policy.args(tx),tx.nonce),chainId:String(config.chainId),manifestHash:config.hash};
 }
 async function build(rpc,config,authorization,signature,executor=relayer()) {

@@ -63,7 +63,7 @@ describe('Integración real: Safe 1.4.1 y contratos Winton',function(){
   await expect(f.safe.execTransaction(tx.to,0,data,0,0,0,0,ethers.ZeroAddress,ethers.ZeroAddress,sig)).revertedWith('GS013');
   expect(await f.safe.nonce()).eq(0);expect(await f.red.balanceOf(f.account)).eq(0);
  });
- async function recoveryFixture(){
+ async function recoveryFixture(configure=true){
   const f=await safeFixture(),a=require('./vendor/safe-recovery-0.1.0/SocialRecoveryModule.json');
   const recovery=await new ethers.ContractFactory(a.abi,a.bytecode,f.relayer).deploy(86400);
   const guardian=ethers.Wallet.createRandom(),replacement=ethers.Wallet.createRandom();
@@ -73,6 +73,7 @@ describe('Integración real: Safe 1.4.1 y contratos Winton',function(){
    const sig=await f.owner.signTypedData({chainId:1337,verifyingContract:f.account},types,tx);
    return f.safe.execTransaction(to,0,data,0,0,0,0,ethers.ZeroAddress,ethers.ZeroAddress,sig);
   }
+  if(!configure)return {...f,recovery,guardian,exec};
   await exec(f.account,f.safe.interface.encodeFunctionData('enableModule',[recovery.target]));
   await exec(recovery.target,recovery.interface.encodeFunctionData('addGuardianWithThreshold',[guardian.address,1]));
   const digest=await recovery.getRecoveryHash(f.account,[replacement.address],1,await recovery.nonce(f.account));
@@ -128,8 +129,7 @@ describe('Integración real: Safe 1.4.1 y contratos Winton',function(){
   expect(quote.transaction.to).eq(f.recovery.target);
   expect(quote.transaction.data).eq(f.recovery.interface.encodeFunctionData('cancelRecovery',[]));
  });
- it('el SDK firma con P-256 local; el servidor recibe solo la autorización',async()=>{
-  const f=await loadFixture(recoveryFixture);
+ async function passkeySdk(f){
   const crypto=require('crypto');
   const {privateKey,publicKey}=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'}),jwk=publicKey.export({format:'jwk'});
   async function deploy(name){const a=require('./vendor/safe-passkey-0.2.0/'+name+'.json');return (await new ethers.ContractFactory(a.abi,a.bytecode,f.relayer).deploy()).waitForDeployment();}
@@ -138,8 +138,9 @@ describe('Integración real: Safe 1.4.1 y contratos Winton',function(){
   const signer=await factory.getSigner(coordinates.x,coordinates.y,verifier.target);
   await factory.createSigner(coordinates.x,coordinates.y,verifier.target);
   await f.exec(f.account,f.safe.interface.encodeFunctionData('swapOwner',['0x0000000000000000000000000000000000000001',f.owner.address,signer]));
-  let verificationFlags=5;
+  let verificationFlags=5,prompts=0;
   const getFn=async({publicKey:options})=>{
+   prompts++;
    const clientDataJSON=Buffer.from(JSON.stringify({type:'webauthn.get',challenge:Buffer.from(options.challenge).toString('base64url'),origin:'https://example.test',crossOrigin:false}));
    const authenticatorData=Buffer.concat([crypto.createHash('sha256').update('example.test').digest(),Buffer.from([verificationFlags,0,0,0,1])]);
    const signature=crypto.sign('sha256',Buffer.concat([authenticatorData,crypto.createHash('sha256').update(clientDataJSON).digest()]),privateKey);
@@ -153,13 +154,60 @@ describe('Integración real: Safe 1.4.1 y contratos Winton',function(){
   const sdk=await Safe.init({provider:require('hardhat').network.provider,safeAddress:f.account,
    contractNetworks:{1337:{multiSendAddress:multi.target,multiSendCallOnlyAddress:callOnly.target,safeWebAuthnSignerFactoryAddress:factory.target,safeWebAuthnSharedSignerAddress:shared.target}},
    signer:{rawId:'11'.repeat(32),coordinates,verifierAddress:verifier.target,getFn}});
+  return {sdk,signPasskeyHash,callOnly,prompts:()=>prompts,setFlags:v=>{verificationFlags=v;}};
+ }
+ it('Demo: una sola firma del dispositivo configura recuperación y respaldo de forma atómica',async()=>{
+  const f=await recoveryFixture(false);
+  const {sdk,signPasskeyHash,callOnly,prompts}=await passkeySdk(f);
+  const {encodeRecoveryBatch}=require('../../backend/src/services/activationRecoveryPlan');
+  const policy=require('../../backend/src/services/safeAccountPolicy');
+  const config={contracts:{multiSendCallOnly:{address:callOnly.target},recoveryModule:{address:f.recovery.target}}};
+  const nonce=await f.safe.nonce();
+  const calls=[
+   {to:f.account,value:'0',data:f.safe.interface.encodeFunctionData('enableModule',[f.recovery.target]),operation:0},
+   {to:f.recovery.target,value:'0',data:f.recovery.interface.encodeFunctionData('addGuardianWithThreshold',[f.guardian.address,1]),operation:0}
+  ];
+  const batch=encodeRecoveryBatch(config,f.account,f.guardian.address);
+  const tx=await sdk.createTransaction({transactions:calls,onlyCalls:true,options:{nonce:Number(nonce),safeTxGas:'0',gasPrice:'0'}});
+  expect(tx.data.to.toLowerCase()).eq(batch.to.toLowerCase());
+  expect(tx.data.operation).eq(1);
+  expect(tx.data.data).eq(batch.data);
+  const before=prompts();
+  tx.addSignature(await signPasskeyHash(sdk,await sdk.getTransactionHash(tx)));
+  expect(prompts()-before).eq(1);
+  const signed=policy.execution(f.account,tx.data,tx.encodedSignatures());
+  await (await f.relayer.sendTransaction(signed)).wait();
+  expect(await f.safe.nonce()).eq(nonce+1n);
+  expect(await f.safe.isModuleEnabled(f.recovery.target)).eq(true);
+  expect(await f.recovery.getGuardians(f.account)).deep.eq([f.guardian.address]);
+  expect(await f.recovery.threshold(f.account)).eq(1n);
+  await expect(f.relayer.sendTransaction(signed)).to.be.reverted;
+ });
+ it('Demo: si falla la segunda llamada se revierte también la primera',async()=>{
+  const f=await recoveryFixture(false);
+  const {sdk,signPasskeyHash}=await passkeySdk(f);
+  const nonce=await f.safe.nonce();
+  const tx=await sdk.createTransaction({transactions:[
+   {to:f.account,value:'0',data:f.safe.interface.encodeFunctionData('enableModule',[f.recovery.target]),operation:0},
+   {to:f.recovery.target,value:'0',data:f.recovery.interface.encodeFunctionData('addGuardianWithThreshold',[f.guardian.address,2]),operation:0}
+  ],onlyCalls:true,options:{nonce:Number(nonce),safeTxGas:'0',gasPrice:'0'}});
+  tx.addSignature(await signPasskeyHash(sdk,await sdk.getTransactionHash(tx)));
+  const policy=require('../../backend/src/services/safeAccountPolicy');
+  await expect(f.relayer.sendTransaction(policy.execution(f.account,tx.data,tx.encodedSignatures()))).to.be.revertedWith('GS013');
+  expect(await f.safe.nonce()).eq(nonce);
+  expect(await f.safe.isModuleEnabled(f.recovery.target)).eq(false);
+  expect(await f.recovery.getGuardians(f.account)).deep.eq([]);
+ });
+ it('el SDK firma con P-256 local; el servidor recibe solo la autorización',async()=>{
+  const f=await loadFixture(recoveryFixture);
+  const {sdk,signPasskeyHash,setFlags}=await passkeySdk(f);
   const domain={name:'WintonCore',version:'5',chainId:1337,verifyingContract:f.core.target};
   const types={MixedPayment:['payer:address','payee:address','amount:uint256','feeBps:uint256','blueAmount:uint256','redAmount:uint256','duration:uint256','nonce:uint256','deadline:uint256','agreementHash:bytes32','payerStateHash:bytes32'].map(x=>{const [name,type]=x.split(':');return {name,type};})};
-  verificationFlags=1;
+  setFlags(1);
   const withoutVerification=sdk.createMessage({domain,types,primaryType:'MixedPayment',message:f.auth});
   withoutVerification.addSignature(await signPasskeyHash(sdk,await sdk.getSafeMessageHash(ethers.TypedDataEncoder.hash(domain,types,f.auth))));
   await expect(f.core.processAuthorizedMixedPayment(f.auth,withoutVerification.encodedSignatures())).to.be.reverted;
-  verificationFlags=5;
+  setFlags(5);
   const message=sdk.createMessage({domain,types,primaryType:'MixedPayment',message:f.auth});
   message.addSignature(await signPasskeyHash(sdk,await sdk.getSafeMessageHash(ethers.TypedDataEncoder.hash(domain,types,f.auth))));
   await f.core.processAuthorizedMixedPayment(f.auth,message.encodedSignatures());
