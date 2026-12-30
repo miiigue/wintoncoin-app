@@ -722,43 +722,164 @@ const UserController = {
 
     // ------------------------------------------------------------------------
     // Crear una calificación para otro usuario (Mapeado de /rate)
+    // Endurecimiento CODEX-359:
+    //  - Zero-Trust: el rater se resuelve exclusivamente desde req.user (JWT).
+    //  - Valida operación confirmada, liquidada y calificable (sin límite de página).
+    //  - Bloqueo advisory por par + FOR UPDATE en ratee para recálculo exacto concurrente.
     // ------------------------------------------------------------------------
     createRating: async (req, res) => {
-        const { publication_id, rater_username, ratee_username, rating, comment } = req.body;
-        if (!publication_id || !rater_username || !ratee_username || !rating) {
+        const authUserId = Number(req.user?.userId ?? req.user?.id);
+        if (!Number.isSafeInteger(authUserId) || authUserId <= 0) {
+            return res.status(401).json({ message: 'No autenticado.' });
+        }
+
+        const { publication_id, rater_username, ratee_username, rating, comment } = req.body || {};
+        if (!publication_id || !ratee_username || rating === undefined || rating === null || rating === '') {
             return res.status(400).json({ message: 'Faltan datos requeridos para la calificación.' });
         }
 
+        // 1. Validar publication_id como entero positivo seguro (evita overflow / inyección).
+        const publicationIdRaw = String(publication_id).trim();
+        if (!/^[1-9][0-9]{0,8}$/.test(publicationIdRaw)) {
+            return res.status(400).json({ message: 'Publicación inválida.' });
+        }
+        const publicationId = Number(publicationIdRaw);
+
+        // 2. Validar username de destinatario.
+        const rateeInput = typeof ratee_username === 'string' ? ratee_username.trim() : '';
+        if (!rateeInput) {
+            return res.status(400).json({ message: 'Usuarios inválidos para la calificación.' });
+        }
+
+        // 3. Validar rating como entero estricto entre 1 y 5.
+        const score = typeof rating === 'number'
+            ? rating
+            : (typeof rating === 'string' && /^[1-5]$/.test(rating.trim()) ? Number(rating.trim()) : NaN);
+        if (!Number.isInteger(score) || score < 1 || score > 5) {
+            return res.status(400).json({ message: 'La calificación debe ser un número entero entre 1 y 5.' });
+        }
+
+        // 4. Validar comment opcional: si se envía, debe ser texto <= 500 caracteres.
+        let cleanComment = null;
+        if (comment !== undefined && comment !== null) {
+            if (typeof comment !== 'string') {
+                return res.status(400).json({ message: 'El comentario debe ser texto válido.' });
+            }
+            const trimmed = comment.trim();
+            if (trimmed.length > 500) {
+                return res.status(400).json({ message: 'El comentario no puede superar los 500 caracteres.' });
+            }
+            cleanComment = trimmed.length > 0 ? trimmed : null;
+        }
+
+        const { hasEligibleSettledOperation } = require('../services/pendingRatingsService');
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
 
+            // 5. Resolver identidades canónicas desde BD (rater por JWT userId, ratee case-insensitive).
+            const [raterRes, rateeRes] = await Promise.all([
+                client.query('SELECT id, username FROM users WHERE id = $1 LIMIT 1', [authUserId]),
+                client.query('SELECT id, username FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1', [rateeInput]),
+            ]);
+
+            if (!raterRes.rows?.length) {
+                await client.query('ROLLBACK');
+                return res.status(401).json({ message: 'Cuenta no encontrada.' });
+            }
+            const rater = raterRes.rows[0];
+
+            // Si el cliente envió rater_username explícitamente, debe coincidir con la identidad autenticada.
+            if (typeof rater_username === 'string' && rater_username.trim() &&
+                rater_username.trim().toLowerCase() !== rater.username.toLowerCase()) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ message: 'No puedes calificar en nombre de otro usuario.' });
+            }
+
+            if (!rateeRes.rows?.length) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ message: 'Usuario a calificar no encontrado.' });
+            }
+            const ratee = rateeRes.rows[0];
+
+            if (rater.id === ratee.id) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ message: 'No puedes calificarte a ti mismo.' });
+            }
+
+            // 6. Bloqueo advisory por par (publicación, rater.id, ratee.id) para evitar duplicados concurrentes.
+            const duplicateLockKey = `rating:${publicationId}:${rater.id}:${ratee.id}`;
+            await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [duplicateLockKey]);
+
+            // 7. Validar operación confirmada, liquidada y calificable usando el helper canónico (sin límite de página).
+            const eligible = await hasEligibleSettledOperation(client, {
+                publicationId,
+                raterUserId: rater.id,
+                rateeUserId: ratee.id,
+            });
+            if (!eligible) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({
+                    message: 'No tienes un pago confirmado pendiente de calificar con este usuario en esta publicación.',
+                });
+            }
+
+            // 8. Verificar duplicado existente (case-insensitive) dentro de la transacción protegida.
+            const existingRating = await client.query(
+                `SELECT 1
+                 FROM ratings
+                 WHERE publication_id = $1
+                   AND LOWER(rater_username) = LOWER($2)
+                   AND LOWER(ratee_username) = LOWER($3)
+                 LIMIT 1`,
+                [publicationId, rater.username, ratee.username]
+            );
+            if (existingRating.rowCount > 0) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({
+                    success: false,
+                    code: 'RATING_ALREADY_SUBMITTED',
+                    message: 'Ya calificaste esta operación.',
+                });
+            }
+
+            // 9. Insertar usando los username canónicos resueltos de BD.
             const insertRatingQuery = `
                 INSERT INTO ratings (publication_id, rater_username, ratee_username, rating, comment)
                 VALUES ($1, $2, $3, $4, $5)
             `;
-            await client.query(insertRatingQuery, [publication_id, rater_username, ratee_username, rating, comment || null]);
+            await client.query(insertRatingQuery, [publicationId, rater.username, ratee.username, score, cleanComment]);
+
+            // 10. Bloquear la fila del destinatario (ratee) antes de recalcular COUNT/AVG para evitar lost updates concurrentes.
+            await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [ratee.id]);
 
             const updateUserRatingQuery = `
                 UPDATE users u
-                SET 
+                SET
                     ratings_count = r.total_ratings,
                     average_rating = r.avg_rating
                 FROM (
-                    SELECT 
-                        ratee_username, COUNT(*) AS total_ratings, AVG(rating) AS avg_rating
-                    FROM ratings WHERE ratee_username = $1 GROUP BY ratee_username
+                    SELECT
+                        COUNT(*) AS total_ratings,
+                        AVG(rating) AS avg_rating
+                    FROM ratings
+                    WHERE LOWER(ratee_username) = LOWER($2)
                 ) r
-                WHERE u.username = $1;
+                WHERE u.id = $1;
             `;
-            await client.query(updateUserRatingQuery, [ratee_username]);
+            await client.query(updateUserRatingQuery, [ratee.id, ratee.username]);
 
             await client.query('COMMIT');
-            res.status(201).json({ message: `¡Gracias! Tu calificación para ${ratee_username} ha sido guardada.` });
+            return res.status(201).json({
+                success: true,
+                rated: true,
+                code: 'RATING_SAVED',
+                message: '¡Calificación enviada con éxito!',
+            });
         } catch (error) {
             await client.query('ROLLBACK');
             console.error('Error al guardar la calificación:', error.message);
-            res.status(500).json({ message: 'Error interno al guardar la calificación.' });
+            return res.status(500).json({ message: 'Error interno al guardar la calificación.' });
         } finally {
             client.release();
         }

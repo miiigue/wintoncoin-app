@@ -1,4 +1,5 @@
 import IncomingPayments from '../components/IncomingPayments.jsx';
+import PendingRatingModal from '../components/PendingRatingModal.jsx';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import DashboardHeader from '../components/dashboard/DashboardHeader';
@@ -480,6 +481,7 @@ export default function Dashboard() {
   return (
     <div className="dashboard-main-content">
       <IncomingPayments onChange={fetchUserBalances} />
+      <PendingRatingModal onRated={fetchUserBalances} />
       {loginNotice && (
         <div
           role="status"

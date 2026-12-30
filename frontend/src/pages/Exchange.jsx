@@ -15,6 +15,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { web3OnChainService, CONTRACT_ADDRESSES } from '../modules/web3OnChainService.js';
 import styles from './Exchange.module.css';
 import { displayAmount } from '../modules/financialUnits.js';
+import PendingRatingModal from '../components/PendingRatingModal.jsx';
 
 // Helper canónico para mostrar siempre 4 decimales en interfaces financieras
 const fmt = displayAmount;
@@ -309,6 +310,7 @@ export default function Exchange() {
   return (
     <div className={styles.exchangeContainer}>
       <div className={styles.innerWrapper}>
+        <PendingRatingModal onRated={syncData} />
         {/* CABECERA SUPERIOR */}
         <div className={styles.exchangeHeader}>
           <Link to="/wallet.html" className={styles.backBtn}>

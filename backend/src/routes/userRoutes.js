@@ -7,10 +7,19 @@ const UserController = require('../controllers/userController');
 // Importamos el middleware de seguridad OFICIAL
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { requireAcceptedLegalByUsernameField } = require('../middleware/legalAcceptanceMiddleware');
-const { rateLimit } = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 // Additional request throttling; the persistent per-user PIN lock lives in walletService.
 const pinLimiter = rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:true,legacyHeaders:false,
     keyGenerator:req=>String(req.user.userId),message:{message:'Demasiadas solicitudes de PIN. Intenta más tarde.'}});
+// Límite dedicado para calificaciones (30 req / 15 min por usuario autenticado o IP normalizada).
+const rateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: req => req.user?.userId ? `user:${req.user.userId}` : `ip:${ipKeyGenerator(req.ip)}`,
+    message: { message: 'Demasiadas calificaciones enviadas. Intenta más tarde.' }
+});
 
 // ==========================================
 // RUTAS DE USUARIO (SEGURAS Y MODULARIZADAS)
@@ -52,8 +61,8 @@ router.get('/api/me/booster-profile', authenticateToken, UserController.getMyBoo
 // 9. Quema de Tokens (Financial Transaction)
 router.post('/users/burn', requireAcceptedLegalByUsernameField(['username']), UserController.burnTokens);
 
-// 10. Crear una calificación (Mapeado de /rate)
-router.post('/rate', requireAcceptedLegalByUsernameField(['rater_username']), UserController.createRating);
+// 10. Crear una calificación (Mapeado de /rate) — authenticateToken antes de rateLimiter para bucket por usuario real
+router.post('/rate', authenticateToken, rateLimiter, requireAcceptedLegalByUsernameField(['rater_username']), UserController.createRating);
 
 // 11. Obtener información de referidos
 router.get('/api/users/:username/referral-info', UserController.getReferralInfo);

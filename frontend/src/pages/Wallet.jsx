@@ -12,6 +12,7 @@
  */
 
 import IncomingPayments from '../components/IncomingPayments.jsx';
+import PendingRatingModal from '../components/PendingRatingModal.jsx';
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { web3OnChainService, CONTRACT_ADDRESSES } from '../modules/web3OnChainService.js';
@@ -277,6 +278,7 @@ function Wallet() {
     <div className={styles.walletContainer}>
       <div className={styles.walletWrapper}>
       <IncomingPayments onChange={syncOnChain} />
+      <PendingRatingModal onRated={syncOnChain} />
         <nav aria-label="Navegación de la billetera" className={styles.walletNav}>
           <Link to="/dashboard" className={styles.backLink}><span aria-hidden="true">←</span> Volver al panel</Link>
           <span className={styles.navTitle}>Mi billetera</span>

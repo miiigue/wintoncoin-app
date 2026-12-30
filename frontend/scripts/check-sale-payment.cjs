@@ -49,7 +49,7 @@ assert.equal(renderPaid({is_sell_post:true,available_slots:3},x=>x).acceptButton
   const stored=()=>page.evaluate(k=>sessionStorage.getItem(k),key);
   const enabled=()=>page.waitForFunction(()=>!document.querySelector('[data-sale-payment]').disabled);
   await page.evaluate(()=>window.test.updatePendingPaymentUI());
-  assert.match(await buttons.first().innerText(),/Revisar pago/);
+  assert.match(await buttons.first().innerText(),/Realizar pago/);
   await page.evaluate(()=>{window.test.payWithConsent('/complete',{},2,'seller');window.test.payWithConsent('/complete',{},2,'seller');});
   assert.equal(await page.evaluate(()=>calls.length),1);
   assert.equal(await page.evaluate(()=>calls[0].body.expectedFeeBps),'0');

@@ -40,6 +40,34 @@ router.get('/sales',limit,sales('list'));
 router.get('/sales/:id',limit,sales('review'));
 for(const action of ['quote','sign','resume','withdraw'])router.post('/sales/:id/'+action,limit,sales(action));
 router.get('/incoming-payments',require('../services/incomingPayments').stream);
+const pendingRatingsLimit=rateLimit({windowMs:15*60*1000,limit:120,keyGenerator:req=>String(req.user.userId),standardHeaders:true,legacyHeaders:false});
+router.get('/pending-ratings',pendingRatingsLimit,async(req,res)=>{
+ try{
+  const items=await require('../services/pendingRatingsService').listPendingRatingsForUser(pool,req.user);
+  return res.status(200).json({success:true,items});
+ }catch(error){
+  if(error?.status===401||error?.status===503){
+   return res.status(error.status).json({success:false,message:error.message});
+  }
+  console.error('[pending-ratings] error al consultar calificaciones pendientes');
+  return res.status(500).json({success:false,message:'No se pudieron cargar las calificaciones pendientes.'});
+ }
+});
+router.get('/rating-status',pendingRatingsLimit,async(req,res)=>{
+ try{
+  const rated=await require('../services/pendingRatingsService').hasSubmittedRating(pool,req.user,{
+   publicationId:req.query.publicationId,
+   counterpartyUsername:req.query.counterparty
+  });
+  return res.status(200).json({success:true,rated});
+ }catch(error){
+  if(error?.status===400||error?.status===401||error?.status===503){
+   return res.status(error.status).json({success:false,message:error.message});
+  }
+  console.error('[rating-status] error al consultar estado de calificación');
+  return res.status(500).json({success:false,message:'No se pudo comprobar el estado de la calificación.'});
+ }
+});
 router.get('/sponsorship-quota',run(async req=>{
  const config=require('../services/marketplaceDeployment').configuration();
  const settingsRows=(await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('gas_sponsor_enabled','gas_sponsor_daily_user_operations','gas_sponsor_daily_budget_wei','gas_sponsor_max_topup_wei')")).rows;

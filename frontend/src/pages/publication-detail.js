@@ -143,11 +143,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if(refId)addRow('Referencia:',refId.slice(0,8));
         dialog.appendChild(card);
 
-        const note=document.createElement('p');
-        note.style.cssText='margin:0 0 16px;font-size:0.88rem;color:#cbd5e1;line-height:1.45;';
-        note.textContent='Tu pago quedó confirmado y registrado. Tus saldos y compromisos RED ya están actualizados.';
-        dialog.appendChild(note);
-
         const actions=document.createElement('div');
         actions.className='operation-actions';
 
@@ -222,7 +217,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 :recoveringPayment?'Consultando pago…'
                 :preparingPayment?'Preparando pago…'
                 :id?'Consultar pago pendiente'
-                :button.hasAttribute('data-sale-payment')?'Ya lo recibí · Revisar pago'
+                :button.hasAttribute('data-sale-payment')?'Realizar pago'
                 :'Confirmar Pago';
             button.title=isOtherParticipant
                 ?'Hay un pago en curso para otro participante. Espera a que finalice antes de continuar.'
@@ -1080,7 +1075,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         actionHTML = `<button class="action-button desist" data-action="desist" style="background-color: #4b5563; color: white;">Retirar solicitud</button>`;
                         break;
                     case 'approved': {
-                        const completeLabel = pub.is_sell_post ? 'Ya lo recibí · Revisar pago' : 'He culminado';
+                        const completeLabel = pub.is_sell_post ? 'Realizar pago' : 'He culminado';
                         acceptButtonHTML = `
                             <div class="detail-primary-actions">
                                 <span class="detail-primary-note" ${pub.is_sell_post ? 'data-sale-payment-status role="status"' : ''}>${pub.is_sell_post ? 'Compra aprobada. Cuando la recibas, confirma el pago.' : '¡Has sido aprobado! Ahora puedes proceder a realizar la tarea.'}</span>
