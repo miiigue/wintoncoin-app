@@ -37,6 +37,45 @@ async function main(){
   assert.equal(button.includes('disabled'),!(scenario.balance?.isKYCVerified&&scenario.balance.usdtWalletBalance>0));
   console.log('PASS:',scenario.name);
  }
+ // Escenarios de los 4 estados reales de settlementState y datos ausentes (CODEX-356)
+ for(const s of [
+  {
+   name:'settlement current',
+   balance:{isKYCVerified:true,usdtWalletBalance:10,debtLots:[],settlementState:'current',isDelinquent:false},
+   check:html=>{assert(html.includes('● Al día'));assert(!html.includes('Sin cubrir'));assert(!html.includes('compromiso vencido'));}
+  },
+  {
+   name:'settlement awaiting_burn (100 RED / 100 BLUE)',
+   balance:{isKYCVerified:true,usdtWalletBalance:10,debtLots:[],settlementState:'awaiting_burn',maturedRed:'100',coveredByBlue:'100',coveredByFifo:'0',uncoveredRed:'0'},
+   check:html=>{assert(html.includes('100 RED está cubierto con 100 BLUE elegibles'));assert(html.includes('sin necesidad de intercambio'));assert(!/quema/i.test(html));assert(!html.includes('reserva en intercambio'));assert(!html.includes('Reservado en intercambio'));}
+  },
+  {
+   name:'settlement covered_fifo (con BLUE + FIFO + margen)',
+   balance:{isKYCVerified:true,usdtWalletBalance:10,debtLots:[],settlementState:'covered_fifo',maturedRed:'100',coveredByBlue:'30',coveredByFifo:'70',uncoveredRed:'0',canBuyBeforeFifoMatch:false},
+   check:html=>{assert(html.includes('Cubierto con BLUE: 30 BLUE'));assert(html.includes('Reservado en intercambio: 70 RED'));assert(html.includes('margen adicional'));}
+  },
+  {
+   name:'settlement covered_fifo (con coveredByBlue ausente -> No disponible)',
+   balance:{isKYCVerified:true,usdtWalletBalance:10,debtLots:[],settlementState:'covered_fifo',maturedRed:'100',coveredByBlue:null,coveredByFifo:'70',uncoveredRed:'0'},
+   check:html=>{assert(html.includes('Desglose cubierto con BLUE: No disponible'));assert(html.includes('Reservado en intercambio: 70 RED'));assert(!html.includes('con reserva en intercambio (70 RED)'));}
+  },
+  {
+   name:'settlement uncovered (100 RED / 30 BLUE / 20 FIFO / 50 sin cubrir)',
+   balance:{isKYCVerified:true,usdtWalletBalance:10,debtLots:[],settlementState:'uncovered',isDelinquent:true,maturedRed:'100',coveredByBlue:'30',coveredByFifo:'20',uncoveredRed:'50'},
+   check:html=>{assert(html.includes('Vencido 100 RED'));assert(html.includes('Cubierto con BLUE 30 BLUE'));assert(html.includes('Con reserva en intercambio 20 RED'));assert(html.includes('Sin cubrir 50 RED'));assert(html.includes('Ya tienes un saldo vencido sin cubrir'));assert(html.includes('Para regularizarlo'));assert(!html.includes('evitar mora'));}
+  },
+  {
+   name:'settlement datos ausentes (sin 0 falso)',
+   balance:{isKYCVerified:true,usdtWalletBalance:10,debtLots:[],settlementState:'uncovered',isDelinquent:true,maturedRed:'100',coveredByBlue:null,coveredByFifo:undefined,uncoveredRed:'100'},
+   check:html=>{assert(html.includes('Cubierto con BLUE No disponible'));assert(html.includes('Con reserva en intercambio No disponible'));assert(!html.includes('Cubierto con BLUE 0'));}
+  }
+ ]){
+  global.__walletScenario={address:'0x'+'1'.repeat(40),balance:s.balance};
+  compiled._compile(build.outputFiles[0].text,compiled.filename);
+  const html=renderToStaticMarkup(React.createElement(MemoryRouter,null,React.createElement(compiled.exports.default)));
+  s.check(html);
+  console.log('PASS:',s.name);
+ }
  delete global.__walletScenario;delete global.localStorage;
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

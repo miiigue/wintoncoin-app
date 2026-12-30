@@ -18,11 +18,32 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
   const [activationQuote,setActivationQuote]=useState(null);
   const groupedActivation=Boolean(activationQuote&&activationQuote.id===operation?.operationId);
   const [migrating,setMigrating]=useState(false);
+  const [copiedOpId,setCopiedOpId]=useState(false);
   const inFlight=useRef(false),mounted=useRef(true);
   function startAction(){if(inFlight.current)return false;inFlight.current=true;setBusy(true);return true;}
   function endAction(){inFlight.current=false;if(mounted.current)setBusy(false);}
 
-  function reportError(e){if(!mounted.current)return;if(e.status===401)setSessionExpired(true);const msg=e.code==='SIGNER_QUEUE_BLOCKED'?'Otra operación de la red necesita conciliación antes de continuar. Contacta con soporte e indica la referencia de esta activación.':e.message?.includes('Origen no autorizado')?'No se pudo autorizar esta página. Abre la dirección oficial de WintonCoin; si el problema continúa, contacta con soporte. No se completó esta solicitud.':e.message||'No pudimos conectar con el servicio. Comprueba tu conexión y vuelve a intentarlo.';setMessage(msg);}
+  async function copyOperationCode(code){
+    if(!code)return;
+    try{
+      if(navigator.clipboard?.writeText){
+        await navigator.clipboard.writeText(String(code));
+      }else{
+        const ta=document.createElement('textarea');
+        ta.value=String(code);
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      if(mounted.current){
+        setCopiedOpId(true);
+        setTimeout(()=>{if(mounted.current)setCopiedOpId(false);},2000);
+      }
+    }catch{/* noop */}
+  }
+
+  function reportError(e){if(!mounted.current)return;if(e.status===401)setSessionExpired(true);const msg=e.code==='SIGNER_QUEUE_BLOCKED'?'Otra operación de la red necesita conciliación antes de continuar. Tu cuenta está segura; contacta con soporte y compártenos este código.':e.message?.includes('Origen no autorizado')?'No se pudo autorizar esta página. Abre la dirección oficial de WintonCoin; si el problema continúa, contacta con soporte.':e.message||'Estamos haciendo un ajuste técnico. Por favor, intenta de nuevo en unos minutos.';setMessage(msg);}
   const refresh=async()=>{
     try {
       const c=await accountRequest('/status');if(!mounted.current)return null;
@@ -44,7 +65,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
     return ()=>{cancelled=true;mounted.current=false;};
   },[]);
   function begin(c){
-    if(!draftKey(c))throw new Error('El servicio debe actualizarse antes de iniciar el respaldo. No se generaron palabras.');
+    if(!draftKey(c))throw new Error('Estamos haciendo un ajuste técnico. Por favor, intenta de nuevo en unos minutos.');
     const b=createBackup();const d={address:b.address};
     localStorage.setItem(draftKey(c),JSON.stringify(d));setDraft(d);
     setBackup(b);setPositions(backupPositions());setAnswers(['','','']);setStage('show');
@@ -59,14 +80,14 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
       else if(!current.account){const existing=readDraft(current);if(existing){setDraft(existing);setStage('resume');setMessage('Retoma las palabras que ya guardaste.');return;}const readiness=await accountRequest('/activation-readiness');if(readiness.ready!==true)throw new Error('La activación todavía no está disponible.');if(!mounted.current)return;
         const saved=readDraft(current);
         if(saved){setDraft(saved);setStage('resume');setMessage('Retoma tu respaldo para continuar.');return;}
-        begin(current);setMessage(readiness.replacingLegacy?'Tu billetera anterior puede actualizarse. Guarda el respaldo y registra tu dispositivo. La nueva dirección sustituirá a la anterior al completar la activación; conservarás tu usuario.':'Primero guarda tu respaldo; después registrarás tu dispositivo.');}
+        begin(current);setMessage(readiness.replacingLegacy?'Tu billetera anterior puede actualizarse. Tendrá una nueva dirección más segura en reemplazo de la anterior; conservarás tu usuario y tu saldo.':'Primero guarda tu respaldo; después registrarás tu dispositivo.');}
       else {setMessage(current.account.state==='active'?'Tu respaldo ya está activado. Conserva las palabras que guardaste al crear la cuenta.':'Tu cuenta necesita completar su activación. Vuelve a comprobar su estado.');}
     } catch(e) {
       reportError(e);
     } finally {endAction();}
   }
   async function register(){
-    if(!backup||!verifyBackupWords(backup.phrase,positions,answers)){const words=backup?.phrase.split(/\s+/)||[];const incorrect=positions.filter((n,i)=>answers[i]?.trim().toLowerCase()!==words[n]);setAnswerErrors(incorrect);setMessage('Revisa las posiciones '+incorrect.map(n=>n+1).join(', ')+'. Cada casilla pide esa posición de tu lista de 12 palabras, no las tres primeras.');return;}
+    if(!backup||!verifyBackupWords(backup.phrase,positions,answers)){const words=backup?.phrase.split(/\s+/)||[];const incorrect=positions.filter((n,i)=>answers[i]?.trim().toLowerCase()!==words[n]);setAnswerErrors(incorrect);setMessage('Alguna palabra no coincide. Fíjate en el número de cada casilla (por ejemplo, Palabra 5 es la quinta de tu lista).');return;}
     setAnswerErrors([]);setShowAnswers(false);
     if(!startAction())return;
     setMessage('Palabras confirmadas. Preparando el registro de tu dispositivo…');
@@ -248,7 +269,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
           <span className="activation-success-icon" aria-hidden="true">🎉</span>
           <div>
             <strong>¡Felicidades! Tu billetera está activa</strong>
-            <p>Tu billetera ya tiene protección de autocustodia y respaldo configurado.</p>
+            <p>Tu billetera está activa con respaldo configurado.</p>
           </div>
         </div>
         <button
@@ -334,12 +355,12 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
     </div>}
     {stage==='device'&&backup&&<div>
       <div className="security-current-step-badge"><span className="step-badge-pill">Paso 3 de 4</span><strong>Registra tu dispositivo</strong></div>
-      <p>Protege tus operaciones diarias con la huella digital o el reconocimiento facial de tu teléfono (como cuando desbloqueas tu celular). Así podrás entrar y autorizar pagos al instante sin recordar contraseñas difíciles.</p>
+      <p>Protege tus operaciones diarias con la huella digital o el reconocimiento facial de tu teléfono (como cuando desbloqueas tu celular). Así podrás entrar y autorizar pagos fácilmente sin recordar contraseñas difíciles.</p>
       <button disabled={busy} onClick={registerDevice}>{busy?'Esperando confirmación…':'Registrar mi dispositivo'}</button>
     </div>}
     {backup&&stage==='show'&&<>
       <div className="security-current-step-badge"><span className="step-badge-pill">Paso 1 de 4</span><strong>Anota tus 12 palabras de respaldo</strong></div>
-      <p>Como una copia de la llave de tu casa: si alguna vez cambias o pierdes tu teléfono, estas 12 palabras te permitirán entrar de nuevo y recuperar tu saldo. Anótalas en un papel y guárdalas en un lugar seguro.</p>
+      <p>Son la única forma de recuperar tu cuenta si cambias o pierdes tu teléfono: WintonCoin no guarda estas 12 palabras. Anótalas en un papel y guárdalas en un lugar seguro.</p>
       <ol className="recovery-words">{backup.phrase.split(' ').map((word,i)=><li key={i}>{word}</li>)}</ol>
       <p className="recovery-note">⚠️ Importante: Nadie de nuestro equipo te pedirá estas palabras jamás. No se comparten por internet.</p>
       <button onClick={()=>setStage('check')}>Ya guardé mi respaldo</button>
@@ -359,7 +380,7 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
     {operation&&!isActive&&(
       <div className="activation-pending-banner">
         <div className="security-current-step-badge"><span className="step-badge-pill">Paso 4 de 4</span><strong>{activationState==='stopped'?'Activación detenida':activationState==='authorization'?(migrating?'Autoriza la actualización de tu billetera':'Autoriza la activación de tu billetera'):(migrating?'Actualizando tu billetera':'Activando tu billetera')}</strong></div>
-        <p className="activation-pending-title">{activationState==='authorization'?'Falta tu confirmación':activationState==='stopped'?'La activación necesita revisión':'Activación de tu billetera en blockchain'}</p>
+        <p className="activation-pending-title">{activationState==='authorization'?'Falta tu confirmación':activationState==='stopped'?'Necesitamos ayudarte a terminar este paso':'Activando tu billetera'}</p>
 
         {/* Barra animada de progreso: visible únicamente mientras la red está trabajando */}
         {activationState==='waiting'&&<div className="blockchain-progress-track" aria-hidden="true">
@@ -367,10 +388,21 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
         </div>}
 
         <p className="activation-pending-desc">
-          {activationState==='authorization'?(groupedActivation?'Con una sola confirmación de tu dispositivo habilitas la recuperación de tu billetera y registras tu respaldo. No se moverán fondos.':'Confirma este paso con la opción de seguridad de tu dispositivo.'):activationState==='stopped'?'No inicies otra billetera ni repitas una firma. Contacta con soporte e indica la referencia de esta operación. Después de que el equipo confirme la conciliación, vuelve a abrir esta página.':'Configurando tu billetera en la red blockchain. Espera unos momentos…'}
+          {activationState==='authorization'?(groupedActivation?'Con una sola confirmación de tu dispositivo habilitas la recuperación de tu billetera y registras tu respaldo. No se moverán fondos.':'Confirma este paso con la opción de seguridad de tu dispositivo.'):activationState==='stopped'?'Tu cuenta está segura. Solo necesitamos revisar un detalle técnico por ti. No inicies otra billetera ni repitas una firma. Contacta con soporte y compártenos este código.':'Configurando tu billetera. Espera unos momentos…'}
         </p>
 
-        {activationState==='stopped'&&<p className="activation-pending-desc">Referencia de operación: <code>{operation.operationId}</code></p>}
+        {activationState==='stopped'&&(
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-start' }}>
+            <p className="activation-pending-desc" style={{ margin: 0 }}>Referencia de operación: <code>{operation.operationId}</code></p>
+            <button
+              type="button"
+              onClick={() => copyOperationCode(operation.operationId)}
+              style={{ minHeight: '44px', padding: '8px 14px', borderRadius: '10px', border: '1px solid rgba(56, 189, 248, 0.45)', background: 'rgba(14, 116, 194, 0.2)', color: '#e0f2fe', fontWeight: 600, cursor: 'pointer', touchAction: 'manipulation' }}
+            >
+              {copiedOpId ? '✓ Código copiado' : 'Copiar código'}
+            </button>
+          </div>
+        )}
 
         {activationState!=='stopped'&&<button className={activationState==='authorization'?'btn-action-highlight':''} disabled={busy||sessionExpired} onClick={()=>checkActivation(true)}>
           {busy?'Comprobando…':activationState==='authorization'?(migrating?'Actualizar billetera y conservar saldo':groupedActivation?'Activar mi billetera':'Confirmar siguiente paso'):'Consultar o continuar activación'}
@@ -384,6 +416,6 @@ export default function AccountSecurity({onActivated, hideWhenActive = false, se
         <PersonalRecovery context={context} onRecovered={refresh}/>
       </div>
     )}
-    {!isActive&&<p className="recovery-note">La recuperación asistida todavía no está habilitada. No se cobra ninguna tarifa por un servicio no disponible.</p>}
+    {!isActive&&<p className="recovery-note">La recuperación asistida aún no está disponible y no genera ningún cobro.</p>}
   </section>;
 }

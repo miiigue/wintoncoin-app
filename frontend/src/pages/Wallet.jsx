@@ -145,7 +145,7 @@ function Wallet() {
     }, 6000);
   };
 
-  // Manejo de la acción: Compensar compromiso con BLUE en CoreProtocol.sol
+  // Manejo de la acción: Compensar compromiso RED usando BLUE (incluye BLUE en espera)
   const handleRepayRouteA = async () => {
     try {
       setLoading(true);
@@ -153,7 +153,7 @@ function Wallet() {
       const res = await web3OnChainService.amortizeWithBlue(amountInput);
       setModalType(null);
       setAmountInput('');
-      showToast(`✅ Compensación confirmada en Blockchain. BLUE y RED quemados 1:1.`, res.txHash);
+      showToast(`✅ ¡Listo! Tu compromiso RED bajó correctamente.`, res.txHash);
       await syncOnChain();
     } catch (err) {
       showOperationError(err, 'No se pudo completar la compensación.');
@@ -162,7 +162,7 @@ function Wallet() {
     }
   };
 
-  // Manejo del Retiro de USDT Libre desde CollateralVault.sol
+  // Manejo del retiro o envío de USDT disponible
   const handleWithdrawUsdt = async () => {
     try {
       setLoading(true);
@@ -183,7 +183,7 @@ function Wallet() {
     }
   };
 
-  // Manejo del Depósito de USDT de Garantía en CollateralVault.sol
+  // Manejo del depósito de garantía en USDT
   const handleDepositUsdt = async () => {
     try {
       setLoading(true);
@@ -191,10 +191,10 @@ function Wallet() {
       const res = await web3OnChainService.depositCollateral(amountInput);
       setModalType(null);
       setAmountInput('');
-      showToast(`🚀 Garantía depositada exitosamente en la Bóveda On-Chain.`, res.txHash);
+      showToast(`✅ Garantía guardada correctamente.`, res.txHash);
       await syncOnChain();
     } catch (err) {
-      showOperationError(err, 'No se pudo completar el depósito.');
+      showOperationError(err, 'No se pudo guardar la garantía.');
     } finally {
       setLoading(false);
     }
@@ -287,7 +287,7 @@ function Wallet() {
             <h2 className={styles.userName}>@{username}</h2>
             <div className={styles.userStatus} role="status" style={{color: onChainState ? '#34d399' : '#fbbf24'}}>
               <span className={styles.statusDot} aria-hidden="true" />
-              <span>{onChainState ? `${String(CONTRACT_ADDRESSES.chainId)==='10'?'Optimism':'Optimism Sepolia'} · Datos confirmados` : accountAvailability==='pending' ? 'Crea o reanuda tu billetera para continuar.' : accountAvailability==='session' ? 'Tu sesión venció. Inicia sesión para continuar.' : syncError ? 'No pudimos actualizar los saldos. Reintentaremos automáticamente.' : 'Consultando tus saldos…'}</span>
+              <span>{onChainState ? 'Saldos actualizados' : accountAvailability==='pending' ? 'Crea o reanuda tu billetera para continuar.' : accountAvailability==='session' ? 'Tu sesión venció. Inicia sesión para continuar.' : syncError ? 'No pudimos actualizar los saldos. Reintentaremos automáticamente.' : 'Consultando tus saldos…'}</span>
             </div>
             {accountAvailability !== 'pending' && (
               <div className={styles.smartAccountTag}>
@@ -325,7 +325,7 @@ function Wallet() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                minHeight: '42px',
+                minHeight: '44px',
                 padding: '0 16px',
                 borderRadius: '10px',
                 background: 'linear-gradient(135deg, #f59e0b, #d97706)',
@@ -333,7 +333,8 @@ function Wallet() {
                 fontWeight: 700,
                 fontSize: '0.88rem',
                 textDecoration: 'none',
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                touchAction: 'manipulation'
               }}
             >
               Verificar mi identidad
@@ -353,10 +354,10 @@ function Wallet() {
                 <a
                   href={`https://sepolia-optimism.etherscan.io/tx/${lastTxHash}`}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   style={{ color: '#38bdf8', textDecoration: 'underline' }}
                 >
-                  Ver en Optimism Sepolia Etherscan ↗
+                  Ver comprobante ↗
                 </a>
               </div>
             )}
@@ -387,7 +388,7 @@ function Wallet() {
               </span>
             </div>
             <div>
-              <span className={styles.subItemLabel}>BLUE en parking</span>
+              <span className={styles.subItemLabel}>BLUE en espera</span>
               <span className={`${styles.subItemValue} ${styles.parkingColor}`}>
                 {fmt(onChainState?.blueOrdinaryParking ?? onChainState?.blueLocked)} BLUE
               </span>
@@ -395,45 +396,49 @@ function Wallet() {
           </div>
         </div>
 
-        <p className={styles.balanceNotice}>El BLUE en parking puede amortizar compromisos; estará disponible para vender cuando termine su plazo.</p>
-        {/* ACCESOS DIRECTOS AL EXCHANGE FIFO */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1.25rem' }}>
+        <p className={styles.balanceNotice}>BLUE en espera: puedes usarlos para cubrir compromisos RED y venderlos cuando termine su plazo.</p>
+        {/* ACCESOS DIRECTOS AL INTERCAMBIO */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
           <Link
             to="/exchange.html?tab=sell"
             style={{
               background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
               color: '#ffffff',
+              minHeight: '46px',
               padding: '0.85rem 0.5rem',
               borderRadius: '16px',
               textAlign: 'center',
               textDecoration: 'none',
               fontWeight: 700,
-              fontSize: '0.9rem',
+              fontSize: '0.92rem',
               boxShadow: '0 4px 15px rgba(14, 165, 233, 0.35)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: '0.4rem',
+              touchAction: 'manipulation',
             }}
           >
-            <span>💱</span> Vender en Exchange
+            <span>💱</span> Vender BLUE
           </Link>
           <Link
             to="/exchange.html?tab=buy"
             style={{
               background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
               color: '#ffffff',
+              minHeight: '46px',
               padding: '0.85rem 0.5rem',
               borderRadius: '16px',
               textAlign: 'center',
               textDecoration: 'none',
               fontWeight: 700,
-              fontSize: '0.9rem',
+              fontSize: '0.92rem',
               boxShadow: '0 4px 15px rgba(59, 130, 246, 0.35)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: '0.4rem',
+              touchAction: 'manipulation',
             }}
           >
             <span>🛒</span> Comprar BLUE
@@ -464,38 +469,39 @@ function Wallet() {
           </div>
         )}
 
-        {/* ACCIÓN RÁPIDA: COMPENSAR COMPROMISO CON SALDO GANADO (EN 1 TOQUE) */}
+        {/* ACCIÓN RÁPIDA: CUBRIR COMPROMISO RED CON BLUE */}
         {displayRedDebt > 0 && displayTotalBlue > 0 && (
           <div className={styles.routeABanner}>
             <div className={styles.routeATitleRow}>
               <span className={styles.routeATitle}>
-                ⚡ Compensar Compromiso con tokens BLUE
+                ⚡ Cubrir compromiso RED con tus BLUE
               </span>
             </div>
             <p className={styles.routeADesc}>
-              Tienes un compromiso de <strong>{fmt(displayRedDebt)} RED</strong>. Puedes amortizarlo quemando tus tokens BLUE, incluidos los que están en parking, 1:1 en CoreProtocol.sol.
+              Usarás <strong>{fmt(Math.min(displayRedDebt, displayTotalBlue))} BLUE</strong> (incluidos tus BLUE en espera) para reducir tu compromiso RED en la misma cantidad.
             </p>
             <button
               className={styles.btnRouteA}
+              style={{ minHeight: '46px', touchAction: 'manipulation' }}
               onClick={() => {
                 setAmountInput(Math.min(displayRedDebt, displayTotalBlue).toString());
                 setModalType('routeA');
               }}
             >
-              Compensar Compromiso en 1 Toque On-Chain
+              Cubrir compromiso con mis BLUE
             </button>
           </div>
         )}
 
-        {/* USDT de billetera separado del BLUE y de la garantía del Vault. */}
+        {/* USDT de billetera separado del BLUE y de la garantía reservada. */}
         <section className={styles.collateralCard} aria-label="USDT en tu billetera">
           <h3 className={styles.sectionTitle}>USDT en tu billetera</h3>
           <div className={`${styles.creditBoxValue} ${styles.unlockedColor}`}>{fmt(displayWalletUsdt)} USDT</div>
-          <p className={styles.routeADesc}>Puedes usarlos para comprar BLUE, aportar garantía o enviarlos a una dirección de la misma red. Este saldo no incluye los USDT reservados en garantía o en órdenes del Exchange.</p>
+          <p className={styles.routeADesc}>Puedes usarlos para comprar BLUE, guardar garantía o enviarlos a otra dirección de la misma red. No incluye los USDT reservados en garantía o en órdenes activas.</p>
           <div className={styles.collateralActions}><button className={styles.btnSuccess} disabled={!isKycOk||loading||!(displayWalletUsdt>0)} onClick={()=>{setAmountInput('');setWithdrawDestination('');setModalType('transferUsdt');}}>Enviar USDT</button><Link to="/exchange.html?tab=buy" className={styles.btnSecondary}>Comprar BLUE</Link></div>
         </section>
 
-        {/* SECCIÓN DE COMPROMISO Y LÍMITE RED */}
+        {/* RESUMEN PRINCIPAL DE COMPROMISO RED */}
         <div className={styles.creditCard}>
           <div className={styles.sectionTitle} style={{ flexWrap: 'wrap', gap: '8px' }}>
             <span>Compromiso RED</span>
@@ -512,167 +518,215 @@ function Wallet() {
                   color: !onChainState ? '#94a3b8' : (onChainState.isDelinquent ? '#f87171' : '#34d399'),
                   border: `1px solid ${!onChainState ? 'rgba(148, 163, 184, 0.3)' : (onChainState.isDelinquent ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)')}`,
                 }}
-                title="Estatus de Mora"
+                title="Estado del compromiso"
               >
-                {!onChainState ? 'Mora: Pendiente' :
-                  onChainState.settlementState==='covered_fifo' ? 'Cubierto · Esperando BLUE en FIFO' :
-                  onChainState.settlementState==='awaiting_burn' ? 'Cubierto · Quema pendiente' :
-                  onChainState.isDelinquent ? '⚠️ Vencido (Mora)' : '● Al Día (Sin Mora)'}
+                {!onChainState ? 'Estado pendiente' :
+                  onChainState.settlementState==='covered_fifo' ? 'Cubierto · En proceso' :
+                  onChainState.settlementState==='awaiting_burn' ? 'Cubierto · Aplicando saldo' :
+                  onChainState.isDelinquent ? '⚠️ Vencido' : '● Al día'}
               </span>
               <span style={{ fontSize: '0.8rem', color: '#38bdf8' }}>
                 {onChainState ? `Nivel ${onChainState.userLevel}` : 'Consultando...'}
               </span>
             </div>
           </div>
-          {onChainState?.settlementState==='covered_fifo' ? <div role="status">
-            <strong>Gracias por respaldar tus compromisos. Estás al día.</strong>
-            <p>Tu saldo vencido de {onChainState.maturedRed} RED está cubierto. Los USDT reservados
-              en el Exchange cubren {onChainState.coveredByFifo} RED del total. Mientras se mantenga
-              la cobertura completa, la espera no genera mora.</p>
-            <p>El Exchange comprará BLUE por orden de llegada cuando haya oferta.
-              Verás el compromiso pendiente hasta que se confirme la quema de BLUE y RED.
-              Puedes consultar tu capacidad disponible aquí mismo.</p>
-            {onChainState.blockedByOverdue && <p>La tarifa actual está cubierta. Para volver a comprar antes del cruce se necesita además un margen para posibles cambios de tarifa. Puedes esperar el cruce sin penalización mientras mantengas la cobertura.</p>}
-          </div> : onChainState?.settlementState && onChainState.settlementState!=='current' && <p role="status">
-            Vencido {onChainState.maturedRed} RED · Con reserva FIFO {onChainState.coveredByFifo} RED ·
-            Sin cubrir {onChainState.uncoveredRed} RED. La reserva sigue inmovilizada hasta el cruce o la liberación autorizada.
-            El compromiso disminuye cuando se confirma la quema.
-          </p>}
-          {onChainState?.term && <p>Plazo de compromiso · Cupo usado {onChainState.term.used} de {onChainState.term.limit} RED
-            {onChainState.term.capBps<10000 && ' ('+onChainState.term.capBps/100+' % del límite)'}.
-            BLUE bloqueados por plazo {onChainState.blueStrictLocked} · Parking ordinario {onChainState.blueOrdinaryParking} BLUE.
-          </p>}
-          <div className={styles.creditGrid}>
-            <div className={styles.creditBox}>
-              <div className={styles.creditBoxTitle} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <TokenIcon token="RED" size={18} withGlow={true} />
-                <span>Compromiso RED</span>
-              </div>
-              <div className={`${styles.creditBoxValue} ${styles.debtColor}`}>
-                {fmt(displayRedDebt)} RED
-              </div>
+          {(() => {
+            // Helpers puros para mostrar desglose real sin convertir datos ausentes en '0' falso (CODEX-356).
+            const hasAmount = v => v != null && String(v).trim() !== '' && Number.isFinite(Number(v));
+            const formatPart = (v, unit) => hasAmount(v) ? `${v} ${unit}` : 'No disponible';
+            const state = onChainState?.settlementState;
+            if (!state || state === 'current') return null;
+
+            if (state === 'awaiting_burn') {
+              return (
+                <div role="status" style={{ fontSize: '0.9rem', lineHeight: 1.5, color: '#e2e8f0', marginBottom: '0.85rem' }}>
+                  <p style={{ margin: 0 }}>
+                    ¡Tranquilo! Tu compromiso vencido de {formatPart(onChainState.maturedRed, 'RED')} está cubierto con {formatPart(onChainState.coveredByBlue, 'BLUE')} elegibles. No genera mora y se aplicará automáticamente sin necesidad de intercambio.
+                  </p>
+                </div>
+              );
+            }
+
+            if (state === 'covered_fifo') {
+              const hasBlueAmount = hasAmount(onChainState.coveredByBlue);
+              const hasBlueCoverage = hasBlueAmount && Number(onChainState.coveredByBlue) > 0;
+              const needsMarginNotice = Boolean(onChainState.blockedByOverdue || onChainState.canBuyBeforeFifoMatch === false);
+              return (
+                <div role="status" style={{ fontSize: '0.9rem', lineHeight: 1.5, color: '#e2e8f0', marginBottom: '0.85rem' }}>
+                  <p style={{ margin: '0 0 0.5rem' }}>
+                    ¡Tranquilo! Tu compromiso vencido de {formatPart(onChainState.maturedRed, 'RED')} está cubierto
+                    {!hasBlueAmount
+                      ? ` (Desglose cubierto con BLUE: No disponible · Reservado en intercambio: ${formatPart(onChainState.coveredByFifo, 'RED')})`
+                      : hasBlueCoverage
+                        ? ` (Cubierto con BLUE: ${formatPart(onChainState.coveredByBlue, 'BLUE')} · Reservado en intercambio: ${formatPart(onChainState.coveredByFifo, 'RED')})`
+                        : ` con reserva en intercambio (${formatPart(onChainState.coveredByFifo, 'RED')})`}
+                    {' '}y no genera mora mientras mantengas la cobertura. Bajará automáticamente al completarse el intercambio.
+                  </p>
+                  {needsMarginNotice && (
+                    <p style={{ margin: 0, fontSize: '0.84rem', color: '#cbd5e1' }}>
+                      Para volver a comprar antes de que se complete el intercambio se requiere un margen adicional para posibles cambios de tarifa.
+                    </p>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <p role="status" style={{ fontSize: '0.88rem', lineHeight: 1.5, color: '#e2e8f0', margin: '0 0 0.85rem' }}>
+                Vencido {formatPart(onChainState.maturedRed, 'RED')} · Cubierto con BLUE {formatPart(onChainState.coveredByBlue, 'BLUE')} · Con reserva en intercambio {formatPart(onChainState.coveredByFifo, 'RED')} · Sin cubrir {formatPart(onChainState.uncoveredRed, 'RED')}. Ya tienes un saldo vencido sin cubrir. Para regularizarlo, usa BLUE elegibles o reserva USDT suficientes en el intercambio.
+              </p>
+            );
+          })()}
+          <div className={styles.creditBox}>
+            <div className={styles.creditBoxTitle} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <TokenIcon token="RED" size={18} withGlow={true} />
+              <span>Compromiso RED actual</span>
             </div>
-            <div className={styles.creditBox}>
-              <div className={styles.creditBoxTitle}>Límite RED Aprobado</div>
-              <div className={`${styles.creditBoxValue} ${styles.limitColor}`}>
-                {fmt(displayCreditLimit)} RED
-              </div>
-            </div>
-            <div className={styles.creditBox}>
-              <div className={styles.creditBoxTitle}>Capacidad Disponible</div>
-              <div className={`${styles.creditBoxValue} ${styles.unlockedColor}`}>
-                {fmt(displayAvailableCapacity)} RED
-              </div>
-            </div>
-            <div className={styles.creditBox}>
-              <div className={styles.creditBoxTitle}>Reservado en Tareas</div>
-              <div className={styles.creditBoxValue} style={{ color: '#fbbf24' }}>
-                {fmt(displayTasksReserved)} RED
-              </div>
+            <div className={`${styles.creditBoxValue} ${styles.debtColor}`}>
+              {fmt(displayRedDebt)} RED
             </div>
           </div>
         </div>
 
-        {/* SECCIÓN DE GARANTÍAS USDT (BÓVEDA DE COLATERAL) */}
-        <div className={styles.collateralCard}>
-          <div className={styles.sectionTitle}>
-            <span>Colateral de garantía (USDT)</span>
-            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Total: {fmt(displayTotalCollateral)} USDT</span>
-          </div>
-          <div className={styles.creditGrid}>
-            <div className={styles.creditBox}>
-              <div className={styles.creditBoxTitle}>Reservado en Exchange</div>
-              <div className={styles.creditBoxValue} style={{ color: '#f87171' }}>
-                {fmt(displayReservedCollateral)} USDT
+        {/* BLOQUES SECUNDARIOS Y DETALLADOS EN SECCIÓN PLEGABLE MOBILE-FIRST */}
+        <details className={styles.moreDetails}>
+          <summary className={styles.moreDetailsSummary}>
+            Ver más detalles
+          </summary>
+          <div className={styles.moreDetailsContent}>
+            {/* CAPACIDAD Y LÍMITES RED */}
+            <div className={styles.creditCard}>
+              <div className={styles.sectionTitle}>
+                <span>Capacidad y límites RED</span>
               </div>
-            </div>
-            <div className={styles.creditBox}>
-              <div className={styles.creditBoxTitle}>Disponible para Retiro</div>
-              <div className={`${styles.creditBoxValue} ${styles.unlockedColor}`}>
-                {fmt(displayFreeCollateral)} USDT
-              </div>
-            </div>
-          </div>
-          <div className={styles.collateralActions}>
-            <button
-              className={styles.btnSecondary}
-              disabled={displayFreeCollateral <= 0}
-              onClick={() => {
-                setAmountInput(displayFreeCollateral.toString());
-                setModalType('withdrawUsdt');
-              }}
-            >
-              Retirar USDT Libre
-            </button>
-            <button
-              className={styles.btnSuccess}
-              onClick={() => {
-                setAmountInput('50');
-                setModalType('depositUsdt');
-              }}
-            >
-              + Depositar Garantía USDT
-            </button>
-          </div>
-        </div>
-
-        {connectedWallet && typeof window !== 'undefined' && ['demo.wintoncoin.com','www.demo.wintoncoin.com'].includes(window.location?.hostname) &&
-          <RedDuePreferences key={connectedWallet} />}
-        {/* LOTES DE COMPROMISO REGISTRADOS EN COREPROTOCOL */}
-        {debtLots.length > 0 && (
-          <div className={styles.parkingTrackerCard}>
-            <div className={styles.sectionTitle}>
-              <span>{onChainState?.firstLotOnly?'Primer compromiso por vencimiento':'Lotes de compromiso ('+debtLots.length+')'}</span>
-            </div>
-            <div className={styles.lotsList}>
-              {debtLots.map((lot) => (
-                <div key={lot.id} className={styles.lotItem}>
-                  <div className={styles.lotHeader}>
-                    <span className={styles.lotTitle}>Lote #{lot.id} {lot.repaid ? '(Amortizado)' : ''}</span>
-                    <span className={styles.lotAmount} style={{ color: lot.repaid ? '#10b981' : '#ef4444' }}>
-                      {fmt(lot.remainingAmount)} RED restante
-                    </span>
-                  </div>
-                  <div className={styles.lotFooter}>
-                    <span>Vencimiento: {new Date(lot.dueAt).toLocaleDateString()}</span>
-                    <span style={{ color: lot.isOverdue ? '#ef4444' : '#38bdf8', fontWeight: 600 }}>
-                      {lot.repaid ? '✓ Amortizado' : lot.isOverdue ? '⚠️ Vencido' : 'En Plazo'}
-                    </span>
+              {onChainState?.term && <p style={{ fontSize: '0.85rem', lineHeight: 1.5, color: '#cbd5e1', margin: '0 0 0.75rem' }}>
+                Plazo de compromiso · Cupo usado {onChainState.term.used} de {onChainState.term.limit} RED
+                {onChainState.term.capBps<10000 && ' ('+onChainState.term.capBps/100+' % del límite)'}.
+                BLUE bloqueados por plazo {onChainState.blueStrictLocked} · BLUE en espera {onChainState.blueOrdinaryParking} BLUE.
+              </p>}
+              <div className={styles.creditGrid}>
+                <div className={styles.creditBox}>
+                  <div className={styles.creditBoxTitle}>Límite RED aprobado</div>
+                  <div className={`${styles.creditBoxValue} ${styles.limitColor}`}>
+                    {fmt(displayCreditLimit)} RED
                   </div>
                 </div>
-              ))}
+                <div className={styles.creditBox}>
+                  <div className={styles.creditBoxTitle}>Capacidad disponible</div>
+                  <div className={`${styles.creditBoxValue} ${styles.unlockedColor}`}>
+                    {fmt(displayAvailableCapacity)} RED
+                  </div>
+                </div>
+                <div className={styles.creditBox}>
+                  <div className={styles.creditBoxTitle}>Reservado en tareas</div>
+                  <div className={styles.creditBoxValue} style={{ color: '#fbbf24' }}>
+                    {fmt(displayTasksReserved)} RED
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
 
-        {/* AYUDA PARA TESTERS EN DEMO */}
+            {/* SECCIÓN DE GARANTÍA EN USDT */}
+            <div className={styles.collateralCard}>
+              <div className={styles.sectionTitle}>
+                <span>Tu garantía en USDT</span>
+                <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>Total: {fmt(displayTotalCollateral)} USDT</span>
+              </div>
+              <div className={styles.creditGrid}>
+                <div className={styles.creditBox}>
+                  <div className={styles.creditBoxTitle}>Reservado en órdenes</div>
+                  <div className={styles.creditBoxValue} style={{ color: '#f87171' }}>
+                    {fmt(displayReservedCollateral)} USDT
+                  </div>
+                </div>
+                <div className={styles.creditBox}>
+                  <div className={styles.creditBoxTitle}>Disponible para retirar</div>
+                  <div className={`${styles.creditBoxValue} ${styles.unlockedColor}`}>
+                    {fmt(displayFreeCollateral)} USDT
+                  </div>
+                </div>
+              </div>
+              <div className={styles.collateralActions}>
+                <button
+                  className={styles.btnSecondary}
+                  disabled={displayFreeCollateral <= 0}
+                  onClick={() => {
+                    setAmountInput(displayFreeCollateral.toString());
+                    setModalType('withdrawUsdt');
+                  }}
+                >
+                  Retirar garantía
+                </button>
+                <button
+                  className={styles.btnSuccess}
+                  onClick={() => {
+                    setAmountInput('50');
+                    setModalType('depositUsdt');
+                  }}
+                >
+                  + Guardar garantía
+                </button>
+              </div>
+            </div>
+
+            {connectedWallet && typeof window !== 'undefined' && ['demo.wintoncoin.com','www.demo.wintoncoin.com'].includes(window.location?.hostname) &&
+              <RedDuePreferences key={connectedWallet} />}
+
+            {/* LOTES DE COMPROMISO */}
+            {debtLots.length > 0 && (
+              <div className={styles.parkingTrackerCard}>
+                <div className={styles.sectionTitle}>
+                  <span>{onChainState?.firstLotOnly?'Primer compromiso por vencimiento':'Lotes de compromiso ('+debtLots.length+')'}</span>
+                </div>
+                <div className={styles.lotsList}>
+                  {debtLots.map((lot) => (
+                    <div key={lot.id} className={styles.lotItem}>
+                      <div className={styles.lotHeader}>
+                        <span className={styles.lotTitle}>Lote #{lot.id} {lot.repaid ? '(Cubierto)' : ''}</span>
+                        <span className={styles.lotAmount} style={{ color: lot.repaid ? '#10b981' : '#ef4444' }}>
+                          {fmt(lot.remainingAmount)} RED restante
+                        </span>
+                      </div>
+                      <div className={styles.lotFooter}>
+                        <span>Vencimiento: {new Date(lot.dueAt).toLocaleDateString()}</span>
+                        <span style={{ color: lot.isOverdue ? '#ef4444' : '#38bdf8', fontWeight: 600 }}>
+                          {lot.repaid ? '✓ Cubierto' : lot.isOverdue ? '⚠️ Vencido' : 'En plazo'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </details>
+
+        {/* AVISO VERSIÓN DE PRUEBA */}
         <div style={{
-          marginTop: '1.5rem',
+          marginTop: '1rem',
           padding: '14px',
           background: 'rgba(255, 255, 255, 0.03)',
           border: '1px dashed rgba(255, 255, 255, 0.15)',
           borderRadius: '12px',
-          fontSize: '0.8rem',
-          color: '#94a3b8',
+          fontSize: '0.84rem',
+          color: '#cbd5e1',
           textAlign: 'center'
         }}>
-          ¿Quieres probar el flujo completo con tokens de prueba en Demo?{' '}
-          {' '}
-          Solicita al equipo de pruebas la habilitación correspondiente.
+          Versión de prueba: aquí puedes practicar sin usar dinero real.
         </div>
 
       </div>
 
       {/* MODAL DE COMPENSACIÓN DE COMPROMISO CON BLUE */}
       {modalType === 'routeA' && (
-        <div className={styles.modalOverlay}>
+        <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="modal-route-a-title">
           <div className={styles.modalContent}>
-            <h3 className={styles.modalTitle}>Compensar Compromiso con tokens BLUE</h3>
+            <h3 id="modal-route-a-title" className={styles.modalTitle}>Cubrir compromiso RED con BLUE</h3>
             <p className={styles.modalDesc}>
-              Vas a amortizar parte o la totalidad de tu compromiso RED quemando tokens BLUE líquidos 1:1 en CoreProtocol.sol.
+              Usarás {amountInput ? fmt(amountInput) : fmt(Math.min(displayRedDebt || 0, displayTotalBlue || 0))} BLUE para reducir tu compromiso RED en la misma cantidad. Esto incluye tus BLUE disponibles y tus BLUE en espera.
             </p>
             <div className={styles.inputGroup}>
-              <label className={styles.inputLabel}>Monto a amortizar (RED / BLUE):</label>
+              <label className={styles.inputLabel}>Monto a cubrir (BLUE / RED):</label>
               <input
                 type="number"
                 step="0.0001"
@@ -688,23 +742,29 @@ function Wallet() {
                 Cancelar
               </button>
               <button className={styles.btnRouteA} onClick={handleRepayRouteA} disabled={loading}>
-                {loading ? 'Autorizando operación...' : 'Confirmar en 1 Toque On-Chain'}
+                {loading ? 'Confirmando...' : 'Cubrir compromiso con mis BLUE'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* MODAL DE RETIRO DE USDT */}
+      {/* MODAL DE RETIRO / ENVÍO DE USDT */}
       {(modalType === 'withdrawUsdt' || modalType === 'transferUsdt') && (
-        <div className={styles.modalOverlay}>
+        <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="modal-usdt-title">
           <div className={styles.modalContent}>
-            <h3 className={styles.modalTitle}>{modalType==='transferUsdt'?'Enviar USDT de mi billetera':'Retirar garantía USDT'}</h3><label className={styles.inputLabel}>{modalType==='transferUsdt'?'Dirección de destino (misma red)':'Destino externo opcional (misma red)'}<input className={styles.textInput} value={withdrawDestination} onChange={e=>setWithdrawDestination(e.target.value)} placeholder="0x..." /></label><p>{modalType==='transferUsdt'?'Se envía únicamente el USDT disponible en tu billetera. Comprueba que el destino admita USDT en esta misma red.':'Primero se libera la garantía en tu billetera Winton. El envío externo requiere una segunda autorización y nunca usa garantía reservada.'}</p>
+            <h3 id="modal-usdt-title" className={styles.modalTitle}>{modalType==='transferUsdt'?'Enviar USDT de mi billetera':'Retirar garantía en USDT'}</h3>
+            <label className={styles.inputLabel}>
+              {modalType==='transferUsdt'?'Dirección de destino (misma red)':'Destino externo opcional (misma red)'}
+              <input className={styles.textInput} value={withdrawDestination} onChange={e=>setWithdrawDestination(e.target.value)} placeholder="0x..." />
+            </label>
             <p className={styles.modalDesc}>
-              {modalType==='transferUsdt'?'Este envío no retira ni utiliza garantías del Vault.':'La garantía libre se transferirá a tu billetera Winton.'}
+              {modalType==='transferUsdt'
+                ? 'Verifica la dirección y que acepte USDT en esta misma red: los envíos externos no se pueden revertir. Solo se usa el USDT disponible en tu billetera.'
+                : 'La garantía disponible pasará primero a tu billetera Winton y nunca usa garantía reservada. Si agregas un destino externo, se pedirá una segunda confirmación y el envío no se podrá revertir.'}
             </p>
             <div className={styles.inputGroup}>
-              <label className={styles.inputLabel}>Monto a retirar en USDT:</label>
+              <label className={styles.inputLabel}>{modalType==='transferUsdt'?'Monto a enviar en USDT:':'Monto a retirar en USDT:'}</label>
               <input
                 type="number"
                 step="0.0001"
@@ -720,23 +780,23 @@ function Wallet() {
                 Cancelar
               </button>
               <button className={styles.btnSuccess} onClick={handleWithdrawUsdt} disabled={loading}>
-                {loading ? 'Autorizando operación...' : 'Retirar USDT On-Chain'}
+                {loading ? 'Confirmando...' : (modalType === 'transferUsdt' ? 'Confirmar envío' : 'Confirmar retiro')}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* MODAL DE DEPÓSITO DE USDT */}
+      {/* MODAL DE DEPÓSITO DE GARANTÍA USDT */}
       {modalType === 'depositUsdt' && (
-        <div className={styles.modalOverlay}>
+        <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="modal-deposit-title">
           <div className={styles.modalContent}>
-            <h3 className={styles.modalTitle}>Depositar Garantía USDT</h3>
+            <h3 id="modal-deposit-title" className={styles.modalTitle}>Guardar garantía en USDT</h3>
             <p className={styles.modalDesc}>
-              Aportarás USDT a la Bóveda CollateralVault.sol para respaldar tus compromisos u operar en el protocolo. Se solicitará la aprobación del token si es la primera vez.
+              Aportarás USDT como garantía para respaldar tus compromisos u operar en la plataforma. Si es tu primera vez, te pediremos una autorización previa.
             </p>
             <div className={styles.inputGroup}>
-              <label className={styles.inputLabel}>Monto a depositar en USDT:</label>
+              <label className={styles.inputLabel}>Monto a guardar en USDT:</label>
               <input
                 type="number"
                 step="0.0001"
@@ -752,7 +812,7 @@ function Wallet() {
                 Cancelar
               </button>
               <button className={styles.btnSuccess} onClick={handleDepositUsdt} disabled={loading}>
-                {loading ? 'Autorizando / Depositando...' : 'Depositar en Bóveda'}
+                {loading ? 'Confirmando...' : 'Guardar garantía'}
               </button>
             </div>
           </div>

@@ -27,9 +27,6 @@ function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Estado del modal de política de cuenta única
-  const [showPolicyModal, setShowPolicyModal] = useState(false);
-
   // Parámetro de retorno seguro (returnTo)
   const urlParams = new URLSearchParams(location.search);
   const returnTo = getSafeReturnTo(urlParams.get('returnTo'));
@@ -37,20 +34,7 @@ function Login() {
   useEffect(() => {
     // Inicialización del instalador PWA
     initPWAInstall();
-
-    // Mostrar el modal de política de cuenta única solo la primera vez por sesión
-    if (sessionStorage.getItem('policyModalShown') !== 'true') {
-      setShowPolicyModal(true);
-      sessionStorage.setItem('policyModalShown', 'true');
-    }
   }, []);
-
-  /**
-   * Cierra el modal de política
-   */
-  const closePolicyModal = () => {
-    setShowPolicyModal(false);
-  };
 
   /**
    * Alterna la visibilidad del campo contraseña
@@ -107,7 +91,7 @@ function Login() {
 
           if (result.requires_terms_acceptance) {
             showCustomAlert(
-              'Tu sesión está activa, pero necesitas aceptar los documentos legales vigentes para operar. Podrás entrar y explorar, pero las acciones estarán bloqueadas hasta aceptar.',
+              'Actualizamos nuestras condiciones; acéptalas al entrar para operar normalmente.',
               () => {
                 window.location.href = returnTo || '/dashboard';
               }
@@ -118,16 +102,16 @@ function Login() {
             window.location.href = returnTo || '/dashboard';
           }
         } else {
-          showCustomAlert('Error: La respuesta del servidor no incluyó un token de sesión.');
+          showCustomAlert('No pudimos iniciar tu sesión ahora. Intenta de nuevo en un momento.');
         }
       } else {
-        const errorResult = await response.json().catch(() => ({ message: 'Error de autenticación' }));
-        showCustomAlert(`Error: ${errorResult.message || 'Credenciales inválidas'}`);
+        const errorResult = await response.json().catch(() => ({ message: 'Revisa tu usuario y contraseña.' }));
+        showCustomAlert(errorResult.message || 'Revisa tu usuario y contraseña.');
         setPassword(''); // Limpieza defensiva del campo contraseña
       }
     } catch (error) {
       console.error('[Login] Error de red o conexión al servidor:', error);
-      showCustomAlert('No se pudo conectar con el servidor. Asegúrate de que está en funcionamiento.');
+      showCustomAlert('No pudimos conectarnos ahora. Revisa tu internet e inténtalo de nuevo.');
     } finally {
       setIsLoading(false);
     }
@@ -235,33 +219,18 @@ function Login() {
           Registrarse
         </Link>
 
+        {/* Nota discreta de política de cuenta única (sin pop-up bloqueante) */}
+        <p style={{ marginTop: '1rem', textAlign: 'center', fontSize: '0.84rem', color: '#94a3b8' }}>
+          Solo se permite una cuenta por persona.
+        </p>
+
         {/* Enlace de regreso instantáneo con React Router */}
-        <div style={{ marginTop: '2rem', textAlign: 'center' }}>
+        <div style={{ marginTop: '1.25rem', textAlign: 'center' }}>
           <Link to="/" className={styles.backHomeLink}>
             ← Volver al sitio principal
           </Link>
         </div>
       </div>
-
-      {/* Modal de Advertencia de Política de Cuenta Única */}
-      {showPolicyModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
-            <button className={styles.modalCloseBtn} onClick={closePolicyModal} aria-label="Cerrar modal">
-              &times;
-            </button>
-            <div className={styles.modalIcon}>💡</div>
-            <h3 className={styles.modalTitle}>Aviso Importante</h3>
-            <p className={styles.modalText}>
-              Para mantener nuestra comunidad justa, segura y libre de estafadores, te recordamos que solo se permite
-              una cuenta por persona. ¡Gracias por tu colaboración!
-            </p>
-            <button className={styles.btnSubmit} onClick={closePolicyModal}>
-              Entendido
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

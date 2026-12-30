@@ -719,7 +719,7 @@ export default function PublicationsFeed({
                       </div>
                       {holdAmount > 0 && (
                         <div style={{ fontSize: '10px', color: '#f472b6', marginTop: '5px', opacity: 0.9 }}>
-                          {holdAmount.toLocaleString('es-ES')} {blueLabel} en hold por verificación KYC
+                          {holdAmount.toLocaleString('es-ES')} {blueLabel} retenidos mientras se verifica la identidad
                         </div>
                       )}
                     </div>

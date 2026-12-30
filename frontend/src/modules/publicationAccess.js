@@ -76,12 +76,13 @@ function notice(parent, options = {}) {
       'background:rgba(255,255,255,0.06)',
       'border:1px solid rgba(148,163,184,0.22)',
       'color:#cbd5e1',
-      'width:34px',
-      'height:34px',
+      'width:44px',
+      'height:44px',
       'border-radius:10px',
       'font-size:1.25rem',
       'line-height:1',
       'cursor:pointer',
+      'touch-action:manipulation',
       'display:flex',
       'align-items:center',
       'justify-content:center'
@@ -119,7 +120,7 @@ function notice(parent, options = {}) {
   };
 
   const stepWallet = makeStep(1, 'Crea tu billetera', 'Necesaria para operar y proteger tus fondos.');
-  const stepKyc = makeStep(2, 'Verifica tu identidad (KYC)', 'Después de crear tu billetera, completa tu verificación.');
+  const stepKyc = makeStep(2, 'Verifica tu identidad', 'Después de crear tu billetera, completa tu verificación.');
   steps.append(stepWallet.row, stepKyc.row);
   panel.append(steps);
 
@@ -152,14 +153,15 @@ function notice(parent, options = {}) {
   retry.textContent = 'Volver a comprobar';
   retry.style.cssText = [
     'flex:1',
-    'min-height:42px',
+    'min-height:44px',
     'border-radius:10px',
     'border:1px solid rgba(148,163,184,0.32)',
     'background:rgba(255,255,255,0.06)',
     'color:#e2e8f0',
     'font-size:0.86rem',
     'font-weight:500',
-    'cursor:pointer'
+    'cursor:pointer',
+    'touch-action:manipulation'
   ].join(';');
   actions.append(retry);
 
@@ -170,14 +172,15 @@ function notice(parent, options = {}) {
     closeBtn.textContent = 'Cerrar';
     closeBtn.style.cssText = [
       'flex:1',
-      'min-height:42px',
+      'min-height:44px',
       'border-radius:10px',
       'border:1px solid rgba(148,163,184,0.2)',
       'background:transparent',
       'color:#cbd5e1',
       'font-size:0.86rem',
       'font-weight:500',
-      'cursor:pointer'
+      'cursor:pointer',
+      'touch-action:manipulation'
     ].join(';');
     closeBtn.onclick = options.onClose;
     actions.append(closeBtn);
@@ -249,7 +252,7 @@ async function checkView(view) {
         'Para publicar, primero crea tu billetera. Después podrás verificar tu identidad.');
       return false;
     } else {
-      view.text.textContent = 'Tu billetera ya está lista. Solo te falta completar tu verificación de identidad (KYC) para publicar o realizar operaciones.';
+      view.text.textContent = 'Tu billetera ya está lista. Solo te falta completar tu verificación de identidad para publicar o realizar operaciones.';
       view.wallet.href='/wallet.html';
       view.wallet.onclick=null;
       view.wallet.style.display='flex';
@@ -257,7 +260,7 @@ async function checkView(view) {
     }
     view.wallet.hidden = false;
   } catch {
-    view.text.textContent = 'No pudimos comprobar tu estado en este momento. Puedes volver a intentarlo; esto no significa que haya sido rechazado.';
+    view.text.textContent = 'No pudimos comprobar tu cuenta ahora. Intenta de nuevo en un momento.';
   } finally {
     view.retry.disabled = false;
   }
@@ -385,7 +388,7 @@ export function showWalletRequiredModal({ reason = 'task', pubId = null } = {}) 
   const cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.textContent = 'Ahora no';
-  cancel.style.cssText = 'display:flex;align-items:center;justify-content:center;width:100%;min-height:42px;border-radius:10px;border:1px solid rgba(148,163,184,0.25);background:transparent;color:#cbd5e1;font-size:0.88rem;font-weight:500;cursor:pointer';
+  cancel.style.cssText = 'display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;border-radius:10px;border:1px solid rgba(148,163,184,0.25);background:transparent;color:#cbd5e1;font-size:0.88rem;font-weight:500;cursor:pointer;touch-action:manipulation';
   cancel.onclick = dismiss;
 
   const retry=document.createElement('button');

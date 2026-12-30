@@ -48,6 +48,9 @@ export default function SolidarioHistoryModal({ isOpen, onClose }) {
     <div
       id="solidarioHistoryModal"
       className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="solidario-history-title"
       style={{ display: 'flex' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -67,9 +70,9 @@ export default function SolidarioHistoryModal({ isOpen, onClose }) {
           &times;
         </span>
 
-        <h2 style={{ color: '#e83e8c', marginBottom: '5px' }}>Historial de Causas</h2>
+        <h2 id="solidario-history-title" style={{ color: '#e83e8c', marginBottom: '5px' }}>Historial de Causas</h2>
         <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '20px' }}>
-          Registro inmutable y transparente de tus recaudaciones pasadas
+          Historial de tus recaudaciones.
         </p>
 
         <div

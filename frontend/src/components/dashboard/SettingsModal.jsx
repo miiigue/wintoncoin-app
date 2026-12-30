@@ -163,6 +163,9 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
     <div
       id="settingsModal"
       className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
       style={{ display: 'flex' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -180,7 +183,7 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
           &times;
         </span>
 
-        <h2 style={{ marginBottom: '20px' }}>⚙️ Configuración</h2>
+        <h2 id="settings-modal-title" style={{ marginBottom: '20px' }}>⚙️ Configuración</h2>
 
         {/* Sección de Notificaciones */}
         <div className="settings-section">
@@ -196,7 +199,7 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
           {loadStatus === 'error' && (
             <div role="alert" style={{ marginBottom: '16px', padding: '10px 12px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fecaca', fontSize: '0.86em', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
               <span>No pudimos cargar tus preferencias. Reintenta antes de modificarlas.</span>
-              <button type="button" onClick={() => setLoadAttempt(n => n + 1)} style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(254, 202, 202, 0.4)', background: 'transparent', color: '#ffffff', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+              <button type="button" onClick={() => setLoadAttempt(n => n + 1)} style={{ minHeight: '44px', padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(254, 202, 202, 0.4)', background: 'transparent', color: '#ffffff', cursor: 'pointer', whiteSpace: 'nowrap', touchAction: 'manipulation' }}>
                 Reintentar
               </button>
             </div>
@@ -261,7 +264,7 @@ export default function SettingsModal({ isOpen, onClose, onLogout }) {
             <div className="notification-setting-info">
               <strong>🚀 Tareas oficiales públicas</strong>
               <p style={{ fontSize: '0.85em', color: '#999', margin: '5px 0 0 0' }}>
-                Avisos cuando WintonCoin publique nuevas tareas oficiales. Desactivado por defecto.
+                Avísame cuando haya nuevas tareas oficiales.
               </p>
             </div>
             <label className="admin-switch">

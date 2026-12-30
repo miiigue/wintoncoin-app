@@ -145,7 +145,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const note=document.createElement('p');
         note.style.cssText='margin:0 0 16px;font-size:0.88rem;color:#cbd5e1;line-height:1.45;';
-        note.textContent='Tu pago quedó confirmado y registrado de forma auditable. Tus saldos y compromisos RED reflejan el resultado confirmado en la red.';
+        note.textContent='Tu pago quedó confirmado y registrado. Tus saldos y compromisos RED ya están actualizados.';
         dialog.appendChild(note);
 
         const actions=document.createElement('div');
@@ -222,7 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 :recoveringPayment?'Consultando pago…'
                 :preparingPayment?'Preparando pago…'
                 :id?'Consultar pago pendiente'
-                :button.hasAttribute('data-sale-payment')?'Ya recibí mi compra · Revisar pago'
+                :button.hasAttribute('data-sale-payment')?'Ya lo recibí · Revisar pago'
                 :'Confirmar Pago';
             button.title=isOtherParticipant
                 ?'Hay un pago en curso para otro participante. Espera a que finalice antes de continuar.'
@@ -230,7 +230,7 @@ document.addEventListener('DOMContentLoaded', () => {
             button.classList.toggle('confirming-state',Boolean(id&&!isOtherParticipant));
         });
         document.querySelectorAll('[data-sale-payment-status]').forEach(note=>{
-            note.textContent=cancellingPurchase?'Comprobando si la compra se puede cancelar…':recoveringPayment?'Estamos consultando tu pago. No necesitas volver a autorizarlo.':preparingPayment?'Estamos preparando el resumen para que revises el importe antes de autorizar.':id?(recoveryNotice||'Tu compra tiene un pago pendiente. Consulta su estado antes de volver a autorizar.'):'Tu compra está aprobada. Cuando recibas el producto o servicio, revisa el pago y autorízalo con tu dispositivo.';
+            note.textContent=cancellingPurchase?'Comprobando si la compra se puede cancelar…':recoveringPayment?'Estamos consultando tu pago. No necesitas volver a autorizarlo.':preparingPayment?'Estamos preparando el resumen para que revises el importe antes de autorizar.':id?(recoveryNotice||'Tu compra tiene un pago pendiente. Consulta su estado antes de volver a autorizar.'):'Compra aprobada. Cuando la recibas, confirma el pago.';
         });
         if(window.currentPublication?.is_sell_post)document.querySelectorAll('button[data-action="desist"]').forEach(button=>{
             button.disabled=cancellingPurchase||preparingPayment;
@@ -507,7 +507,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         } catch (error) {
             console.error('Error al inicializar la página de detalle:', error);
-            elements.content.innerHTML = `<p class="error-message">No se pudo cargar la publicación. ${escapeHtml(error.message || 'Error inesperado.')}</p>`;
+            elements.content.innerHTML = `<p class="error-message">No pudimos cargar esta publicación ahora. Intenta de nuevo en un momento.</p>`;
         }
     }
 
@@ -871,7 +871,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (p.phone_number) {
                     const whatsappLink = `https://wa.me/${p.phone_number.replace(/\D/g, '')}`;
                     actionButtons += `
-                        <a href="${whatsappLink}" target="_blank" class="action-button whatsapp-button" title="Contactar por WhatsApp">
+                        <a href="${whatsappLink}" target="_blank" rel="noopener noreferrer" class="action-button whatsapp-button" title="Contactar por WhatsApp">
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
                             Contactar
                         </a>
@@ -895,7 +895,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `).join('');
                     return `
                         <div class="form-response-step">
-                            <span class="form-response-step-badge">Paso ${stepNum}</span>
+                            <span class="form-response-step-badge">Paso ${escapeHtml(stepNum)}</span>
                             ${fieldsHTML}
                         </div>
                     `;
@@ -1080,17 +1080,17 @@ document.addEventListener('DOMContentLoaded', () => {
                         actionHTML = `<button class="action-button desist" data-action="desist" style="background-color: #4b5563; color: white;">Retirar solicitud</button>`;
                         break;
                     case 'approved': {
-                        const completeLabel = pub.is_sell_post ? 'Ya recibí mi compra · Revisar pago' : 'He culminado';
+                        const completeLabel = pub.is_sell_post ? 'Ya lo recibí · Revisar pago' : 'He culminado';
                         acceptButtonHTML = `
                             <div class="detail-primary-actions">
-                                <span class="detail-primary-note" ${pub.is_sell_post ? 'data-sale-payment-status role="status"' : ''}>${pub.is_sell_post ? 'Tu compra está aprobada. Cuando recibas el producto o servicio, revisa el pago y autorízalo con tu dispositivo.' : '¡Has sido aprobado! Ahora puedes proceder a realizar la tarea.'}</span>
+                                <span class="detail-primary-note" ${pub.is_sell_post ? 'data-sale-payment-status role="status"' : ''}>${pub.is_sell_post ? 'Compra aprobada. Cuando la recibas, confirma el pago.' : '¡Has sido aprobado! Ahora puedes proceder a realizar la tarea.'}</span>
                                 <div style="display: flex; gap: 12px; margin-top: 12px; flex-wrap: wrap;">
-                                    <button class="action-button complete" data-action="complete" ${pub.is_sell_post ? 'data-sale-payment' : ''} style="flex: 1; min-width: 150px;">${completeLabel}</button>
-                                    <button class="action-button desist" data-action="desist" style="flex: 1; min-width: 150px; background-color: #ef4444; color: white;">${pub.is_sell_post ? 'Cancelar compra' : 'Abandonar tarea'}</button>
+                                    <button class="action-button complete" data-action="complete" ${pub.is_sell_post ? 'data-sale-payment' : ''} style="flex: 1; min-width: 150px; min-height: 44px; touch-action: manipulation;">${completeLabel}</button>
+                                    <button class="action-button desist" data-action="desist" style="flex: 1; min-width: 150px; min-height: 44px; touch-action: manipulation; background-color: #ef4444; color: white;">${pub.is_sell_post ? 'Cancelar compra' : 'Abandonar tarea'}</button>
                                 </div>
                             </div>
                         `;
-                        duplicateCompleteButtonHTML = `<button class="action-button complete" data-action="complete" ${pub.is_sell_post ? 'data-sale-payment' : ''}>${completeLabel}</button>`;
+                        duplicateCompleteButtonHTML = `<button class="action-button complete" data-action="complete" ${pub.is_sell_post ? 'data-sale-payment' : ''} style="min-height: 44px; touch-action: manipulation;">${completeLabel}</button>`;
                         break;
                     }
                     case 'completed':
@@ -1113,7 +1113,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     case 'not_participating':
                     default:
                         if (pub.available_slots > 0 && !pub.is_paused) {
-                            const kycNotice = pub.requires_kyc_to_accept ? `<div class="kyc-notice-badge" hidden style="background:rgba(234,179,8,0.1);border:1px solid rgba(234,179,8,0.3);color:#fef08a;padding:8px 12px;border-radius:8px;font-size:0.85rem;margin-bottom:10px;text-align:center;">🔒 Esta tarea se liquida en blockchain y requiere verificación de identidad (KYC) aprobada.</div>` : '';
+                            const kycNotice = pub.requires_kyc_to_accept ? `<div class="kyc-notice-badge" hidden style="background:rgba(234,179,8,0.1);border:1px solid rgba(234,179,8,0.3);color:#fef08a;padding:8px 12px;border-radius:8px;font-size:0.85rem;margin-bottom:10px;text-align:center;">🔒 Esta tarea requiere verificación de identidad aprobada.</div>` : '';
                             acceptButtonHTML = `${kycNotice}<button class="action-button accept" data-action="accept">${verb}</button>`;
                         } else if (pub.is_paused) {
                             messageHTML = `<div class="status-pending">El autor ha pausado las nuevas solicitudes para esta tarea.</div>`;
@@ -1509,7 +1509,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 return;
                             }
                             if (uploadedEvidenceUrls.length === 0) {
-                                showCustomAlert('El creador de esta publicación exige imágenes como evidencia. Por favor sube al menos una imagen.');
+                                showCustomAlert('Esta publicación requiere al menos una foto de evidencia para completarla.');
                                 return;
                             }
                             isSubmittingCompletion = true;
@@ -1532,7 +1532,7 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'desist': {
                 if(cancellingPurchase)return;
                 const isPending = button && button.textContent.toLowerCase().includes('solicitud');
-                const confirmMsg = window.currentPublication?.is_sell_post ? '¿Deseas cancelar esta compra? El servidor comprobará si aún es posible. Un pago ya enviado no se puede cancelar desde aquí.' : isPending
+                const confirmMsg = window.currentPublication?.is_sell_post ? '¿Deseas cancelar esta compra? Verificaremos si aún es posible; un pago ya enviado no se puede cancelar.' : isPending
                     ? '¿Deseas retirar tu solicitud para esta tarea? Tu postulación será eliminada y el cupo quedará libre para otros postulantes.'
                     : '¿Deseas abandonar esta tarea? Tu participación se cancelará y el cupo se liberará de inmediato para otros ayudantes.';
                 showCustomConfirm(confirmMsg, async () => {
@@ -1560,7 +1560,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Abrir modal de consentimiento informado y desglose financiero bancario
                     await payWithConsent(`/publications/${publicationId}/confirm-payment`,{confirmerUsername:storedUsername,workerUsername:userInAction},window.currentPublication?.blue_cost,userInAction);
                 } catch (err) {
-                    showCustomAlert("Error al preparar autorización: " + err.message);
+                    showCustomAlert(err?.message || 'No pudimos preparar el pago. Intenta de nuevo.');
                 } finally {
                     button.disabled=false;
                     button.removeAttribute('aria-busy');
@@ -1628,7 +1628,7 @@ Puedes ver los detalles aquí:`;
             console.error('Error al compartir la publicación:', error);
             // Ignorar de forma silenciosa si el usuario canceló la acción (AbortError)
             if (error.name !== 'AbortError') {
-                showCustomAlert(error.message || 'Ocurrió un error al intentar compartir.');
+                showCustomAlert('No pudimos compartir la publicación ahora. Intenta de nuevo.');
             }
         }
     }
@@ -1677,7 +1677,7 @@ Puedes ver los detalles aquí:`;
         const validFeeType = (typeof rawFee === 'number' && Number.isInteger(rawFee)) || (typeof rawFee === 'string' && /^\d+$/.test(rawFee));
         const feeBpsNum = validFeeType ? Number(rawFee) : NaN;
         if(terms?.success !== true || !validFeeType || feeBpsNum < 0 || feeBpsNum > 10000){
-            throw new Error(terms?.message||'No se pudo comprobar la comisión del contrato. Intenta nuevamente.');
+            throw new Error(terms?.message||'No pudimos comprobar la comisión. Intenta nuevamente.');
         }
         const resolvedAction={...(action||{endpoint:`/publications/${pubId}/confirm-payment`,body:{confirmerUsername:storedUsername,workerUsername}}),expectedFeeBps:String(feeBpsNum)};
         return fetchFromServer(resolvedAction.endpoint,'POST',{...resolvedAction.body,expectedFeeBps:resolvedAction.expectedFeeBps});
@@ -1753,7 +1753,7 @@ Puedes ver los detalles aquí:`;
                 result = JSON.parse(responseText);
             } catch (e) {
                 console.error("Respuesta no-JSON del servidor:", responseText);
-                showCustomAlert(responseText || `Error inesperado del servidor.`);
+                showCustomAlert('No pudimos completar esta operación ahora. Intenta de nuevo.');
                 throw new Error("Respuesta no-JSON del servidor");
             }
 
@@ -1798,7 +1798,7 @@ Puedes ver los detalles aquí:`;
                                 }
                             },
                             () => {
-                                reject(new Error('Acción cancelada: Debes aceptar los términos y condiciones vigentes.'));
+                                reject(new Error('Acción cancelada: para continuar necesitas aceptar los términos y condiciones vigentes.'));
                             }
                         );
                     });
@@ -1814,10 +1814,10 @@ Puedes ver los detalles aquí:`;
                     return null;
                 }
 
-                // Interceptar bloqueo por KYC obligatorio para pagos on-chain (Cumplimiento AML / FinTech)
+                // Interceptar bloqueo por verificación de identidad requerida
                 if (response.status === 403 && (result.code === 'KYC_REQUIRED_FOR_ONCHAIN_TASKS' || result.requires_kyc)) {
                     showCustomConfirm(
-                        (result.message || 'Para aceptar tareas con pago en blockchain debes tener tu verificación de identidad (KYC) aprobada.') + '\n\n¿Deseas ir a tu Billetera para completar tu verificación?',
+                        (result.message || 'Para aceptar esta tarea necesitas tener tu verificación de identidad aprobada.') + '\n\n¿Deseas ir a tu Billetera para completar tu verificación?',
                         () => { window.location.href = '/wallet'; },
                         { confirmText: 'Ir a mi Billetera', cancelText: 'Ahora no' }
                     );

@@ -95,6 +95,9 @@ export default function PublicationTypeModal({
         <div
           className="prelaunch-modal-overlay"
           id="createPostPrelaunchModal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="prelaunch-modal-title"
           style={{ display: 'flex' }}
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
@@ -102,21 +105,17 @@ export default function PublicationTypeModal({
         >
           <div className="prelaunch-modal">
             <div className="prelaunch-modal-icon">🚀</div>
-            <h3 className="prelaunch-modal-title">Prelanzamiento activo</h3>
+            <h3 id="prelaunch-modal-title" className="prelaunch-modal-title">Prelanzamiento activo</h3>
             <div className="prelaunch-modal-text">
               <p>
-                Estamos preparando la apertura de las publicaciones comunitarias. Mientras el <strong>Prelanzamiento</strong> esté activo,
-                puedes explorar el contenido habilitado, consultar tu perfil y revisar tus saldos.
-              </p>
-              <p>
-                La creación de publicaciones para usuarios permanecerá bloqueada hasta que el lanzamiento sea aprobado. Solo la cuenta
-                oficial de la plataforma puede publicar contenido educativo, promocional o de prueba durante esta etapa.
+                Publicar permanecerá pausado hasta que el lanzamiento sea aprobado; por ahora puedes explorar y participar en las publicaciones activas.
               </p>
             </div>
             <button
               type="button"
               className="prelaunch-modal-btn"
               id="createPostPrelaunchAccept"
+              style={{ minHeight: '44px', touchAction: 'manipulation' }}
               onClick={() => {
                 setShowPrelaunchNotice(false);
                 onClose();
@@ -133,6 +132,9 @@ export default function PublicationTypeModal({
         <div
           id="publicationTypeModal"
           className="modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="publication-type-modal-title"
           style={{ display: 'flex' }}
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
@@ -149,7 +151,7 @@ export default function PublicationTypeModal({
               &times;
             </span>
 
-            <h2>¿Qué te gustaría hacer?</h2>
+            <h2 id="publication-type-modal-title">¿Qué te gustaría hacer?</h2>
             <p>Elige una opción para continuar. Cada acción te llevará a un formulario específico.</p>
 
             <div className="modal-options">
@@ -195,7 +197,7 @@ export default function PublicationTypeModal({
                   </svg>
                 </div>
                 <h3>Venta / Ofrecer Servicio</h3>
-                <p>Recibirás BLUE por un producto, servicio o monedas que vendas a otros usuarios.</p>
+                <p>Recibirás BLUE por un producto o servicio que ofrezcas a otros usuarios.</p>
               </a>
 
               {/* Opción 3: Recibir Donaciones (Donation) */}

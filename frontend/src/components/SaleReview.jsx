@@ -47,7 +47,7 @@ function Review({saleId,publication,autoLoad}) {
         setNotice(error.message);
       } else {
         setNotice(sending && [429,503].includes(error?.status)
-          ? 'No pudimos confirmar el envío. El servicio o la cuota de patrocinio de red podrían estar temporalmente limitados. Espera unos minutos. '+retry
+          ? 'Hay mucha demanda ahora. Intenta en unos minutos. '+retry
           : 'No pudimos confirmar el estado. '+retry);
       }
     }finally{lock.current=false;setBusy(false);}
@@ -75,37 +75,39 @@ function Review({saleId,publication,autoLoad}) {
   const buyer=data?.role==='buyer', timed=Number(m?.extraDays)>0;
   const signed=data?.signed===true;
   const signable=data?.state==='frozen' && data.signed===false && !expired(data);
+  const buyerLabel = data?.buyerUsername ? `@${data.buyerUsername}` : (m?.buyer ? `${String(m.buyer).slice(0,6)}…${String(m.buyer).slice(-4)}` : '');
+  const sellerLabel = data?.sellerUsername ? `@${data.sellerUsername}` : (m?.seller ? `${String(m.seller).slice(0,6)}…${String(m.seller).slice(-4)}` : '');
+  const shortRef = data?.txHash ? String(data.txHash).slice(0,8) : '';
   return <section className="sale-extension" style={{marginBlock:'1rem',padding:'1rem',border:'1px solid #426080',borderRadius:12}}>
     <h3>Venta #{saleId}</h3>
-    {data?.state==='available' && (buyer?<button type="button" disabled={busy} onClick={()=>act('quote')}>Ya recibí la compra · Revisar pago</button>:
+    {data?.state==='available' && (buyer?<button type="button" disabled={busy} onClick={()=>act('quote')} style={{minHeight:'44px',touchAction:'manipulation'}}>Ya recibí la compra · Revisar pago</button>:
       <p>Cuando el comprador confirme la recepción podrás revisar y firmar.</p>)}
     {signable && <>
       <p>{buyer?'Comprador':'Vendedor'} · Precio {fmt(m.price)} BLUE</p>
-      <p>Comprador · Comisión ordinaria {fmt(BigInt(a.payerFee)-BigInt(a.extraFee))} y adicional {fmt(a.extraFee)} BLUE.
-        Total {fmt(a.total)} BLUE. Aporta {fmt(a.blueAmount)} BLUE y asume {fmt(a.redAmount)} RED.</p>
+      <p>Comprador · Total {fmt(a.total)} BLUE (comisión base {fmt(BigInt(a.payerFee)-BigInt(a.extraFee))}{BigInt(a.extraFee)>0n?` y extra ${fmt(a.extraFee)}`:''} BLUE). Aporta {fmt(a.blueAmount)} BLUE y asume {fmt(a.redAmount)} RED.</p>
       <p>Vendedor · Comisión {fmt(a.publisherFee)} BLUE. Recibe {fmt(a.net)} BLUE netos.</p>
-      {timed && <p>Los BLUE recibidos quedan bloqueados {m.extraDays} días. Deberás cubrir esos compromisos con otros BLUE en parking (no bloqueados por plazos de compromiso).</p>}
-      <p>El parking ordinario dura 30 días. Vencimiento único {Number(m.extraDays)+30} días después de la confirmación.
-        Puedes amortizar antes. Las comisiones pactadas se mantienen.</p>
-      <p>Comprador · {m.buyer}</p><p>Vendedor · {m.seller}</p>
+      {timed && <p>Estos BLUE quedarán bloqueados {m.extraDays} días. Mientras tanto, tus otros vencimientos se cubren con tu saldo BLUE disponible o en espera.</p>}
+      <p>Plazo de espera: 30 días. Vencimiento total del compromiso RED: {Number(m.extraDays)+30} días desde la confirmación. Puedes cubrirlo antes manteniendo las comisiones pactadas.</p>
+      {buyerLabel && <p>Comprador: {buyerLabel}</p>}
+      {sellerLabel && <p>Vendedor: {sellerLabel}</p>}
       <p style={{whiteSpace:'pre-wrap'}}>{data.termsText}</p>
-      <p>Firma válida hasta {new Date(Number(m.deadline)*1000).toLocaleString('es')}.</p>
-      <label><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/>
-        {buyer?'Confirmo la recepción y autorizo el pago indicado.':'Acepto la comisión, el importe neto y las condiciones de disponibilidad.'}</label>
-      <p>Con ambas firmas se podrá ejecutar el pago.</p>
-      <button type="button" disabled={!accepted||busy} onClick={()=>act('sign')}>Firmar como {buyer?'comprador':'vendedor'}</button>
+      <p>Resumen válido hasta {new Date(Number(m.deadline)*1000).toLocaleString('es')}.</p>
+      <label style={{display:'flex',gap:'8px',alignItems:'flex-start',minHeight:'44px',cursor:'pointer'}}><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/>
+        <span>{buyer?'Confirmo la recepción y autorizo el pago indicado.':'Acepto la comisión, el importe neto y las condiciones de disponibilidad.'}</span></label>
+      <p>Con ambas firmas se ejecutará el pago.</p>
+      <button type="button" disabled={!accepted||busy} onClick={()=>act('sign')} style={{minHeight:'44px',touchAction:'manipulation'}}>Firmar como {buyer?'comprador':'vendedor'}</button>
     </>}
-    {data?.state==='frozen' && (expired(data)?<p>La autorización venció. {buyer&&
-      <button type="button" disabled={busy} onClick={()=>act('withdraw')}>Retirar cotización vencida</button>}</p>:
+    {data?.state==='frozen' && (expired(data)?<p>Este resumen venció. {buyer&&
+      <button type="button" disabled={busy} onClick={()=>act('withdraw')} style={{minHeight:'44px',touchAction:'manipulation'}}>Actualizar resumen</button>}</p>:
       signed && <p>{data.buyerSigned && data.sellerSigned?'Ambas firmas están registradas.':'Tu firma está registrada. La venta espera la otra firma.'}</p>)}
     {data?.state==='prepared'&&<p>El pago está preparado. Aún falta verificar su envío. Puedes reanudar esta operación sin firmar de nuevo.</p>}
-    {data?.state==='submitted'&&<p role="status">{includedNotice(data)||'El pago espera confirmación de la red. Puedes consultar su estado sin repetir el envío ni la firma.'}</p>}
-    {(data?.state==='prepared'||(data?.state==='frozen'&&data.buyerSigned&&data.sellerSigned&&!expired(data)))&&<button type="button" disabled={busy} onClick={()=>act('resume')}>Reanudar sin otra firma</button>}
-    {data?.state==='withdrawn'&&<><p>La cotización se retiró. {buyer?'Revisa las nuevas condiciones antes de autorizar.':'Espera a que el comprador solicite otra cotización.'}</p>
-      {buyer&&<button type="button" disabled={busy} onClick={()=>act('quote')}>Solicitar nueva cotización</button>}</>}
-    {data?.state==='confirmed'&&data.receipt&&<p>Pago confirmado. Referencia {data.txHash}</p>}
+    {data?.state==='submitted'&&<p role="status">{includedNotice(data)||'El pago espera confirmación. Puedes consultar su estado sin repetir el envío ni la firma.'}</p>}
+    {(data?.state==='prepared'||(data?.state==='frozen'&&data.buyerSigned&&data.sellerSigned&&!expired(data)))&&<button type="button" disabled={busy} onClick={()=>act('resume')} style={{minHeight:'44px',touchAction:'manipulation'}}>Reanudar sin otra firma</button>}
+    {data?.state==='withdrawn'&&<><p>Este resumen venció. {buyer?'Actualiza el resumen para revisar las condiciones vigentes antes de autorizar.':'Espera a que el comprador actualice el resumen.'}</p>
+      {buyer&&<button type="button" disabled={busy} onClick={()=>act('quote')} style={{minHeight:'44px',touchAction:'manipulation'}}>Actualizar resumen</button>}</>}
+    {data?.state==='confirmed'&&data.receipt&&<p>Pago confirmado. Referencia {shortRef}</p>}
     <p role="status">{notice}</p>
-    <button type="button" disabled={busy} onClick={()=>act(data?.state==='submitted'?'resume':'')}>Consultar estado</button>
+    <button type="button" disabled={busy} onClick={()=>act(data?.state==='submitted'?'resume':'')} style={{minHeight:'44px',touchAction:'manipulation'}}>Consultar estado</button>
   </section>;
 }
 
@@ -131,7 +133,7 @@ export function mountSaleReviews(host,publication) {
       root.render([...new Set(ids)].map((saleId,i)=><Review key={saleId} autoLoad={i===0} saleId={String(saleId)} publication={publication}/>));
     }catch{
       const retry=document.createElement('button');
-      retry.type='button';retry.textContent='Reintentar consulta de venta';retry.onclick=check;
+      retry.type='button';retry.textContent='Reintentar consulta de venta';retry.style.minHeight='44px';retry.style.touchAction='manipulation';retry.onclick=check;
       slot.replaceChildren(retry);
     }
   }

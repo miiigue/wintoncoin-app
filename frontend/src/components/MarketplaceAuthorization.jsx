@@ -35,13 +35,13 @@ function SponsorshipInfo({onDismiss}) {
       if(event.key==='Tab'){event.preventDefault();dismissButton.current.focus();}
       if(event.key==='Escape')event.stopPropagation();
     }}>
-    <h3 id="sponsor-info-title" style={{margin:'0 0 10px',fontSize:'1.12rem'}}>¿Qué son las transacciones patrocinadas?</h3>
+    <h3 id="sponsor-info-title" style={{margin:'0 0 10px',fontSize:'1.12rem'}}>¿Qué son los envíos gratis?</h3>
     <div id="sponsor-info-description" style={{fontSize:'0.92rem',color:'#e2e8f0'}}>
-      <p>Cuando hay cupo, WintonCoin cubre el costo de enviar tu pago a la red. La comisión de la plataforma se cobra por separado.</p>
-      <p>Hay un límite diario por persona y un presupuesto compartido. Si se agota tu cupo o el presupuesto, podrás volver a intentarlo cuando haya disponibilidad.</p>
+      <p>WintonCoin cubre el costo de red cuando hay cupo disponible. La comisión de la plataforma se cobra por separado.</p>
+      <p>Hay un límite diario por persona y un cupo compartido. Si se agota, podrás volver a intentarlo cuando haya disponibilidad.</p>
     </div>
     <div className="operation-actions">
-      <button ref={dismissButton} type="button" onClick={onDismiss} style={{minHeight:'44px',fontWeight:700}}>Entendido</button>
+      <button ref={dismissButton} type="button" onClick={onDismiss} style={{minHeight:'44px',fontWeight:700,touchAction:'manipulation'}}>Entendido</button>
     </div>
   </dialog>;
 }
@@ -177,7 +177,7 @@ function Dialog({id,quote,onClose}) {
       present(result);
     }catch(e){
       if(closed.current)return;
-      if(submitting){setCheckOnly(true);setMessage((e.status?'El servidor respondió: '+e.message+' ':'No pudimos confirmar el resultado del envío. ')+'Consulta este mismo pago antes de repetirlo. Referencia: '+id);}
+      if(submitting){setCheckOnly(true);setMessage('No pudimos confirmar el pago. Revisa su estado antes de repetirlo. Ref. '+String(id).slice(0,8));}
       else setMessage(e.message||'No se pudo completar la autorización.');
     }finally{inFlight.current=false;if(!closed.current){setBusy(false);setPhase('idle');}}
   }
@@ -190,7 +190,7 @@ function Dialog({id,quote,onClose}) {
     {checkOnly&&!included&&<p role="status">Lo estamos revisando por ti. Puedes cerrar esta ventana sin repetir el pago.</p>}
     {a&&<div style={{background:'rgba(255,255,255,0.05)',padding:'12px 14px',borderRadius:'10px',marginBottom:'14px',border:'1px solid rgba(255,255,255,0.08)'}}>
       {concept&&<p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Concepto:</strong> {concept}</p>}
-      <p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Destinatario:</strong> {recipient?`@${recipient} `:''}<span className="operation-address" style={{color:'#38bdf8',fontSize:'0.85rem'}}>{a.payee}</span></p>
+      <p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Destinatario:</strong> {recipient?`@${recipient}`:<span className="operation-address" style={{color:'#38bdf8',fontSize:'0.85rem'}}>{a.payee}</span>}</p>
       <p style={{margin:'4px 0'}}><strong>Importe:</strong> {formatUnits(a.amount,6)} BLUE</p>
       <p style={{margin:'4px 0'}}><strong>Comisión:</strong> {formatUnits(BigInt(a.amount)*BigInt(a.feeBps)/10000n,6)} BLUE</p>
       <p><strong>Total:</strong> {formatUnits(BigInt(a.amount)+BigInt(a.amount)*BigInt(a.feeBps)/10000n,6)} BLUE</p>
@@ -208,7 +208,7 @@ function Dialog({id,quote,onClose}) {
             :quota.remaining===0?'Agotaste tu cupo diario.':null}
         </p>
         {!loadingQuota&&!hasQuota(quota)&&<button type="button" disabled={busy}
-          style={{minHeight:'44px',padding:'8px 12px'}} onClick={refreshQuota}>Actualizar cupo</button>}
+          style={{minHeight:'44px',padding:'8px 12px',touchAction:'manipulation'}} onClick={refreshQuota}>Actualizar cupo</button>}
       </>}
       {!checkOnly&&quota?.enabled&&<button
         type="button"
@@ -227,10 +227,11 @@ function Dialog({id,quote,onClose}) {
           color:(!quota.globalExhausted&&quota.remaining>0)?'#56efc0':'#fde68a',
           fontSize:'0.86rem',
           fontWeight:600,
-          cursor:'pointer'
+          cursor:'pointer',
+          touchAction:'manipulation'
         }}
       >
-        {(!quota.globalExhausted&&quota.remaining>0)?`Has usado: ${quota.used} de ${quota.limit} transacciones disponibles ⓘ`:'Por ahora no hay envíos disponibles. Ver detalles ⓘ'}
+        {(!quota.globalExhausted&&quota.remaining>0)?`Has usado: ${quota.used} de ${quota.limit} envíos gratis de hoy ⓘ`:'Sin envíos gratis disponibles ahora. Ver detalles ⓘ'}
       </button>}
     </div>}
     <p style={{fontSize:'0.85rem',color:'#94a3b8',marginBottom:'14px',lineHeight:'1.4'}}>
@@ -249,14 +250,14 @@ function Dialog({id,quote,onClose}) {
       {busy && <span className="spinner" style={{display:'inline-block',width:'18px',height:'18px',border:'2px solid #38bdf8',borderTopColor:'transparent',borderRadius:'50%',animation:'spin 1s linear infinite',flexShrink:0}}></span>}
       <p role="status" style={{margin:0,fontSize:'0.9rem',color:checkOnly?'#38bdf8':'#f1f5f9',lineHeight:'1.4'}}>{message}</p>
     </div>
-    {checkOnly&&retryAvailable&&<button disabled={busy} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',marginBottom:'10px',width:'100%',cursor:'pointer'}} onClick={()=>{
+    {checkOnly&&retryAvailable&&<button disabled={busy} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',marginBottom:'10px',width:'100%',cursor:'pointer',touchAction:'manipulation'}} onClick={()=>{
       if(inFlight.current)return;
       setQuota(null);setLoadingQuota(true);setReviewingRetry(true);setCheckOnly(false);setPhase('review');
       setMessage('Revisa el mismo importe y destinatario. Solo se pedirá otra firma si el servidor sigue sin registrar un envío.');
     }}>Revisar pago sin enviar</button>}
     <div style={{display:'flex',gap:'10px',justifyContent:'flex-end',flexWrap:'wrap'}}>
-      <button disabled={busy&&!checkOnly&&phase==='sending'} onClick={()=>close(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1',minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:'pointer'}}>Cerrar</button>
-      <button disabled={busy||(!a&&!checkOnly)||noSponsorship} onClick={confirm} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:noSponsorship?'not-allowed':'pointer',opacity:noSponsorship?0.55:1}}>{busy?(phase==='signing'?'Esperando tu dispositivo…':phase==='sending'?'Enviando autorización…':'Consultando pago…'):checkOnly?'Consultar estado del pago':'Confirmar con mi dispositivo'}</button>
+      <button disabled={busy&&!checkOnly&&phase==='sending'} onClick={()=>close(null)} style={{background:'transparent',border:'1px solid #64748b',color:'#cbd5e1',minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:'pointer',touchAction:'manipulation'}}>Cerrar</button>
+      <button disabled={busy||(!a&&!checkOnly)||noSponsorship} onClick={confirm} style={{minHeight:'44px',padding:'10px 18px',borderRadius:'8px',cursor:noSponsorship?'not-allowed':'pointer',opacity:noSponsorship?0.55:1,touchAction:'manipulation'}}>{busy?(phase==='signing'?'Esperando tu dispositivo…':phase==='sending'?'Enviando autorización…':'Consultando pago…'):checkOnly?'Consultar estado del pago':'Confirmar con mi dispositivo'}</button>
     </div>
     {showSponsorInfo&&<SponsorshipInfo onDismiss={()=>setShowSponsorInfo(false)}/>}
   </section></div>;

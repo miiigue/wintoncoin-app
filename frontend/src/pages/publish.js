@@ -66,9 +66,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             const val = parseFloat(blueCostInput.value.replace(',', '.'));
             if (!isPreLaunch) {
                 if (isNaN(val) || val <= 0) {
-                    pubCostCalculator.textContent = `Moneda: BLUE Real (Transacción directa sin multiplicador)`;
+                    pubCostCalculator.textContent = `Importe en BLUE`;
                 } else {
-                    pubCostCalculator.textContent = `Valor Nominal: ${val} BLUE (Transacción real)`;
+                    pubCostCalculator.textContent = `Importe: ${val} BLUE`;
                 }
                 return;
             }
@@ -169,7 +169,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // --- Redirect if not logged in ---
     setTimeout(() => {
         if (!storedUsername) {
-            showCustomAlert('Debes iniciar sesión para publicar.', () => { window.location.href = 'index.html'; });
+            showCustomAlert('Inicia sesión para publicar.', () => { window.location.href = 'index.html'; });
             return;
         }
     }, 100);
@@ -314,7 +314,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (commissionPercentage > 0) {
                     noticeContainer.innerHTML = `
                         <div class="commission-notice">
-                            <p>Nota: Al completarse, esta transacción generará una comisión del <strong>${commissionPercentage}%</strong> para la plataforma. La comisión se añade al compromiso RED del usuario que se beneficia del servicio/producto.</p>
+                            <p>Al completarse, se aplicará una comisión de plataforma del <strong>${commissionPercentage}%</strong>, que se suma al compromiso RED de quien recibe el bien o servicio.</p>
                         </div>
                     `;
                 }
@@ -341,11 +341,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (repeatCooldownWrapper) repeatCooldownWrapper.style.display = 'none';
         pageTitle.textContent = 'Crear una Oferta de Venta';
         titleLabel.textContent = '¿Qué ofreces a cambio de BLUE?';
-        titleInput.placeholder = 'Ej: 50 USD por PayPal o Ej: Diseño de logo profesional';
-        titleHint.textContent = 'Un nombre claro y conciso para lo que ofreces.';
+        titleInput.placeholder = 'Ej: Diseño de logo, clases de inglés o reparación a domicilio';
+        titleHint.textContent = 'Un nombre claro y conciso para el producto o servicio que ofreces.';
         descriptionLabel.textContent = 'Descripción y Condiciones:';
-        descriptionInput.placeholder = 'Ej: Ofrezco mis servicios para crear un logo vectorial de alta calidad. Incluye 3 revisiones...';
-        descriptionHint.textContent = 'Detalla tu oferta. Si ofreces dinero, especifica el método de pago (banco, etc.) y cualquier condición.';
+        descriptionInput.placeholder = 'Ej: Ofrezco mis servicios para crear un logo moderno, clases personalizadas o entrega a domicilio. Incluye...';
+        descriptionHint.textContent = 'Detalla lo que ofreces: tiempos de entrega, modalidad, lugar y condiciones.';
 
         const sellLabel = document.querySelector('#sell-wrapper label');
         if (sellLabel) {
@@ -365,7 +365,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (repeatCooldownWrapper) repeatCooldownWrapper.style.display = 'none';
         pageTitle.textContent = 'Crear una Campaña de Donación';
         titleLabel.textContent = 'Título de tu Causa o Campaña:';
-        titleInput.placeholder = 'Ej: Ayuda para medicinas, paraalimentos de nuestro refugio, ';
+        titleInput.placeholder = 'Ej: Ayuda para medicinas o alimentos para nuestro refugio';
         titleHint.textContent = 'Un título inspirador que resuma tu necesidad.';
         descriptionLabel.textContent = 'Describe tu Causa:';
         descriptionInput.placeholder = 'Ej: Somos un refugio de animales que necesita fondos para comprar 100kg de alimento este mes...';
@@ -515,20 +515,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                 } else {
                     item.remove();
-                    let errMsg = 'Error al subir la imagen.';
-                    try {
-                        const errData = await res.json();
-                        const detailText = [errData.message, errData.details].filter(Boolean).join(' - ');
-                        if (detailText) {
-                            errMsg += ` Detalle: ${detailText}`;
-                        }
-                    } catch (e) {}
-                    showCustomAlert(errMsg);
+                    showCustomAlert('No pudimos subir tu foto. Intenta de nuevo.');
                 }
             } catch (err) {
                 console.error(err);
                 item.remove();
-                showCustomAlert(`Error de red al subir la imagen: ${err.message}`);
+                showCustomAlert('No pudimos subir tu foto. Intenta de nuevo.');
             }
         }
     }
@@ -543,17 +535,23 @@ document.addEventListener('DOMContentLoaded', async () => {
             const okButton = document.createElement('button');
             okButton.textContent = 'Entendido';
             okButton.className = 'ok-button';
+            okButton.style.minHeight = '44px';
+            okButton.style.touchAction = 'manipulation';
             okButton.onclick = hideDonationWarningModal;
             donationModalActions.appendChild(okButton);
         } else if (mode === 'confirm') {
             const cancelButton = document.createElement('button');
             cancelButton.textContent = 'Cancelar';
             cancelButton.className = 'cancel-button';
+            cancelButton.style.minHeight = '44px';
+            cancelButton.style.touchAction = 'manipulation';
             cancelButton.onclick = hideDonationWarningModal;
 
             const confirmButton = document.createElement('button');
             confirmButton.textContent = 'Confirmar y Publicar';
             confirmButton.className = 'confirm-button';
+            confirmButton.style.minHeight = '44px';
+            confirmButton.style.touchAction = 'manipulation';
             confirmButton.onclick = () => {
                 hideDonationWarningModal();
                 submitPublicationForm();

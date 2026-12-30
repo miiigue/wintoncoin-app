@@ -93,7 +93,7 @@ export default function DashboardHeader({
     const lower = rawMsg.toLowerCase();
     if (lower.includes('pago') || lower.includes('pagad') || lower.includes('acreditad') || lower.includes('ganad') || lower.includes('💰')) {
       title = 'Pago Confirmado';
-      badge = 'Blockchain';
+      badge = 'Comprobante';
       badgeColor = '#10b981';
       badgeBg = 'rgba(16, 185, 129, 0.15)';
       icon = '💰';
@@ -191,10 +191,10 @@ export default function DashboardHeader({
             <div className="dropdown-content" id="profileDropdown" style={{ display: 'block' }}>
               <a href="como-funciona.html" onClick={() => setProfileOpen(false)}>¿Cómo funciona?</a>
               <Link to="/wallet" style={{ color: '#10B981', fontWeight: 600 }} onClick={() => setProfileOpen(false)}>
-                Billetera Web3
+                Mi Billetera
               </Link>
               <Link to="/exchange" style={{ color: '#38bdf8', fontWeight: 600 }} onClick={() => setProfileOpen(false)}>
-                Exchange BLUE/USDT
+                Cambiar BLUE / USDT
               </Link>
               <a href="history.html" onClick={() => setProfileOpen(false)}>Historial</a>
               <a href="transactions.html" onClick={() => setProfileOpen(false)}>Transacciones</a>
@@ -428,11 +428,15 @@ export default function DashboardHeader({
                                   border: 'none',
                                   color: copiedHash === parsed.txHash ? '#10b981' : '#38bdf8',
                                   cursor: 'pointer',
-                                  padding: 0,
-                                  fontSize: '0.72rem',
-                                  fontWeight: 600
+                                  minHeight: '44px',
+                                  padding: '0 10px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  fontSize: '0.78rem',
+                                  fontWeight: 600,
+                                  touchAction: 'manipulation'
                                 }}
-                                title="Copiar referencia de blockchain"
+                                title="Copiar referencia"
                               >
                                 {copiedHash === parsed.txHash ? '¡Copiado!' : 'Copiar'}
                               </button>
@@ -481,6 +485,9 @@ export default function DashboardHeader({
       {/* Modal Centro de Historial de Notificaciones (Paridad 100% con renderHistoryModal) */}
       {historyModalOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="notifications-history-title"
           style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100000, padding: '16px' }}
           onClick={() => setHistoryModalOpen(false)}
         >
@@ -490,13 +497,14 @@ export default function DashboardHeader({
           >
             {/* Cabecera del Modal */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 20px', borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
-              <h3 style={{ margin: 0, color: '#fff', fontSize: '1.15rem', fontWeight: 700 }}>
+              <h3 id="notifications-history-title" style={{ margin: 0, color: '#fff', fontSize: '1.15rem', fontWeight: 700 }}>
                 📜 Historial de Notificaciones
               </h3>
               <button
                 type="button"
+                aria-label="Cerrar"
                 onClick={() => setHistoryModalOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '1.4rem', cursor: 'pointer' }}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '1.4rem', minWidth: '44px', minHeight: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', touchAction: 'manipulation' }}
               >
                 &times;
               </button>
@@ -594,11 +602,15 @@ export default function DashboardHeader({
                                 border: 'none',
                                 color: copiedHash === parsed.txHash ? '#10b981' : '#38bdf8',
                                 cursor: 'pointer',
-                                padding: 0,
-                                fontSize: '0.75rem',
-                                fontWeight: 600
+                                minHeight: '44px',
+                                padding: '0 10px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                fontSize: '0.78rem',
+                                fontWeight: 600,
+                                touchAction: 'manipulation'
                               }}
-                              title="Copiar hash de referencia"
+                              title="Copiar referencia"
                             >
                               {copiedHash === parsed.txHash ? '✓ Copiado' : 'Copiar'}
                             </button>

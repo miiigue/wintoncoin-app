@@ -38,8 +38,8 @@ export function mountSaleTerms({host, title, price, api, authorUsername, session
       if (revision!==generation) return;
       root.render(<React.Fragment key={revision}>
         {invalidated && <div role="alert" className="sale-extension">
-          <p>La selección anterior ya no es válida. Revisa el plazo o elige una venta ordinaria.</p>
-          <button type="button" onClick={()=>{invalidated=false;refresh();}}>Continuar sin plazo adicional</button>
+          <p>El precio cambió. Elige un nuevo plazo o publica sin plazo extra.</p>
+          <button type="button" onClick={()=>{invalidated=false;refresh();}} style={{minHeight:'44px',touchAction:'manipulation'}}>Publicar sin plazo extra</button>
         </div>}
         {body}
       </React.Fragment>);
@@ -76,7 +76,7 @@ export function mountSaleTerms({host, title, price, api, authorUsername, session
         render(preview);
       } catch {
         render(<div className="sale-extension"><p role="status">No pudimos verificar los plazos de esta venta.</p>
-          <button type="button" onClick={refresh}>Consultar plazos</button></div>);
+          <button type="button" onClick={refresh} style={{minHeight:'44px',touchAction:'manipulation'}}>Consultar plazos</button></div>);
       } finally {clearTimeout(timeout);}
     },450);
   }
@@ -88,7 +88,7 @@ export function mountSaleTerms({host, title, price, api, authorUsername, session
     read() {
       if (accepted && (amount()!==accepted.gross || headline()!==accepted.name ||
           !validQuote(accepted.quote,accepted.gross))) refresh();
-      if (invalidated) throw Error('Revisa el plazo de compromiso o confirma que prefieres la venta ordinaria.');
+      if (invalidated) throw Error('El precio cambió. Elige un nuevo plazo o confirma publicar sin plazo extra.');
       if(required&&!accepted)throw Error('Revisa y acepta el importe neto de tu venta antes de publicar.');
       return accepted?.choice;
     }

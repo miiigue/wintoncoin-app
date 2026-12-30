@@ -84,14 +84,6 @@ function Register() {
 
   // Estados generales
   const [isLoading, setIsLoading] = useState(false);
-  const [showPolicyModal, setShowPolicyModal] = useState(false);
-  const [showReferralModal, setShowReferralModal] = useState(false);
-  const [referralModalData, setReferralModalData] = useState({
-    isSpecial: false,
-    code: 'SOSVENEZUELA',
-    cause: 'Censo Humanitario SOS Venezuela',
-    reward: 200,
-  });
 
   // Parámetro de retorno seguro
   const urlParams = new URLSearchParams(location.search);
@@ -122,23 +114,8 @@ function Register() {
     let isCancelled = false;
     initPWAInstall();
 
-    const effectiveRef = extractReferralFromSearch(location.search) || getPendingReferralCode();
     const API_URL = getApiUrl();
-    const openWelcomeModalsIfGuest = () => {
-      if (isCancelled) return;
-      if (!effectiveRef) {
-        if (sessionStorage.getItem('referralModalShown') !== 'true') {
-          setShowReferralModal(true);
-          sessionStorage.setItem('referralModalShown', 'true');
-        } else if (sessionStorage.getItem('policyModalShown') !== 'true') {
-          setShowPolicyModal(true);
-          sessionStorage.setItem('policyModalShown', 'true');
-        }
-      } else if (sessionStorage.getItem('policyModalShown') !== 'true') {
-        setShowPolicyModal(true);
-        sessionStorage.setItem('policyModalShown', 'true');
-      }
-    };
+    // Sin pop-ups bloqueantes al abrir Registro: el campo de referido queda accesible en el formulario y ?ref= se conserva.
 
     // 0. Guardia de sesión Zero-Trust: si ya está autenticado y verificado, pasar al dashboard
     checkAuthStatus()
@@ -150,17 +127,13 @@ function Register() {
             window.location.replace(returnTo || '/dashboard');
           } else {
             if (session.email) setEmail(session.email);
-            setShowReferralModal(false);
-            setShowPolicyModal(false);
             setCurrentStep('otp');
           }
           return;
         }
-        openWelcomeModalsIfGuest();
       })
       .catch(() => {
         // Invitado o error temporal de red: permitir continuar flujo de registro
-        openWelcomeModalsIfGuest();
       });
 
     // 1. Cargar documentos legales activos
@@ -200,22 +173,7 @@ function Register() {
         if (!isCancelled) setIsCountryRestrictionEnabled(true);
       });
 
-    // 3. Cargar configuración de referidos
-    fetch(`${API_URL}/api/referral-settings`)
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
-        if (!isCancelled && data) {
-          setReferralModalData({
-            isSpecial: !!data.referral_custom_share_code_enabled,
-            code: data.referral_custom_share_code || 'SOSVENEZUELA',
-            cause: data.referral_custom_share_code_cause_title || 'Censo Humanitario SOS Venezuela',
-            reward: Math.round(parseFloat(data.referral_reward_amount || '200')),
-          });
-        }
-      })
-      .catch(err => console.error('[Register] Error cargando referral settings:', err));
-
-    // 4. Comprobar si ya había una verificación pendiente en localStorage (Persistencia al cerrar o cambiar de app en móvil)
+    // 3. Comprobar si ya había una verificación pendiente en localStorage (Persistencia al cerrar o cambiar de app en móvil)
     const pendingStep = localStorage.getItem('pendingVerificationStep');
     const pendingEmail = localStorage.getItem('pendingVerificationEmail');
     const pendingPhone = localStorage.getItem('pendingVerificationPhone');
@@ -820,7 +778,7 @@ function Register() {
                 id="username"
                 required
                 maxLength={30}
-                placeholder="Ej: CryptoMaster_23"
+                placeholder="Ej: juan_perez23"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);
@@ -918,9 +876,10 @@ function Register() {
           <div className={styles.wizardFormContainer}>
             <h2 className={styles.stepTitle}>Revisión y Aceptación Legal</h2>
             <p style={{ fontSize: '0.88rem', color: '#64748b', marginBottom: '16px', textAlign: 'center' }}>
-              Lee detenidamente y marca cada casilla para confirmar tu conformidad antes de crear tu cuenta.
+              Marca cada casilla para confirmar que estás de acuerdo antes de crear tu cuenta. Solo se permite una cuenta por persona.
             </p>
 
+            {/* Directiva expresa: se mantienen los 6 checkboxes separados con redacción clara y cotidiana */}
             <div className={styles.agreementsContainer}>
               <label className={styles.checkboxContainer}>
                 <input
@@ -928,7 +887,7 @@ function Register() {
                   checked={agreements.termsGeneral}
                   onChange={(e) => setAgreements(a => ({ ...a, termsGeneral: e.target.checked }))}
                 />
-                <span>He leído y acepto los <a href="terms.html" target="_blank" rel="noopener noreferrer">Términos y Condiciones</a> de WintonCoin.</span>
+                <span>Acepto los <a href="terms.html" target="_blank" rel="noopener noreferrer">Términos y Condiciones</a> de WintonCoin.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -937,7 +896,7 @@ function Register() {
                   checked={agreements.privacyPolicy}
                   onChange={(e) => setAgreements(a => ({ ...a, privacyPolicy: e.target.checked }))}
                 />
-                <span>He leído y acepto la <a href="privacy.html" target="_blank" rel="noopener noreferrer">Política de Privacidad</a> de WintonCoin.</span>
+                <span>Acepto la <a href="privacy.html" target="_blank" rel="noopener noreferrer">Política de Privacidad</a> de WintonCoin.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -946,7 +905,7 @@ function Register() {
                   checked={agreements.termsPreLaunch}
                   onChange={(e) => setAgreements(a => ({ ...a, termsPreLaunch: e.target.checked }))}
                 />
-                <span>Acepto que las recompensas en pre-lanzamiento se acumulan en mi Perfil de Impulsor según el <a href="https://boosters.wintoncoin.com/" target="_blank" rel="noopener noreferrer">programa de impulsores</a>.</span>
+                <span>Entiendo que las recompensas de pre-lanzamiento se guardan en mi Perfil de Impulsor según el <a href="https://boosters.wintoncoin.com/" target="_blank" rel="noopener noreferrer">programa de impulsores</a>.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -955,7 +914,7 @@ function Register() {
                   checked={agreements.termsEconomic}
                   onChange={(e) => setAgreements(a => ({ ...a, termsEconomic: e.target.checked }))}
                 />
-                <span>Comprendo que en WintonCoin todos somos garantes y parte del compromiso mutuo: los tokens BLUE y RED sustentan una economía colaborativa donde la comunidad entera es el respaldo.</span>
+                <span>Entiendo que BLUE y RED funcionan en una economía colaborativa respaldada por los compromisos de la comunidad.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -964,7 +923,7 @@ function Register() {
                   checked={agreements.termsDebt}
                   onChange={(e) => setAgreements(a => ({ ...a, termsDebt: e.target.checked }))}
                 />
-                <span>Acepto que los compromisos RED cuentan con plazo de vigencia y podrán amortizarse automáticamente con mis BLUE.</span>
+                <span>Acepto que los compromisos RED tienen una fecha límite; al vencer se aplicarán mis BLUE elegibles disponibles y, si faltan, quedará saldo pendiente por cubrir.</span>
               </label>
 
               <label className={styles.checkboxContainer}>
@@ -973,7 +932,7 @@ function Register() {
                   checked={agreements.termsRisk}
                   onChange={(e) => setAgreements(a => ({ ...a, termsRisk: e.target.checked }))}
                 />
-                <span>Reconozco los riesgos asociados con el uso de la plataforma. Durante el pre-lanzamiento, los tokens no tienen valor monetario real.</span>
+                <span>Entiendo los riesgos de usar la plataforma y que, durante el pre-lanzamiento, los BLUE IOU no tienen valor en dinero real.</span>
               </label>
             </div>
 
@@ -1093,97 +1052,6 @@ function Register() {
           ← Volver al sitio principal
         </a>
       </div>
-
-      {/* Modal de Referidos */}
-      {showReferralModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
-            <button className={styles.modalCloseBtn} onClick={() => setShowReferralModal(false)}>&times;</button>
-            <div style={{ fontSize: '2.5rem', marginBottom: '8px' }}>
-              {referralModalData.isSpecial ? '🤝' : '🎁'}
-            </div>
-            <h3 style={{ margin: '0 0 12px', color: '#00d2ff', fontSize: '1.3rem' }}>
-              {referralModalData.isSpecial ? '¡Campaña Especial Activa!' : '¿No tienes código de referido?'}
-            </h3>
-            {referralModalData.isSpecial ? (
-              <>
-                <p style={{ fontSize: '0.95rem', color: '#e2e8f0', lineHeight: 1.5, marginBottom: '12px' }}>
-                  ¿Quieres usar el código <strong style={{ color: '#ffd700', fontFamily: 'monospace' }}>{referralModalData.code}</strong> de la causa humanitaria <strong style={{ color: '#00d2ff' }}>"{referralModalData.cause}"</strong>?
-                </p>
-                <button
-                  className={styles.btnPrimary}
-                  style={{ width: '100%', background: 'linear-gradient(135deg, #00d2ff, #0072ff)' }}
-                  onClick={() => {
-                    const cleanSpecial = persistPendingReferralCode(referralModalData.code);
-                    setReferralCode(cleanSpecial || referralModalData.code);
-                    setShowReferralModal(false);
-                  }}
-                >
-                  Quiero mis {referralModalData.reward} BLUE IOU
-                </button>
-              </>
-            ) : (
-              <>
-                <p style={{ fontSize: '0.95rem', color: '#e2e8f0', lineHeight: 1.5, marginBottom: '16px' }}>
-                  Al registrarte con un código de referido obtienes <strong style={{ color: '#00ff87' }}>{referralModalData.reward} BLUE IOU</strong> de bienvenida.
-                </p>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <button
-                    className={styles.btnPrimary}
-                    style={{ background: '#16a34a' }}
-                    onClick={() => {
-                      window.open('https://www.wintoncoin.com', '_blank', 'noopener,noreferrer');
-                      setShowReferralModal(false);
-                    }}
-                  >
-                    Conseguir Código Oficial
-                  </button>
-                  <button className={styles.btnSecondary} onClick={() => setShowReferralModal(false)}>
-                    Continuar sin Código
-                  </button>
-                </div>
-              </>
-            )}
-            <div style={{ marginTop: '10px' }}>
-              <a
-                href="/blue-iou.html"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  minHeight: '44px',
-                  padding: '6px 12px',
-                  color: '#38bdf8',
-                  fontSize: '0.92rem',
-                  fontWeight: 600,
-                  textDecoration: 'underline',
-                }}
-              >
-                ¿Qué son los BLUE IOU? (abre en otra pestaña)
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal de Advertencia de Cuenta Única */}
-      {showPolicyModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
-            <button className={styles.modalCloseBtn} onClick={() => setShowPolicyModal(false)}>&times;</button>
-            <div style={{ fontSize: '2.5rem', marginBottom: '8px' }}>💡</div>
-            <h3 style={{ margin: '0 0 12px', color: '#fff', fontSize: '1.3rem' }}>Aviso Importante</h3>
-            <p style={{ fontSize: '0.95rem', color: '#cbd5e1', lineHeight: 1.5, marginBottom: '20px' }}>
-              Para mantener nuestra comunidad justa, segura y libre de estafadores, te recordamos que solo se permite una cuenta por persona. ¡Gracias por tu colaboración!
-            </p>
-            <button className={styles.btnPrimary} onClick={() => setShowPolicyModal(false)}>
-              Entendido
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

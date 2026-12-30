@@ -218,7 +218,7 @@ export default function WalletTabs({
               onClick={handleCardClick}
               onKeyDown={handleCardKeyDown}
               style={{ cursor: 'pointer', position: 'relative' }}
-              title="Ir a Billetera Web3"
+              title="Ir a Mi Billetera"
             >
               <div className="balance-items">
                 <div className="balance-item-wrapper">
@@ -245,7 +245,7 @@ export default function WalletTabs({
                     onClick={(e) => e.stopPropagation()}
                   >
                     <p>
-                      <strong>BLUE es una unidad digital utilitaria.</strong> Puedes usarla en las funciones habilitadas del protocolo, llevarla al exchange o quemarla para amortizar compromisos RED. No garantiza precio, liquidez ni redención en dinero.
+                      Tu saldo disponible en BLUE para usar en la app, cambiar o cubrir tus compromisos RED. No garantiza precio, liquidez ni redención en dinero.
                     </p>
                   </div>
 
@@ -267,10 +267,10 @@ export default function WalletTabs({
                         onClick={(e) => toggleTooltip('tooltip-proxima-liberacion', e)}
                         onKeyDown={(e) => handleTooltipKeyDown('tooltip-proxima-liberacion', e)}
                       >
-                        ⏳ En parking: {renderBalanceWithDecimals(parkingBlue)} BLUE {unlockCountdownStr ? `(${unlockCountdownStr})` : ''}
+                        ⏳ En espera: {renderBalanceWithDecimals(parkingBlue)} BLUE {unlockCountdownStr ? `(${unlockCountdownStr})` : ''}
                       </p>
 
-                      {/* Tooltip Explicativo Parking BLUE */}
+                      {/* Tooltip Explicativo BLUE en espera */}
                       <div
                         id="tooltip-proxima-liberacion"
                         className={`info-tooltip ${activeTooltip === 'tooltip-proxima-liberacion' ? 'show' : ''}`}
@@ -279,7 +279,7 @@ export default function WalletTabs({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <p>
-                          Tiempo restante para que tus tokens BLUE pendientes se liberen y estén disponibles para usar. Este período de espera protege a ambas partes en las transacciones.
+                          Tiempo restante para que tus BLUE en espera estén disponibles para vender. Mientras tanto, puedes usarlos para cubrir compromisos RED.
                         </p>
                       </div>
                     </div>
@@ -296,7 +296,7 @@ export default function WalletTabs({
               onClick={handleCardClick}
               onKeyDown={handleCardKeyDown}
               style={{ cursor: 'pointer', position: 'relative' }}
-              title="Ir a Billetera Web3"
+              title="Ir a Mi Billetera"
             >
               <div className="balance-items red-balance-items">
                 <div className="balance-item-wrapper red-balance-wrapper">
@@ -323,7 +323,7 @@ export default function WalletTabs({
                     onClick={(e) => e.stopPropagation()}
                   >
                     <p>
-                      <strong>Los tokens RED representan tu compromiso.</strong> Se crean cuando realizas un pago. Gracias a la <strong>Regla Materia-Antimateria</strong>, este compromiso se amortiza automáticamente al recibir tokens BLUE líquidos. Si llegas a la fecha límite sin haberlo amortizado, serás listado en la <strong>página L.O.V.</strong> (Lista de Obligaciones Vencidas).
+                      Este es tu compromiso RED: se cubre automáticamente cuando recibes BLUE, y tienes hasta esta fecha para completarlo.
                     </p>
                   </div>
 
@@ -363,7 +363,7 @@ export default function WalletTabs({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <p>
-                          Tiempo restante antes de que tu compromiso RED expire. Recuerda realizar trabajos o tareas remuneradas para recibir tokens BLUE; la aniquilación del compromiso será automática on-chain. Si llegas al límite, serás listado en la <strong>página L.O.V.</strong>.
+                          Este es tu compromiso RED: se cubre automáticamente cuando recibes BLUE, y tienes hasta esta fecha para completarlo.
                         </p>
                       </div>
                     </div>

@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
-    <title>Crear Publicación - Interfaz Smart Contract</title>
+    <title>Crear publicación - WintonCoin</title>
 
     <!-- Guard Inmediato de Autenticación: Si no hay sesión activa, redirige a login antes de renderizar -->
     <script>
@@ -64,8 +64,8 @@
             <div class="form-group-switch has-switch-header" id="evidence-wrapper">
                 <div class="switch-header">
                     <div class="switch-label-group">
-                        <label for="requiresEvidence">Exigir evidencias fotográficas</label>
-                        <small class="input-hint">El trabajador deberá subir fotos obligatoriamente para poder culminar la tarea.</small>
+                        <label for="requiresEvidence">Pedir evidencias fotográficas</label>
+                        <small class="input-hint">Quien realice la tarea subirá fotos para poder completarla.</small>
                     </div>
                     <label class="switch">
                         <input type="checkbox" id="requiresEvidence" name="requiresEvidence">
@@ -226,16 +226,12 @@
     </div>
 
     <!-- ========= NUEVO: Modal de Advertencia para Donaciones ========= -->
-    <div id="donationWarningModal" class="modal donation-warning-modal">
+    <div id="donationWarningModal" class="modal donation-warning-modal" role="dialog" aria-modal="true" aria-labelledby="donation-warning-title">
         <div class="modal-content">
             <span class="close-button donation-warning-close">&times;</span>
-            <h3>Uso Responsable de Solicitudes de Donación</h3>
+            <h3 id="donation-warning-title">Uso responsable de donaciones</h3>
             <p>
-                Esta sección es exclusiva para <strong>emergencias reales y causas humanitarias</strong>. Mentir o
-                cometer fraude es una falta grave que resultará en la <strong>suspensión permanente</strong> de tu
-                cuenta y posibles acciones legales.
-                <br><br>
-                Al continuar, declaras bajo juramento que tu solicitud es legítima y veraz.
+                Usa esta sección solo para causas y emergencias reales. Al publicar, confirmas que tu solicitud es verdadera.
             </p>
             <div class="modal-actions">
                 <!-- Los botones se insertarán aquí dinámicamente desde JS -->
@@ -245,10 +241,10 @@
     <!-- ============================================================= -->
 
     <!-- ========= Modal para Solicitar Tutor (Menores de Edad) ========= -->
-    <div id="tutorRequiredModal" class="modal">
+    <div id="tutorRequiredModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="tutor-required-title">
         <div class="modal-content" style="max-width: 600px;">
             <span class="close-button tutor-modal-close">&times;</span>
-            <h3>Autorización de Tutor Requerida</h3>
+            <h3 id="tutor-required-title">Autorización de Tutor Requerida</h3>
             <div class="info-box"
                 style="margin: 15px 0; background-color: #fff3cd; border-left-color: #ffc107; color: #856404;">
                 <strong>Por ser menor de edad</strong>, necesitas la autorización de un tutor (padre, madre o tutor

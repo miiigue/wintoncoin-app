@@ -71,7 +71,7 @@ function ForgotPassword() {
       }
     } catch (error) {
       console.error('[ForgotPassword] Error en request:', error);
-      showCustomAlert('No se pudo conectar con el servidor. Inténtalo más tarde.');
+      showCustomAlert('No pudimos conectarnos ahora. Revisa tu internet e inténtalo de nuevo.');
     } finally {
       setIsLoading(false);
     }
@@ -122,7 +122,7 @@ function ForgotPassword() {
       }
     } catch (error) {
       console.error('[ForgotPassword] Error en verify:', error);
-      showCustomAlert('No se pudo conectar con el servidor. Inténtalo más tarde.');
+      showCustomAlert('No pudimos conectarnos ahora. Revisa tu internet e inténtalo de nuevo.');
     } finally {
       setIsLoading(false);
     }
@@ -153,7 +153,7 @@ function ForgotPassword() {
         showCustomAlert(data.message || 'Error al reenviar el código.');
       }
     } catch {
-      showCustomAlert('No se pudo conectar con el servidor.');
+      showCustomAlert('No pudimos conectarnos ahora. Revisa tu internet e inténtalo de nuevo.');
     } finally {
       setIsLoading(false);
     }

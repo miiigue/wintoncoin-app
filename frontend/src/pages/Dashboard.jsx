@@ -537,8 +537,7 @@ export default function Dashboard() {
             onClick={(e) => e.stopPropagation()}
           >
             <p>
-              Estás en fase de pre-lanzamiento. Las recompensas en BLUE IOU se registran en el Perfil de Impulsor y los
-              saldos en la billetera principal se mantienen en cero hasta el lanzamiento oficial.
+              Etapa inicial: tus recompensas se guardan en tu saldo de Impulsor hasta el lanzamiento oficial.
             </p>
           </div>
         </div>

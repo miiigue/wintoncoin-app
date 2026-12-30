@@ -20,6 +20,14 @@ import { displayAmount } from '../modules/financialUnits.js';
 const fmt = displayAmount;
 const validAddress = value => typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value);
 const shortAddress = value => validAddress(value) ? value.slice(0, 6) + '…' + value.slice(-4) : 'Dirección pendiente de verificar';
+// Etiquetas amigables en español para el estado de las órdenes del usuario
+const ORDER_STATUS_LABELS = {
+  OPEN: 'Activa',
+  PARTIALLY_FILLED: 'Parcial',
+  FILLED: 'Completada',
+  CANCELLED: 'Cancelada'
+};
+const formatOrderStatus = status => ORDER_STATUS_LABELS[status] || status;
 
 export default function Exchange() {
   const [searchParams] = useSearchParams();
@@ -144,17 +152,17 @@ export default function Exchange() {
 
       const res = await web3OnChainService.createSellOrder(amountInput);
       setLastTxHash(res.txHash);
-      setFeedbackMsg(`¡Orden de venta enviada a la blockchain! Monto: ${fmt(amountInput)} BLUE.`);
+      setFeedbackMsg(`¡Orden de venta enviada! Monto: ${fmt(amountInput)} BLUE.`);
       setAmountInput('');
       await syncData();
     } catch (err) {
-      setErrorMsg(err.message || 'Error al procesar la venta en Optimism Sepolia');
+      setErrorMsg(err.message || 'No se pudo completar la venta. Inténtalo de nuevo.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Manejador de Compra de BLUE con USDT en Blockchain
+  // Manejador de Compra de BLUE con USDT
   const handleBuy = async () => {
     setErrorMsg(null);
     setFeedbackMsg(null);
@@ -168,18 +176,18 @@ export default function Exchange() {
       const res=await web3OnChainService.createBuyOrder(amountInput);
       setLastTxHash(res.txHash);
 
-      setFeedbackMsg(userRedCommitment>0?'La parte necesaria de los USDT quedó bloqueada como garantía para amortizar RED. Cualquier excedente entra como compra ordinaria solo después de cubrir completamente el compromiso.':'Orden de compra confirmada. Puede seguir esperando un vendedor; la tasa es nominal y depende de liquidez FIFO.');
+      setFeedbackMsg(userRedCommitment>0?'Los USDT necesarios quedaron reservados primero para cubrir tu compromiso RED. Cualquier excedente entra como compra normal al cubrirlo por completo.':'Orden de compra confirmada. Queda en la cola por orden de llegada y sujeta a disponibilidad y comisiones.');
 
       setAmountInput('');
       await syncData();
     } catch (err) {
-      setErrorMsg(err.message || 'Error al procesar la compra en Optimism Sepolia');
+      setErrorMsg(err.message || 'No se pudo completar la compra. Inténtalo de nuevo.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Cancelar orden activa en el Smart Contract
+  // Cancelar orden activa
   const handleCancelOrder = async (orderId) => {
     setErrorMsg(null);
     setFeedbackMsg(null);
@@ -188,14 +196,14 @@ export default function Exchange() {
       requireExchangeOperations();
       const res = await web3OnChainService.cancelOrder(orderId);
       setLastTxHash(res.txHash);
-      setFeedbackMsg(`Orden #${orderId} cancelada exitosamente en la blockchain.`);
+      setFeedbackMsg(`Orden #${orderId} cancelada correctamente.`);
       await syncData();
     } catch (err) {
-      setErrorMsg(err.message || 'No se pudo cancelar la orden on-chain');
+      setErrorMsg(err.message || 'No se pudo cancelar la orden.');
     }
   };
 
-  // Reclamar devoluciones pendientes en el Smart Contract
+  // Reclamar devoluciones pendientes
   const handleClaimRefunds = async () => {
     setErrorMsg(null);
     setFeedbackMsg(null);
@@ -206,7 +214,7 @@ export default function Exchange() {
       setFeedbackMsg(`¡Devoluciones reclamadas con éxito! Fondos transferidos a tu billetera.`);
       await syncData();
     } catch (err) {
-      setErrorMsg(err.message || 'Error al reclamar devoluciones');
+      setErrorMsg(err.message || 'No se pudieron reclamar las devoluciones.');
     }
   };
 
@@ -221,10 +229,10 @@ export default function Exchange() {
       if (!connectedWallet) throw new Error('No se pudo verificar tu billetera.');
       const res = await web3OnChainService.collateralizeUsdtOrder(orderId, amount);
       setLastTxHash(res.txHash);
-      setFeedbackMsg(`Orden #${orderId} afectada como garantía del compromiso RED manteniendo su prioridad FIFO.`);
+      setFeedbackMsg(`Orden #${orderId} asignada como garantía de tu compromiso RED sin perder su lugar en la cola.`);
       await syncData();
     } catch (err) {
-      setErrorMsg(err.message || 'No se pudo afectar la orden como garantía on-chain');
+      setErrorMsg(err.message || 'No se pudo asignar la orden como garantía.');
     } finally {
       setIsSubmitting(false);
     }
@@ -248,13 +256,13 @@ export default function Exchange() {
       setLastTxHash(res.txHash);
       try {
         await web3OnChainService.revokeAutomaticCollateralConsent();
-        setFeedbackMsg('La autorización on-chain quedó desactivada y la revocación fue registrada para futuras afectaciones. Las garantías ya bloqueadas no se liberan por esta acción.');
+        setFeedbackMsg('La protección automática quedó desactivada y la revocación fue registrada para futuras operaciones. Las garantías ya bloqueadas no se liberan por esta acción.');
       } catch {
-        setFeedbackMsg('La autorización on-chain quedó desactivada. No se pudo registrar todavía la revocación legal; usa “Revocar consentimiento registrado” para completar ese registro.');
+        setFeedbackMsg('La protección automática quedó desactivada. Aún falta registrar la revocación; usa “Revocar consentimiento registrado” para completarlo.');
       }
       await syncData();
     } catch (err) {
-      setErrorMsg(err.message || 'No se pudo actualizar la autorización automática.');
+      setErrorMsg(err.message || 'No se pudo actualizar la protección automática.');
     } finally { setIsSubmitting(false); }
   };
 
@@ -269,10 +277,10 @@ export default function Exchange() {
       const res = await web3OnChainService.setAutomaticExchangeCollateral(true);
       setLastTxHash(res.txHash);
       setConsentModalOpen(false);
-      setFeedbackMsg('Consentimiento vigente y autorización on-chain registrados. Al vencer RED, se aplica primero BLUE y solo el faltante elegible puede bloquear USDT del Exchange.');
+      setFeedbackMsg('Consentimiento y protección automática registrados. Si vence tu compromiso RED, se usará primero tu BLUE y luego el USDT necesario.');
       await syncData();
     } catch (err) {
-      setErrorMsg(err.message || 'No se pudo completar la autorización específica.');
+      setErrorMsg(err.message || 'No se pudo completar la autorización.');
     } finally { setIsSubmitting(false); }
   };
 
@@ -309,11 +317,11 @@ export default function Exchange() {
           <div className={styles.parityBadge}>
             <span className={styles.pulseDot}></span>
             <img src="/assets/icons/icon-64x64.png" alt="BLUE" style={{ width: '16px', height: '16px', borderRadius: '50%', objectFit: 'contain', verticalAlign: 'middle', marginRight: '4px' }} />
-            <span>Tasa nominal: 1 BLUE por 1 USDT</span>
+            <span>Referencia: 1 BLUE = 1 USDT</span>
           </div>
         </div>
 
-        {/* BARRA DE ESTADO WEB3 ON-CHAIN */}
+        {/* BARRA DE ESTADO DE BILLETERA */}
         <div style={{
           display: 'flex',
           alignItems: 'center',
@@ -336,7 +344,7 @@ export default function Exchange() {
               display: 'inline-block'
             }}></span>
             <span style={{ fontSize: '0.85rem', fontWeight: 600, color: connectedWallet ? '#10B981' : '#38BDF8' }}>
-              {connectedWallet ? '🟢 Billetera asociada verificada' : 'Consultando tu billetera asociada'}
+              {connectedWallet ? '🟢 Billetera verificada' : 'Consultando tu billetera'}
             </span>
             {connectedWallet && (
               <code style={{ fontSize: '0.78rem', background: 'rgba(0,0,0,0.3)', padding: '2px 6px', borderRadius: '4px', color: '#cbd5e1' }}>
@@ -344,10 +352,10 @@ export default function Exchange() {
               </code>
             )}
           </div>
-          <span>Autocustodia protegida</span>
+          <span>Solo tú controlas tu billetera</span>
         </div>
 
-        {/* ALERTA DE KYC ON-CHAIN (SI NO ESTÁ VERIFICADO EN COREPROTOCOL) */}
+        {/* ALERTA DE VERIFICACIÓN DE IDENTIDAD */}
         {connectedWallet && onChainState && !onChainState.isKYCVerified && (
           <div style={{
             background: 'rgba(245, 158, 11, 0.15)',
@@ -356,7 +364,7 @@ export default function Exchange() {
             padding: '12px 16px',
             marginBottom: '1.25rem',
             color: '#fbbf24',
-            fontSize: '0.85rem',
+            fontSize: '0.88rem',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -364,17 +372,16 @@ export default function Exchange() {
             gap: '8px'
           }}>
             <div>
-              <strong>⚠️ KYC On-Chain Pendiente:</strong> Tu dirección no está verificada en el contrato CoreProtocol.sol. Para colocar órdenes en el Exchange, completa la verificación de identidad de tu cuenta.
+              <strong>Verificación pendiente:</strong> Verifica tu identidad para comprar o vender aquí.
             </div>
-
           </div>
         )}
 
         {/* TÍTULO HERO */}
         <div className={styles.heroTitleSection}>
-          <h1 className={styles.mainTitle}>Exchange FIFO On-Chain</h1>
+          <h1 className={styles.mainTitle}>Cambiar BLUE y USDT</h1>
           <p role="status">
-            Intercambio institucional 1:1 en Optimism Sepolia con estricta prelación FIFO (First-In, First-Out).
+            Referencia 1 a 1 por orden de llegada, sujeta a disponibilidad y comisiones.
           </p>
         </div>
 
@@ -390,10 +397,10 @@ export default function Exchange() {
                 <a
                   href={`https://sepolia-optimism.etherscan.io/tx/${lastTxHash}`}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   style={{ color: '#38bdf8', textDecoration: 'underline' }}
                 >
-                  Ver transacción en Optimism Sepolia Etherscan ↗
+                  Ver comprobante ↗
                 </a>
               </div>
             )}
@@ -430,14 +437,16 @@ export default function Exchange() {
                 background: '#10b981',
                 color: '#fff',
                 border: 'none',
-                padding: '6px 14px',
+                minHeight: '44px',
+                padding: '8px 16px',
                 borderRadius: '8px',
                 fontWeight: 700,
-                fontSize: '0.8rem',
-                cursor: 'pointer'
+                fontSize: '0.85rem',
+                cursor: 'pointer',
+                touchAction: 'manipulation'
               }}
             >
-              Reclamar Fondos On-Chain
+              Reclamar fondos
             </button>
           </div>
         )}
@@ -460,7 +469,7 @@ export default function Exchange() {
             className={`${styles.tabBtn} ${activeTab === 'queue' ? styles.tabBtnActive : ''}`}
             onClick={() => handleTabChange('queue')}
           >
-            📋 Cola FIFO ({queueStatus === 'ready' ? publicQueue.sellOrders.length + publicQueue.buyOrders.length : '…'})
+            📋 Cola de órdenes ({queueStatus === 'ready' ? publicQueue.sellOrders.length + publicQueue.buyOrders.length : '…'})
           </button>
         </div>
 
@@ -499,8 +508,8 @@ export default function Exchange() {
             {/* Input de BLUE que recibes */}
             <div className={styles.inputGroup} style={{ marginTop: '0.75rem' }}>
               <div className={styles.inputHeader}>
-                <span>Tú recibes exactamente</span>
-                <span>Paridad Fija 1:1</span>
+                <span>Referencia estimada en BLUE</span>
+                <span>Según disponibilidad en la cola</span>
               </div>
               <div className={styles.inputRow}>
                 <input
@@ -521,56 +530,71 @@ export default function Exchange() {
             {publicQueue.protocolVersion === 'V6' && publicQueue.capabilities?.autoCollateral !== true ? <p>La garantía automática todavía no está disponible.</p> : <div className={styles.burnCheckboxRow}>
               <div>
                 <strong>Garantía automática al vencimiento: {onChainState?.automaticExchangeCollateral ? 'autorizada' : 'no autorizada'}</strong>
-                <div style={{ fontSize: '0.78rem', color: '#cbd5e1', marginTop: '2px' }}>
-                  Al vencer RED, una transacción de mantenimiento quema primero el BLUE disponible —incluido parking— y bloquea después únicamente el USDT necesario de tus órdenes activas, sin moverlo dos veces ni cambiar su prioridad FIFO.
+                <div style={{ fontSize: '0.82rem', color: '#e2e8f0', marginTop: '4px', lineHeight: 1.45 }}>
+                  Si vence tu compromiso RED, usaremos primero tu BLUE y luego tus USDT disponibles para cubrirlo.
                 </div>
-                <button type="button" className={styles.cancelBtn} disabled={isSubmitting || !connectedWallet} onClick={handleAutomaticCollateral} style={{ marginTop: '8px' }}>
+                <button type="button" className={styles.cancelBtn} disabled={isSubmitting || !connectedWallet} onClick={handleAutomaticCollateral} style={{ marginTop: '8px', minHeight: '44px' }}>
                   {onChainState?.automaticExchangeCollateral ? 'Desactivar para futuros bloqueos' : 'Autorizar protección automática'}
                 </button>
                 {!onChainState?.automaticExchangeCollateral && collateralConsent?.accepted && (
-                  <button type="button" className={styles.cancelBtn} disabled={isSubmitting} onClick={revokeInactiveConsent} style={{ marginTop: '8px', marginLeft: '8px' }}>
+                  <button type="button" className={styles.cancelBtn} disabled={isSubmitting} onClick={revokeInactiveConsent} style={{ marginTop: '8px', marginLeft: '8px', minHeight: '44px' }}>
                     Revocar consentimiento registrado
                   </button>
                 )}
               </div>
             </div>}
 
-            {/* Resumen de costos */}
+            {/* Resumen de tasa de referencia y disponibilidad */}
             <div className={styles.rateDetails}>
               <div className={styles.rateRow}>
-                <span>Tipo de Cambio</span>
-                <strong>1.0000 USDT = 1.0000 BLUE</strong>
+                <span>Tasa de referencia</span>
+                <strong style={{ textAlign: 'right' }}>Tasa de referencia: 1 BLUE = 1 USDT, sujeta a disponibilidad en la cola y comisiones.</strong>
               </div>
               <div className={styles.rateRow}>
-                <span>Red Blockchain</span>
-                <strong style={{ color: '#10b981' }}>Optimism Sepolia L2</strong>
-              </div>
-              <div className={styles.rateRow}>
-                <span>Disponibilidad en Cola FIFO</span>
+                <span>Disponibilidad en la cola</span>
                 <strong>{fmt(publicQueue.totalBlueForSale)} BLUE en venta ahora</strong>
               </div>
             </div>
 
-            {/* Botón de compra on-chain */}
+            {/* Aviso legal de prioridad de compromiso RED antes de confirmar compra */}
+            {userRedCommitment > 0 && (
+              <p
+                role="status"
+                style={{
+                  margin: '0 0 1rem',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  color: '#fde68a',
+                  fontSize: '0.86rem',
+                  lineHeight: 1.45
+                }}
+              >
+                Como tienes un compromiso RED activo, los USDT necesarios se reservarán primero para cubrirlo.
+              </p>
+            )}
+
+            {/* Botón de compra */}
             <button
               className={styles.actionBtn}
               disabled={isSubmitting || !connectedWallet || parsedAmount <= 0}
               onClick={handleBuy}
             >
               {isSubmitting
-                ? 'Autorizando operación...'
+                ? 'Confirmando operación...'
                 : !connectedWallet
                 ? 'Verificando cuenta…'
                 : userRedCommitment > 0
-                ? 'Comprar y Amortizar Compromiso RED'
-                : 'Comprar BLUE en FIFO Exchange'}
+                ? 'Comprar y cubrir compromiso RED'
+                : 'Comprar BLUE'}
             </button>
           </div>
         )}
 
         {consentModalOpen && collateralConsent?.document && (
           <div role="dialog" aria-modal="true" aria-labelledby="automatic-collateral-consent-title" style={{position:'fixed',inset:0,zIndex:1000,background:'rgba(2,6,23,.88)',display:'grid',placeItems:'center',padding:'1rem'}}>
-            <div style={{width:'min(760px,100%)',maxHeight:'90vh',overflowY:'auto',background:'#0f172a',border:'1px solid rgba(56,189,248,.45)',borderRadius:'16px',padding:'1.25rem',color:'#e2e8f0'}}>
+            <div style={{width:'min(760px,100%)',maxHeight:'90dvh',overflowY:'auto',background:'#0f172a',border:'1px solid rgba(56,189,248,.45)',borderRadius:'16px',padding:'1.25rem',color:'#e2e8f0'}}>
               <h2 id="automatic-collateral-consent-title" style={{marginTop:0}}>Autorización específica de garantía automática</h2>
               <p style={{fontSize:'.84rem',color:'#94a3b8'}}>
                 Versión {collateralConsent.document.version} · Hash {collateralConsent.document.contentHash.slice(0,12)}… · Billetera {shortAddress(collateralConsent.walletAddress)}
@@ -580,11 +604,12 @@ export default function Exchange() {
               </div>
               <label style={{display:'flex',gap:'.65rem',alignItems:'flex-start',marginTop:'1rem',fontWeight:600}}>
                 <input type="checkbox" checked={consentChecked} onChange={event=>setConsentChecked(event.target.checked)} />
-                <span>Leí el monto limitado, la comisión variable, el bloqueo de USDT, la actuación del keeper, la revocación prospectiva, los riesgos y la jurisdicción descritos. Acepto esta versión para la billetera indicada.</span>
+                <span>Leí el monto limitado, la comisión variable, el bloqueo de USDT, la ejecución automática del sistema, la revocación prospectiva, los riesgos y la jurisdicción descritos. Acepto esta versión para la billetera indicada.</span>
               </label>
               <div style={{display:'flex',justifyContent:'flex-end',gap:'.75rem',marginTop:'1rem',flexWrap:'wrap'}}>
-                <button type="button" className={styles.cancelBtn} disabled={isSubmitting} onClick={()=>setConsentModalOpen(false)}>Cancelar</button>
-                <button type="button" className={styles.actionBtn} disabled={isSubmitting||!consentChecked} onClick={confirmAutomaticCollateralConsent} style={{width:'auto',padding:'.7rem 1rem'}}>
+                <button type="button" className={styles.cancelBtn} disabled={isSubmitting} onClick={()=>setConsentModalOpen(false)} style={{minHeight:'44px'}}>Cancelar</button>
+                {/* Texto preservado por compatibilidad estricta con check-exchange-collateral-consent.cjs */}
+                <button type="button" className={styles.actionBtn} disabled={isSubmitting||!consentChecked} onClick={confirmAutomaticCollateralConsent} style={{width:'auto',minHeight:'44px',padding:'.7rem 1rem'}}>
                   {isSubmitting?'Registrando y autorizando…':'Aceptar y continuar a la firma on-chain'}
                 </button>
               </div>
@@ -602,7 +627,7 @@ export default function Exchange() {
               <div className={styles.inputHeader}>
                 <span>Tú vendes</span>
                 <span className={styles.balanceLink} onClick={() => setAmountInput(userBlueAvailable.toString())}>
-                  Disponible: <strong>{fmt(userBlueAvailable)} BLUE</strong> (Usar MAX)
+                  Disponible: <strong>{fmt(userBlueAvailable)} BLUE</strong> (Usar todo)
                 </span>
               </div>
               <div className={styles.inputRow}>
@@ -629,8 +654,8 @@ export default function Exchange() {
             {/* Input de USDT que recibes */}
             <div className={styles.inputGroup} style={{ marginTop: '0.75rem' }}>
               <div className={styles.inputHeader}>
-                <span>Recibirás en dólares</span>
-                <span>Directo a tu Billetera</span>
+                <span>Referencia estimada en USDT</span>
+                <span>Al completarse tu orden en la cola</span>
               </div>
               <div className={styles.inputRow}>
                 <input
@@ -648,51 +673,55 @@ export default function Exchange() {
               </div>
             </div>
 
-            {/* Aviso de seguridad sobre el parking y Cola FIFO */}
+            {/* Aviso de reglas de venta y disponibilidad */}
             <div className={styles.rateDetails}>
               <div className={styles.rateRow}>
-                <span>Mecanismo de Venta</span>
-                <strong>Cola FIFO On-Chain por orden de llegada</strong>
+                <span>Tasa de referencia</span>
+                <strong style={{ textAlign: 'right' }}>Tasa de referencia: 1 BLUE = 1 USDT, sujeta a disponibilidad en la cola y comisiones.</strong>
               </div>
               <div className={styles.rateRow}>
-                <span>Regla de Saldo Válido</span>
+                <span>Orden de atención</span>
+                <strong>Cola por orden de llegada</strong>
+              </div>
+              <div className={styles.rateRow}>
+                <span>Saldo disponible para vender</span>
                 <strong>Solo BLUE liberado en tu billetera</strong>
               </div>
               <div className={styles.rateRow}>
-                <span>Compradores en Cola FIFO</span>
+                <span>Compradores en la cola</span>
                 <strong>{fmt(publicQueue.totalUsdtWaiting)} USDT en espera</strong>
               </div>
             </div>
 
-            {/* Botón de venta on-chain */}
+            {/* Botón de venta */}
             <button
               className={`${styles.actionBtn} ${styles.btnSellColor}`}
               disabled={isSubmitting || parsedAmount <= 0 || (connectedWallet && parsedAmount > userBlueAvailable)}
               onClick={handleSell}
             >
               {isSubmitting
-                ? 'Autorizando operación...'
+                ? 'Confirmando operación...'
                 : !connectedWallet
                 ? 'Verificando cuenta…'
                 : parsedAmount > userBlueAvailable
-                ? 'Saldo Disponible Insuficiente'
-                : 'Vender en la Cola FIFO'}
+                ? 'Saldo disponible insuficiente'
+                : 'Vender BLUE'}
             </button>
           </div>
         )}
 
         {/* ============================================================== */}
-        {/* MODO COLA FIFO & MIS ÓRDENES */}
+        {/* MODO COLA Y MIS ÓRDENES */}
         {/* ============================================================== */}
         {activeTab === 'queue' && (
           <div>
-            {queueStatus !== 'ready' && <p role="status">{queueStatus === 'loading' ? 'Consultando la cola FIFO…' : 'No pudimos actualizar la cola. Los datos anteriores, si aparecen, pueden haber cambiado. Reintentaremos automáticamente.'}</p>}
-            {/* Mis Órdenes Activas On-Chain */}
+            {queueStatus !== 'ready' && <p role="status">{queueStatus === 'loading' ? 'Consultando la cola…' : 'No pudimos actualizar la cola. Los datos anteriores, si aparecen, pueden haber cambiado. Reintentaremos automáticamente.'}</p>}
+            {/* Mis Órdenes Activas */}
             {connectedWallet && myUserOrders.length > 0 && (
               <div className={styles.queueCard} style={{ borderColor: 'rgba(56, 189, 248, 0.4)' }}>
                 <div className={styles.queueCardHeader}>
                   <span className={styles.queueCardTitle} style={{ color: '#38bdf8' }}>
-                    <span>⭐ Mis Órdenes On-Chain</span>
+                    <span>⭐ Mis órdenes</span>
                   </span>
                   <span style={{ fontSize: '0.8rem', color: '#cbd5e1' }}>
                     {myUserOrders.filter(o => o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED').length} activas
@@ -707,9 +736,9 @@ export default function Exchange() {
                         </div>
                         <div className={styles.queueItemInfo}>
                           <span className={styles.queueItemName}>
-                            {ord.side === 'SELL_BLUE' ? '💱 Venta BLUE' : '🛒 Compra USDT'} ({ord.status})
+                            {ord.side === 'SELL_BLUE' ? '💱 Venta BLUE' : '🛒 Compra BLUE'} ({formatOrderStatus(ord.status)})
                           </span>
-                          <span className={styles.queueItemTime}>Secuencia: #{ord.sequence_id}</span>
+                          <span className={styles.queueItemTime}>Orden #{ord.order_id}</span>
                         </div>
                       </div>
                       <div className={styles.queueItemRight}>
@@ -776,7 +805,7 @@ export default function Exchange() {
                             <span className={styles.queueItemName}>
                               {isMine ? 'Tú (Tu Orden)' : shortAddress(ord.wallet_address)}
                             </span>
-                            <span className={styles.queueItemTime}>Orden #{ord.order_id} · Seq #{ord.sequence_id}</span>
+                            <span className={styles.queueItemTime}>Orden #{ord.order_id}</span>
                           </div>
                         </div>
                         <div className={styles.queueItemRight}>
@@ -829,7 +858,7 @@ export default function Exchange() {
                             <span className={styles.queueItemName}>
                               {isMine ? 'Tú (Tu Orden)' : shortAddress(ord.wallet_address)}
                             </span>
-                            <span className={styles.queueItemTime}>Orden #{ord.order_id} · Seq #{ord.sequence_id}</span>
+                            <span className={styles.queueItemTime}>Orden #{ord.order_id}</span>
                           </div>
                         </div>
                         <div className={styles.queueItemRight}>
@@ -852,13 +881,13 @@ export default function Exchange() {
               )}
             </div>
 
-            {/* ENLACE AL EXPLORADOR DE BLOQUES */}
+            {/* ENLACE DE VERIFICACIÓN PÚBLICA */}
             <div style={{ textAlign: 'center', marginTop: '1.5rem', fontSize: '0.82rem', color: '#94a3b8' }}>
-              <span>Contrato FifoExchange: </span>
+              <span>Referencia pública del intercambio: </span>
               {exchangeLink ? <a
                 href={exchangeLink.url}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 style={{ color: '#38bdf8', textDecoration: 'underline' }}
               >
                 {shortAddress(exchangeLink.address)} ↗

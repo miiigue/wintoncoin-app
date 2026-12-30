@@ -212,10 +212,12 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
   }
 
   const showModal = Boolean(activeModal && !deferForSignature);
+  // Evitar duplicar en el banner el mismo pago que ya se muestra en el modal abierto.
+  const visibleAsideItems = showModal ? items.filter(item => item.id !== activeModal.id) : items;
 
   return (
     <>
-      {items.length > 0 && (
+      {visibleAsideItems.length > 0 && (
         <aside
           role="status"
           aria-live="polite"
@@ -230,10 +232,10 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           }}
         >
           <strong>Pagos recibidos</strong>
-          {items.map(item => (
+          {visibleAsideItems.map(item => (
             <div key={item.id} style={{ marginTop: 8 }}>
               <b style={{ color: item.settled ? '#56efc0' : '#ffd17a' }}>
-                {item.settled ? 'Confirmado · +' : 'En verificación · '}{item.amount} BLUE
+                {item.settled ? '¡Cobro confirmado! +' : 'Pago en camino · '}{item.amount} BLUE
               </b>
               <div>
                 <small>
@@ -244,7 +246,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
               </div>
               {!item.settled && (
                 <small style={{ display: 'block', marginTop: 4, color: '#cbd5e1' }}>
-                  Registro provisional. Espera la confirmación antes de entregar el producto o servicio. Este aviso no aumenta tu saldo disponible.
+                  Pago en camino. Espera la confirmación antes de entregar tu producto o servicio.
                 </small>
               )}
             </div>
@@ -270,7 +272,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
                     ? '¡Cobro confirmado!'
                     : activeModal.stage === 'recheck'
                       ? 'Pago en verificación adicional'
-                      : 'Pago detectado · En verificación'}
+                      : 'Pago en camino'}
                 </h2>
                 {queue.length > 0 && (
                   <small style={{ color: '#94a3b8' }}>+{queue.length} aviso{queue.length > 1 ? 's' : ''} adicional{queue.length > 1 ? 'es' : ''} en cola</small>
@@ -306,36 +308,32 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
             </div>
 
             {activeModal.stage === 'verifying' && (
-              <>
-                <p style={{ margin: '0 0 10px', fontSize: '0.94rem', color: '#e2e8f0' }}>
-                  La red incluyó el pago. Falta la confirmación de seguridad. Puedes continuar utilizando WintonCoin. Te avisaremos cuando esté confirmado.
-                </p>
-                <p
-                  role="note"
-                  style={{
-                    margin: '0 0 16px',
-                    fontSize: '0.86rem',
-                    color: '#fde68a',
-                    background: 'rgba(234, 179, 8, 0.12)',
-                    border: '1px solid rgba(234, 179, 8, 0.3)',
-                    borderRadius: 10,
-                    padding: '10px 12px'
-                  }}
-                >
-                  Espera la confirmación antes de entregar el producto o servicio. Este aviso provisional no aumenta tu saldo disponible.
-                </p>
-              </>
+              <p
+                role="note"
+                style={{
+                  margin: '0 0 16px',
+                  fontSize: '0.92rem',
+                  color: '#fde68a',
+                  background: 'rgba(234, 179, 8, 0.12)',
+                  border: '1px solid rgba(234, 179, 8, 0.3)',
+                  borderRadius: 10,
+                  padding: '12px 14px',
+                  lineHeight: 1.5
+                }}
+              >
+                Pago en camino. Espera la confirmación antes de entregar tu producto o servicio. Te avisaremos apenas se confirme.
+              </p>
             )}
 
             {activeModal.stage === 'confirmed' && (
-              <p style={{ margin: '0 0 16px', fontSize: '0.94rem', color: '#e2e8f0' }}>
-                El pago quedó confirmado y registrado en tu cuenta. La disponibilidad para retiro o uso interno sigue las reglas vigentes de tu operación.
+              <p style={{ margin: '0 0 16px', fontSize: '0.94rem', color: '#e2e8f0', lineHeight: 1.5 }}>
+                ¡Cobro confirmado! Ya está en tu cuenta.
               </p>
             )}
 
             {activeModal.stage === 'recheck' && (
-              <p style={{ margin: '0 0 16px', fontSize: '0.94rem', color: '#fde68a' }}>
-                Estamos realizando una verificación adicional de la red. No entregues el producto o servicio hasta confirmar el cobro en tu historial.
+              <p style={{ margin: '0 0 16px', fontSize: '0.94rem', color: '#fde68a', lineHeight: 1.5 }}>
+                Estamos confirmando este pago. Espera la confirmación antes de entregar tu producto o servicio.
               </p>
             )}
 
@@ -344,7 +342,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
                 ref={closeButtonRef}
                 type="button"
                 onClick={handleExplicitClose}
-                style={{ minHeight: 44, fontWeight: 700 }}
+                style={{ minHeight: 44, fontWeight: 700, touchAction: 'manipulation' }}
               >
                 {activeModal.stage === 'confirmed' ? 'Listo' : 'Cerrar'}
               </button>
