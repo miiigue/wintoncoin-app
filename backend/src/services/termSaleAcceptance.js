@@ -120,9 +120,13 @@ function createTermSaleStore({pool,provider,config,settler}) {
         const buyer=users.find(u=>String(u.id)===actor);
         check(users.length===2&&buyer?.username===sale.acceptor_username,'Participantes no habilitados');
         const seller=users.find(u=>u!==buyer);
-        const other=await db.query(`SELECT 1 FROM chain_operations WHERE kind='marketplace'
-            AND ((payload->>'acceptanceId'=$1 AND state NOT IN ('failed','abandoned'))
-               OR (payload->>'payerWallet'=$2 AND state IN ('prepared','pending','conflict'))) LIMIT 1`,
+        const { ACTIVE_MARKETPLACE_CHAIN_OP_SQL, getActiveBuyerReserveUnits } = require('./buyerCoverageService');
+        const other=await db.query(`SELECT 1 FROM chain_operations co WHERE co.kind='marketplace'
+            AND (
+              (co.payload->>'acceptanceId'=$1 AND co.state NOT IN ('failed','abandoned')
+                AND NOT EXISTS (SELECT 1 FROM marketplace_payment_settlements mps WHERE mps.operation_id = co.id))
+              OR (LOWER(co.payload->>'payerWallet')=LOWER($2) AND (${ACTIVE_MARKETPLACE_CHAIN_OP_SQL}))
+            ) LIMIT 1`,
             [ref,buyer.wallet.toLowerCase()]);
         check(!other.rowCount,'Ya existe otro pago para esta aceptación');
         const walletAddress=getAddress(buyer.wallet);
@@ -130,7 +134,7 @@ function createTermSaleStore({pool,provider,config,settler}) {
         // Ordinary payments may consume BLUE. Reserve the full price plus fees
         // and never authorize two uses of the same BLUE balance concurrently.
         const active=await reserves(db,{walletAddress,excludeAcceptanceId:ref});
-        const buyerReserves=await require('./buyerCoverageService').getActiveBuyerReserveUnits(db,{walletAddress,excludeAcceptanceId:ref});
+        const buyerReserves=await getActiveBuyerReserveUnits(db,{walletAddress,excludeAcceptanceId:ref});
         check(policy.extraDays!==0 || !active.ordinary,'Ya hay una venta ordinaria pendiente');
         const {buyerFeeBps,sellerFeeBps,policyVersion,deadline,extraDays,termsText}=policy;
         check(typeof termsText==='string' && termsText.trim() && Buffer.byteLength(termsText)<=65536);

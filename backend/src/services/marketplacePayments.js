@@ -103,7 +103,7 @@ class MarketplacePayments {
   const coreAddress=deployment.isV6Epoch(this.config.epoch)?this.config.contracts.PaymentEngine:this.config.contracts.CoreProtocol;
   const key=['marketplace',this.config.chainId,coreAddress.toLowerCase(),reference].join(':');
   const signer=paymentSigner(this.config,payer.id,null,this.options);
-  const payload={...p,epoch:this.config.epoch,publicationTitle:publicationSnapshot.title||null,publicationSnapshot:hash(JSON.stringify(publicationSnapshot)),paymentKey:key,amount:formatUnits(amount,6),payerId:payer.id,payeeId:payee.id,payerWallet:payer.web3_wallet_address.toLowerCase(),payeeWallet:payee.web3_wallet_address.toLowerCase(),fingerprint:this.config.fingerprint,core:coreAddress};
+  const payload={...p,preparationAttemptId:randomUUID(),epoch:this.config.epoch,publicationTitle:publicationSnapshot.title||null,publicationSnapshot:hash(JSON.stringify(publicationSnapshot)),paymentKey:key,amount:formatUnits(amount,6),payerId:payer.id,payeeId:payee.id,payerWallet:payer.web3_wallet_address.toLowerCase(),payeeWallet:payee.web3_wallet_address.toLowerCase(),fingerprint:this.config.fingerprint,core:coreAddress};
   // The controller holds the publication lock. Persist outside its transaction;
   // user_id is intentionally NULL to avoid waiting on its users FK row locks.
   {
@@ -159,9 +159,19 @@ class MarketplacePayments {
   }
  }
  async saveAuthorization(row,authorization){
-  const result=await this.journalPool.query(`UPDATE chain_operations SET payload=payload||$2::jsonb
-   WHERE id=$1 AND state='prepared' AND steps='[]'::jsonb AND payload=$3::jsonb`,
-   [row.id,JSON.stringify({authorization}),JSON.stringify(row.payload)]);
+  // Guarda de vigencia e identidad de intento (CODEX-352 / CODEX-353):
+  // impide que una respuesta tardía A reactive o sobrescriba una fila `prepared`
+  // caducada (>15 min), ya liquidada o renovada por un intento B con payload idéntico.
+  const attemptId=row?.payload?.preparationAttemptId;
+  if(!uuid(attemptId))throw error('El pago cambió. Consulta su estado.',409);
+  const result=await this.journalPool.query(`UPDATE chain_operations SET payload=payload||$2::jsonb, updated_at=NOW()
+   WHERE id=$1 AND state='prepared' AND COALESCE(steps,'[]'::jsonb)='[]'::jsonb
+     AND payload->'authorization' IS NULL
+     AND payload->>'preparationAttemptId'=$4
+     AND payload=$3::jsonb
+     AND updated_at > NOW() - INTERVAL '15 minutes'
+     AND NOT EXISTS (SELECT 1 FROM marketplace_payment_settlements WHERE operation_id=$1)`,
+   [row.id,JSON.stringify({authorization}),JSON.stringify(row.payload),attemptId]);
   if(result.rowCount!==1)throw error('El pago cambió. Consulta su estado.',409);
  }
  async authorize(userId,operationId,signature) {

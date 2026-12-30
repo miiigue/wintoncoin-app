@@ -6,6 +6,37 @@ const { parseStrictMicroUnits } = require('./publicationService');
 const PREFETCH_MAX_AGE_MS = 5000;
 
 /**
+ * Predicado SQL canónico (DRY, compartido con `termSaleAcceptance.js` — CODEX-352)
+ * para operaciones `chain_operations` (alias `co`) de tipo `marketplace` vigentes/bloqueantes:
+ * - Excluye cualquier operación ya liquidada en `marketplace_payment_settlements`.
+ * - Protege siempre `pending`, `conflict`, cualquier `prepared` con `steps` firmados/enviados
+ *   y cualquier `prepared` con `authorization` vigente (`deadline > NOW()`).
+ * - Acota únicamente `prepared` sin `authorization` ni `steps` a 15 minutos (`updated_at`).
+ */
+const ACTIVE_MARKETPLACE_CHAIN_OP_SQL = `
+  NOT EXISTS (
+    SELECT 1 FROM marketplace_payment_settlements mps WHERE mps.operation_id = co.id
+  )
+  AND (
+    co.state IN ('pending', 'conflict')
+    OR (
+      co.state = 'prepared'
+      AND (
+        COALESCE(co.steps, '[]'::jsonb) <> '[]'::jsonb
+        OR (
+          co.payload->'authorization' IS NULL
+          AND co.updated_at > NOW() - INTERVAL '15 minutes'
+        )
+        OR (
+          co.payload->'authorization' IS NOT NULL
+          AND COALESCE((co.payload->'authorization'->>'deadline')::bigint, 0) > EXTRACT(EPOCH FROM NOW())
+        )
+      )
+    )
+  )
+`;
+
+/**
  * Convierte un valor decimal (string o number) a unidades enteras BigInt de 6 decimales
  * reutilizando `parseStrictMicroUnits` (DRY). Nunca expone nombres internos en inglés al usuario.
  */
@@ -125,26 +156,7 @@ async function getActiveBuyerReserveUnits(queryable, { walletAddress, excludeAcc
        WHERE co.kind = 'marketplace'
          AND LOWER(co.payload->>'payerWallet') = LOWER($1)
          AND (co.payload->>'acceptanceId') IS NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM marketplace_payment_settlements mps WHERE mps.operation_id = co.id
-         )
-         AND (
-           co.state IN ('pending', 'conflict')
-           OR (
-             co.state = 'prepared'
-             AND (
-               (
-                 co.payload->'authorization' IS NULL
-                 AND COALESCE(co.steps, '[]'::jsonb) = '[]'::jsonb
-                 AND co.updated_at > NOW() - INTERVAL '15 minutes'
-               )
-               OR (
-                 co.payload->'authorization' IS NOT NULL
-                 AND COALESCE((co.payload->'authorization'->>'deadline')::bigint, 0) > EXTRACT(EPOCH FROM NOW())
-               )
-             )
-           )
-         )`,
+         AND (${ACTIVE_MARKETPLACE_CHAIN_OP_SQL})`,
       [normalizedWallet]
     );
     for (const row of opsRes?.rows || []) {
@@ -529,6 +541,7 @@ async function releaseOrphanedBuyerReserves(client) {
 
 module.exports = {
   PREFETCH_MAX_AGE_MS,
+  ACTIVE_MARKETPLACE_CHAIN_OP_SQL,
   parseMicroUnitsStrict,
   parseInFlightMarketplaceOpTotalUnits,
   formatDisplayUnits,

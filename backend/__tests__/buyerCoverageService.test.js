@@ -372,13 +372,46 @@ describe('Opción 2 — Cobertura del comprador, comisión real en vuelo, clasif
       ...depsTerm
     })).rejects.toMatchObject({ status: 403, code: 'MINOR_ONCHAIN_PURCHASE_FORBIDDEN' });
 
-    // Verificar que la consulta SQL acota `prepared` sin `authorization` ni `steps` a 15 minutos
-    // (sin liberar jamás `pending`, `conflict` ni `authorization` vigente — CODEX-351)
+    // Verificar que la consulta SQL usa el predicado canónico centralizado (CODEX-352):
+    // protege pending/conflict/steps firmados y acota prepared sin authorization a 15 minutos
     await getActiveBuyerReserveUnits(db, { walletAddress: WALLET });
     const inFlightSql = db.query.mock.calls.find(([sql]) => String(sql).includes('FROM chain_operations co'))?.[0] || '';
     expect(inFlightSql).toContain("co.state IN ('pending', 'conflict')");
-    expect(inFlightSql).toContain("COALESCE(co.steps, '[]'::jsonb) = '[]'::jsonb");
+    expect(inFlightSql).toContain("COALESCE(co.steps, '[]'::jsonb) <> '[]'::jsonb");
     expect(inFlightSql).toContain("co.updated_at > NOW() - INTERVAL '15 minutes'");
+    expect(inFlightSql).toContain('marketplace_payment_settlements');
+
+    // Verificar guarda de `marketplacePayments.saveAuthorization` contra respuesta tardía (>15 min)
+    // y aislamiento por `preparationAttemptId` (CODEX-352 / CODEX-353)
+    const { MarketplacePayments } = require('../src/services/marketplacePayments');
+    const mpQueries = [];
+    const fakeJournalPool = {
+      query: jest.fn(async (sql, params) => {
+        mpQueries.push({ sql, params });
+        return { rowCount: 0, rows: [] };
+      })
+    };
+    const mp = Object.create(MarketplacePayments.prototype);
+    mp.journalPool = fakeJournalPool;
+
+    // Sin preparationAttemptId válido debe fallar cerrado (409) sin ejecutar UPDATE
+    await expect(mp.saveAuthorization(
+      { id: 'op-no-attempt', payload: { amount: '10', expectedFeeBps: '500' } },
+      { amount: '10000000', feeBps: '500', deadline: Math.floor(Date.now() / 1000) + 900 }
+    )).rejects.toMatchObject({ status: 409 });
+    expect(mpQueries).toHaveLength(0);
+
+    const attemptId = '11111111-1111-4111-8111-111111111111';
+    await expect(mp.saveAuthorization(
+      { id: 'op-late-1', payload: { preparationAttemptId: attemptId, amount: '10', expectedFeeBps: '500' } },
+      { amount: '10000000', feeBps: '500', deadline: Math.floor(Date.now() / 1000) + 900 }
+    )).rejects.toMatchObject({ status: 409 });
+    expect(mpQueries).toHaveLength(1);
+    expect(mpQueries[0].sql).toContain("payload->'authorization' IS NULL");
+    expect(mpQueries[0].sql).toContain("payload->>'preparationAttemptId'=$4");
+    expect(mpQueries[0].sql).toContain("updated_at > NOW() - INTERVAL '15 minutes'");
+    expect(mpQueries[0].sql).toContain('marketplace_payment_settlements');
+    expect(mpQueries[0].params[3]).toBe(attemptId);
   });
 });
 
@@ -463,6 +496,144 @@ describePg('Integración PostgreSQL real aislada — Migración 150 + chain_oper
     } finally {
       await client.query('ROLLBACK').catch(() => {});
       client.release();
+      await pool.end();
+    }
+  });
+
+  test('saveAuthorization con PostgreSQL aislado: A tardía tras renovar B rechazada, B una sola vez, doble respuesta y liquidación simultánea (venta rápida y donación - CODEX-353)', async () => {
+    const { randomUUID } = require('crypto');
+    const { Pool } = require('pg');
+    const { MarketplacePayments } = require('../src/services/marketplacePayments');
+
+    const pool = new Pool({ ...isolatedPgConfig, max: 6 });
+    const createdOpIds = [];
+    try {
+      const idCheck = await pool.query(
+        "SELECT current_database() AS db, host(inet_server_addr()) AS server_ip, current_setting('data_directory') AS data_dir"
+      );
+      const actualDb = String(idCheck.rows?.[0]?.db || '');
+      const serverIp = idCheck.rows?.[0]?.server_ip ?? null;
+      const dataDir = String(idCheck.rows?.[0]?.data_dir || '').replaceAll('\\', '/');
+      const isIsolated = serverIp === null || serverIp === '127.0.0.1' || serverIp === '::1' || dataDir.endsWith('/pg-review-070');
+      if (actualDb !== isolatedPgConfig.database || !isIsolated) {
+        throw new Error(`Abortado fail-closed: destino conectado (${actualDb} @ ${serverIp}) no es base local aislada.`);
+      }
+
+      const mp = Object.create(MarketplacePayments.prototype);
+      mp.journalPool = pool;
+
+      const wallet = '0xcccccccccccccccccccccccccccccccccccccccc';
+      const payeeWallet = '0xdddddddddddddddddddddddddddddddddddddddd';
+      const sender = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      for (const scenario of [
+        { label: 'quick-sale', category: 'sell', paymentKey: `marketplace:11155420:0xcore:quick-sale:${randomUUID()}` },
+        { label: 'donation', category: 'donation', requestId: randomUUID(), paymentKey: `marketplace:11155420:0xcore:donation:${randomUUID()}` }
+      ]) {
+        const baseBusinessPayload = {
+          publicationId: 777,
+          category: scenario.category,
+          ...(scenario.requestId ? { requestId: scenario.requestId } : {}),
+          payerId: 10,
+          payeeId: 20,
+          payerWallet: wallet,
+          payeeWallet,
+          amount: '25.0',
+          expectedFeeBps: '500',
+          paymentKey: scenario.paymentKey
+        };
+
+        // 1) A tardía tras renovar B idéntica -> A rechazada (409), B válida se guarda UNA sola vez
+        const opRenewId = randomUUID();
+        createdOpIds.push(opRenewId);
+        const attemptA = randomUUID();
+        const attemptB = randomUUID();
+        const payloadA = { ...baseBusinessPayload, preparationAttemptId: attemptA };
+        const payloadB = { ...baseBusinessPayload, preparationAttemptId: attemptB };
+
+        const insertedA = (await pool.query(
+          `INSERT INTO chain_operations (id, request_key, chain_id, sender, resource_key, kind, payload, projection, state, steps, updated_at)
+           VALUES ($1, $2, '11155420', $3, $4, 'marketplace', $5::jsonb, '{}'::jsonb, 'prepared', '[]'::jsonb, NOW() - INTERVAL '20 minutes')
+           RETURNING *`,
+          [opRenewId, `${scenario.paymentKey}:renew`, sender, `payment:${wallet}`, JSON.stringify(payloadA)]
+        )).rows[0];
+
+        // Renovación B sobre el mismo id con datos de negocio idénticos y nuevo preparationAttemptId
+        const renewedB = (await pool.query(
+          `UPDATE chain_operations SET payload=$2::jsonb, updated_at=NOW()
+           WHERE id=$1 AND state='prepared' AND steps='[]'::jsonb AND payload=$3::jsonb
+           RETURNING *`,
+          [opRenewId, JSON.stringify(payloadB), JSON.stringify(insertedA.payload)]
+        )).rows[0];
+        expect(renewedB.payload.preparationAttemptId).toBe(attemptB);
+
+        const authA = { amount: '25000000', feeBps: '500', nonce: '1', deadline: nowSec + 900, tag: 'stale-A' };
+        const authB = { amount: '25000000', feeBps: '500', nonce: '2', deadline: nowSec + 900, tag: 'fresh-B' };
+
+        // Entrega tardía de A debe ser rechazada con 409 aunque el negocio sea idéntico y updated_at sea reciente
+        await expect(mp.saveAuthorization(insertedA, authA)).rejects.toMatchObject({ status: 409 });
+
+        // B válida se guarda exactamente una vez
+        await mp.saveAuthorization(renewedB, authB);
+        const afterB = (await pool.query('SELECT payload FROM chain_operations WHERE id=$1', [opRenewId])).rows[0];
+        expect(afterB.payload.authorization).toEqual(authB);
+        expect(afterB.payload.preparationAttemptId).toBe(attemptB);
+
+        // Segunda escritura con B debe rechazarse con 409
+        await expect(mp.saveAuthorization(renewedB, authB)).rejects.toMatchObject({ status: 409 });
+
+        // 2) Doble respuesta concurrente sobre una misma preparación válida -> exactamente 1 éxito y 1 rechazo 409
+        const opRaceId = randomUUID();
+        createdOpIds.push(opRaceId);
+        const attemptRace = randomUUID();
+        const payloadRace = { ...baseBusinessPayload, preparationAttemptId: attemptRace };
+        const rowRace = (await pool.query(
+          `INSERT INTO chain_operations (id, request_key, chain_id, sender, resource_key, kind, payload, projection, state, steps, updated_at)
+           VALUES ($1, $2, '11155420', $3, $4, 'marketplace', $5::jsonb, '{}'::jsonb, 'prepared', '[]'::jsonb, NOW())
+           RETURNING *`,
+          [opRaceId, `${scenario.paymentKey}:race`, sender, `payment:${wallet}`, JSON.stringify(payloadRace)]
+        )).rows[0];
+
+        const [res1, res2] = await Promise.allSettled([
+          mp.saveAuthorization(rowRace, { amount: '25000000', feeBps: '500', nonce: '3', deadline: nowSec + 900, tag: 'race-1' }),
+          mp.saveAuthorization(rowRace, { amount: '25000000', feeBps: '500', nonce: '3', deadline: nowSec + 900, tag: 'race-2' })
+        ]);
+        const fulfilled = [res1, res2].filter((r) => r.status === 'fulfilled');
+        const rejected = [res1, res2].filter((r) => r.status === 'rejected');
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+        expect(rejected[0].reason).toMatchObject({ status: 409 });
+
+        // 3) Liquidación simultánea / preexistente en marketplace_payment_settlements -> saveAuthorization rechazada (409)
+        const opSettledId = randomUUID();
+        createdOpIds.push(opSettledId);
+        const attemptSettled = randomUUID();
+        const payloadSettled = { ...baseBusinessPayload, preparationAttemptId: attemptSettled };
+        const rowSettled = (await pool.query(
+          `INSERT INTO chain_operations (id, request_key, chain_id, sender, resource_key, kind, payload, projection, state, steps, updated_at)
+           VALUES ($1, $2, '11155420', $3, $4, 'marketplace', $5::jsonb, '{}'::jsonb, 'prepared', '[]'::jsonb, NOW())
+           RETURNING *`,
+          [opSettledId, `${scenario.paymentKey}:settled`, sender, `payment:${wallet}`, JSON.stringify(payloadSettled)]
+        )).rows[0];
+
+        await pool.query(
+          `INSERT INTO marketplace_payment_settlements (operation_id, payment_key, tx_hash)
+           VALUES ($1, $2, $3)`,
+          [opSettledId, `${scenario.paymentKey}:settled`, `0x${'a'.repeat(64)}`]
+        );
+
+        await expect(
+          mp.saveAuthorization(rowSettled, { amount: '25000000', feeBps: '500', nonce: '4', deadline: nowSec + 900, tag: 'after-settle' })
+        ).rejects.toMatchObject({ status: 409 });
+        const afterSettled = (await pool.query('SELECT payload FROM chain_operations WHERE id=$1', [opSettledId])).rows[0];
+        expect(afterSettled.payload.authorization).toBeUndefined();
+      }
+    } finally {
+      if (createdOpIds.length > 0) {
+        await pool.query('DELETE FROM marketplace_payment_settlements WHERE operation_id = ANY($1::uuid[])', [createdOpIds]).catch(() => {});
+        await pool.query('DELETE FROM chain_operations WHERE id = ANY($1::uuid[])', [createdOpIds]).catch(() => {});
+      }
       await pool.end();
     }
   });
