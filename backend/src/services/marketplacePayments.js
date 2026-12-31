@@ -342,7 +342,9 @@ class MarketplacePayments {
        row.payload.core.toLowerCase()!==previous.contracts.CoreProtocol.toLowerCase())
       throw error('El pago pertenece a otro despliegue.');
    }
-   const receipt=await confirmedReceipt(this.rpc,row.steps[0].hash,this.options);
+   const reinforced=await require('./deliveryVerification').requiresFinalized(client,this.config,row.steps[0].hash,row.payload.amount);
+   const receipt=await confirmedReceipt(this.rpc,row.steps[0].hash,reinforced?{...this.options,finality:'finalized'}:this.options);
+   if(reinforced&&!receipt)return false;
    if(!receipt||receipt.status!==1||receipt.blockHash!==row.steps[0].blockHash)throw error('La confirmación del pago requiere revisión.');
    const p=row.payload,iface=deployment.isV6Epoch(p.epoch)?v6.iface:new Interface(abi);
    const events=receipt.logs.filter(l=>l.address.toLowerCase()===p.core.toLowerCase()).map(l=>{try{return iface.parseLog(l);}catch{return null;}});

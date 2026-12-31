@@ -24,6 +24,12 @@ function startBackgroundJobs(pool) {
     setTimeout(creditNotifications, 20000);
 
     if (process.env.IS_DEMO_ENV === 'true' && process.env.WINTON_ENVIRONMENT_ID === 'demo') {
+        const deliveries=async()=>{
+            try{await require('../services/deliveryVerification').sweep(pool);}
+            catch{console.warn('[delivery] Revisión diferida, sin modificar saldos');}
+            finally{setTimeout(deliveries,5000);}
+        };
+        setTimeout(deliveries,5000);
         const sales=async()=>{
             try {await require('../services/saleReconciliation').sweep(pool);}
             catch {console.warn('[SALES] Conciliación pendiente de verificación');}

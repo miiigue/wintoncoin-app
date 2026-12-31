@@ -5,6 +5,40 @@ import './OperationAuthorization.css';
 // Solo informativo. Nunca sumar estos importes al saldo disponible ni habilitar gastos anticipados.
 const DISMISSED_PREFIX = 'winton-incoming-dismissed:';
 
+// La liquidación interna puede preceder la autorización comercial de entrega.
+function deliveryStage(item) {
+  if (item.deliveryState === undefined) return item.settled ? 'confirmed' : 'verifying';
+  if (item.deliveryState === 'review') return 'review';
+  if (item.deliveryState === 'waiting') return 'verifying';
+  if (!/^(0|[1-9]\d*)(\.\d{1,6})?$/.test(String(item.amount)) || !/[1-9]/.test(String(item.amount))) return 'recheck';
+  if (item.deliveryState === 'authorized') return 'authorized';
+  if (item.deliveryState === 'confirmed' && item.settled) return 'confirmed';
+  return 'recheck';
+}
+
+const notices = {
+  verifying: {
+    title: 'Pago en camino', icon: '⏳',
+    message: 'Espera la confirmación antes de entregar tu producto o servicio.'
+  },
+  authorized: {
+    title: 'Puedes entregar', icon: '🟢',
+    message: 'Confirmación pendiente. En Demo, WintonCoin asume el riesgo y revisará el caso si el pago se revierte. No hay fondo de cobertura ni compensación automática.'
+  },
+  confirmed: {
+    title: '¡Cobro confirmado!', icon: '✅',
+    message: 'El pago ya se registró en tu cuenta. Consulta tu billetera para ver cuánto puedes usar.'
+  },
+  review: {
+    title: 'Reclamo abierto', icon: '⚠️',
+    message: 'WintonCoin está revisando este cobro. Si aún no entregaste el producto o servicio, espera la resolución. Si ya lo entregaste, conserva la referencia.'
+  },
+  recheck: {
+    title: 'Pago en verificación adicional', icon: '⚠️',
+    message: 'No pudimos verificar el estado actual del pago. Si aún no entregaste el producto o servicio, espera la confirmación.'
+  }
+};
+
 function safeStorageGet(key) {
   try { return sessionStorage.getItem(key); } catch { return null; }
 }
@@ -64,12 +98,12 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
     const current = activeModalRef.current;
     if (current) {
       const match = byId.get(current.id);
-      if (match && current.stage !== 'confirmed') {
-        const nextStage = match.settled ? 'confirmed' : 'verifying';
+      if (match && (current.stage !== 'confirmed' || match.stage === 'review')) {
+        const nextStage = match.stage;
         if (current.stage !== nextStage || current.amount !== match.amount || current.payer !== match.payer || current.concept !== match.concept) {
           setActiveModal({ ...match, stage: nextStage });
         }
-      } else if (current.stage === 'verifying') {
+      } else if (current.stage === 'verifying' || current.stage === 'authorized') {
         // Si el recibo desapareció antes de liquidarse (ej. reorg), avisar claramente sin marcar como pagado.
         setActiveModal({ ...current, stage: 'recheck' });
       }
@@ -77,18 +111,18 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
 
     // 2. Encolar nuevos avisos que el usuario aún no haya cerrado explícitamente en esta etapa.
     setQueue(prevQueue => {
-      const nextQueue = prevQueue.filter(q => q.stage === "confirmed" || byId.has(q.id)).map(q => {
+      const nextQueue = prevQueue.filter(q => q.stage === 'confirmed' || q.stage === 'review' || byId.has(q.id)).map(q => {
         const match = byId.get(q.id);
-        return match && q.stage !== 'confirmed' ? { ...match, stage: match.settled ? 'confirmed' : 'verifying' } : q;
+        return match || q;
       });
       const existingIds = new Set([
         ...(current ? [current.id] : []),
         ...nextQueue.map(q => q.id)
       ]);
       for (const item of incomingList) {
-        const stage = item.settled ? 'confirmed' : 'verifying';
+        const stage = item.stage;
         if (existingIds.has(item.id)) continue;
-        if (safeStorageGet(dismissedKey(item.id, 'confirmed')) === '1') continue;
+        if (stage !== 'review' && safeStorageGet(dismissedKey(item.id, 'confirmed')) === '1') continue;
         if (safeStorageGet(dismissedKey(item.id, stage)) === '1') continue;
         nextQueue.push({ ...item, stage });
         existingIds.add(item.id);
@@ -167,14 +201,16 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
             if (!Array.isArray(data) || data.some(item => !item || typeof item.id !== 'string' || !item.id || typeof item.settled !== 'boolean')) throw Error();
             // Una instantánea retrasada no puede degradar un cobro ya liquidado.
             data = data.map(item => {
-              if (item.settled) confirmed.set(item.id, item);
-              return confirmed.get(item.id) || item;
+              const entry = { ...item, stage: deliveryStage(item) };
+              if (entry.stage === 'review') confirmed.delete(item.id);
+              if (entry.stage === 'confirmed') confirmed.set(item.id, entry);
+              return confirmed.get(item.id) || entry;
             });
             while (confirmed.size > 512) confirmed.delete(confirmed.keys().next().value);
             delay = 2000;
             setItems(data);
             applyStreamItems.current?.(data);
-            const ids = data.filter(item => item.settled).map(item => item.id).join(',');
+            const ids = data.filter(item => item.stage === 'confirmed').map(item => item.id).join(',');
             if (ids && previous !== ids) update.current?.();
             previous = ids;
           }
@@ -188,11 +224,16 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
     }
     function visibility() { stop(); if (!document.hidden) void connect(); }
     function session(e) { if (!e.key || e.key === 'token') stop(true); }
+    function offline() { stop(); }
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', visibility);
     window.addEventListener('storage', session);
     document.addEventListener('visibilitychange', visibility);
     void connect();
     return () => {
       document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', visibility);
       window.removeEventListener('storage', session);
       stop();
     };
@@ -200,7 +241,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
 
   function handleExplicitClose() {
     if (!activeModal) return;
-    if (activeModal.stage === 'verifying' || activeModal.stage === 'confirmed') {
+    if (activeModal.stage !== 'recheck') {
       safeStorageSet(dismissedKey(activeModal.id, activeModal.stage), '1');
     }
     if (queue.length > 0 && !isSignatureModalActive()) {
@@ -212,6 +253,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
   }
 
   const showModal = Boolean(activeModal && !deferForSignature);
+  const notice = showModal ? notices[activeModal.stage] : null;
   // Evitar duplicar en el banner el mismo pago que ya se muestra en el modal abierto.
   const visibleAsideItems = showModal ? items.filter(item => item.id !== activeModal.id) : items;
 
@@ -234,8 +276,8 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           <strong>Pagos recibidos</strong>
           {visibleAsideItems.map(item => (
             <div key={item.id} style={{ marginTop: 8 }}>
-              <b style={{ color: item.settled ? '#56efc0' : '#ffd17a' }}>
-                {item.settled ? '¡Cobro confirmado! +' : 'Pago en camino · '}{item.amount} BLUE
+              <b style={{ color: ['confirmed', 'authorized'].includes(item.stage) ? '#56efc0' : '#ffd17a' }}>
+                {notices[item.stage].title} · {item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
               </b>
               <div>
                 <small>
@@ -244,9 +286,9 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
                   Ref. {String(item.id).slice(0, 8)}
                 </small>
               </div>
-              {!item.settled && (
+              {item.stage !== 'confirmed' && (
                 <small style={{ display: 'block', marginTop: 4, color: '#cbd5e1' }}>
-                  Pago en camino. Espera la confirmación antes de entregar tu producto o servicio.
+                  {notices[item.stage].message}
                 </small>
               )}
             </div>
@@ -255,7 +297,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
       )}
 
       {showModal && (
-        <div className="operation-backdrop" data-modal="incoming-payment">
+        <div className="operation-backdrop" data-modal="incoming-payment" style={{paddingBottom: "max(16px, env(safe-area-inset-bottom))"}}>
           <section
             className="operation-dialog incoming-payment-dialog"
             role="dialog"
@@ -264,15 +306,11 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
               <span aria-hidden="true" style={{ fontSize: '1.75rem', lineHeight: 1 }}>
-                {activeModal.stage === 'confirmed' ? '✅' : activeModal.stage === 'recheck' ? '⚠️' : '⏳'}
+                {notice.icon}
               </span>
               <div style={{ minWidth: 0 }}>
                 <h2 id="incoming-payment-modal-title" style={{ margin: 0, fontSize: '1.22rem', lineHeight: 1.3 }}>
-                  {activeModal.stage === 'confirmed'
-                    ? '¡Cobro confirmado!'
-                    : activeModal.stage === 'recheck'
-                      ? 'Pago en verificación adicional'
-                      : 'Pago en camino'}
+                  {notice.title}
                 </h2>
                 {queue.length > 0 && (
                   <small style={{ color: '#94a3b8' }}>+{queue.length} aviso{queue.length > 1 ? 's' : ''} adicional{queue.length > 1 ? 'es' : ''} en cola</small>
@@ -282,15 +320,15 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
 
             <div
               style={{
-                background: activeModal.stage === 'confirmed' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(56, 189, 248, 0.1)',
-                border: activeModal.stage === 'confirmed' ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(56, 189, 248, 0.3)',
+                background: ['confirmed','authorized'].includes(activeModal.stage) ? 'rgba(16, 185, 129, 0.12)' : 'rgba(56, 189, 248, 0.1)',
+                border: ['confirmed','authorized'].includes(activeModal.stage) ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(56, 189, 248, 0.3)',
                 borderRadius: 12,
                 padding: '14px 16px',
                 marginBottom: 14
               }}
             >
-              <div style={{ fontSize: '1.4rem', fontWeight: 700, color: activeModal.stage === 'confirmed' ? '#56efc0' : '#ffd17a', marginBottom: 8 }}>
-                {activeModal.stage === 'confirmed' ? '+' : ''}{activeModal.amount} BLUE
+              <div style={{ fontSize: '1.4rem', fontWeight: 700, color: ['confirmed','authorized'].includes(activeModal.stage) ? '#56efc0' : '#ffd17a', marginBottom: 8 }}>
+                {activeModal.stage === 'authorized' ? 'Importe neto · ' : ''}{activeModal.stage === 'confirmed' ? '+' : ''}{activeModal.amount} BLUE
               </div>
               {activeModal.payer && (
                 <p style={{ margin: '4px 0', fontSize: '0.94rem' }}>
@@ -307,35 +345,15 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
               </p>
             </div>
 
-            {activeModal.stage === 'verifying' && (
-              <p
-                role="note"
-                style={{
-                  margin: '0 0 16px',
-                  fontSize: '0.92rem',
-                  color: '#fde68a',
-                  background: 'rgba(234, 179, 8, 0.12)',
-                  border: '1px solid rgba(234, 179, 8, 0.3)',
-                  borderRadius: 10,
-                  padding: '12px 14px',
-                  lineHeight: 1.5
-                }}
-              >
-                Pago en camino. Espera la confirmación antes de entregar tu producto o servicio. Te avisaremos apenas se confirme.
-              </p>
-            )}
-
-            {activeModal.stage === 'confirmed' && (
-              <p style={{ margin: '0 0 16px', fontSize: '0.94rem', color: '#e2e8f0', lineHeight: 1.5 }}>
-                ¡Cobro confirmado! Ya está en tu cuenta.
-              </p>
-            )}
-
-            {activeModal.stage === 'recheck' && (
-              <p style={{ margin: '0 0 16px', fontSize: '0.94rem', color: '#fde68a', lineHeight: 1.5 }}>
-                Estamos confirmando este pago. Espera la confirmación antes de entregar tu producto o servicio.
-              </p>
-            )}
+            <p
+              aria-live="polite"
+              style={{
+                margin: '0 0 16px', fontSize: '0.94rem', lineHeight: 1.5,
+                color: ['confirmed', 'authorized'].includes(activeModal.stage) ? '#e2e8f0' : '#fde68a'
+              }}
+            >
+              {notice.message}
+            </p>
 
             <div className="operation-actions">
               <button

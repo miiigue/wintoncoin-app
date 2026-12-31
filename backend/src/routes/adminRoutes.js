@@ -127,6 +127,7 @@ const adminWeb3Controller = require('../controllers/admin/adminWeb3Controller');
 const adminDemoInventoryController = require('../controllers/admin/adminDemoInventoryController');
 const contractAdmin = require('../middleware/contractAdministration');
 router.use('/web3', verifyAdminToken, contractAdmin.guard);
+router.use('/web3/rapid-delivery', require('./adminRapidDelivery'));
 router.get('/web3/demo-inventory', demoInventoryLimiter, adminDemoInventoryController.getDemoInventory);
 router.get('/web3/demo-liquidity', demoInventoryLimiter, async (req,res)=>{
     res.set('Cache-Control','no-store');

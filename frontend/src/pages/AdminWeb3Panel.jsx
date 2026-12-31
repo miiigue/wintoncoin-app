@@ -19,6 +19,7 @@ import IdentityDocumentReview from '../components/IdentityDocumentReview.jsx';
 import Web3Readiness from '../components/Web3Readiness.jsx';
 import DemoInventoryPanel from '../components/admin/DemoInventoryPanel.jsx';
 import DemoLiquidityPanel from '../components/admin/DemoLiquidityPanel.jsx';
+import RapidDeliveryPanel from '../components/admin/RapidDeliveryPanel.jsx';
 import SalePolicy from '../components/admin/SalePolicy.jsx';
 import V6ModeActivation from '../components/V6ModeActivation.jsx';
 import V6EmergencyControl from '../components/V6EmergencyControl.jsx';
@@ -741,6 +742,7 @@ export default function AdminWeb3Panel() {
       {activeTab === 'governance' && (
         <div className={styles.actionsGrid}>
 <ContractConfiguration onUpdated={fetchStatus} />
+{['demo.wintoncoin.com', 'www.demo.wintoncoin.com'].includes(window.location.hostname) && <RapidDeliveryPanel />}
 {statusData?.parameters?.salePolicy && <SalePolicy parameters={statusData.parameters}
   key={JSON.stringify([statusData.parameters.commissionRateBps,statusData.parameters.salePolicy])}
   refresh={fetchStatus} onOperation={setLastOwnerOperation} />}

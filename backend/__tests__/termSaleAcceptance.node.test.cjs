@@ -63,11 +63,11 @@ test('Dos modalidades de venta en PostgreSQL aislado, reserva única, recuperaci
         fake('../src/services/termSaleV61',{createTermSaleAdapter:({loadLocked})=>{
             const quote=async ref=>{
                 seen=await loadLocked(ref);
-                return {digest:id(ref+':'+seen.deadline),request:{message:{buyer,seller,deadline:seen.deadline}},amounts:{net:'96000000',publisherFee:'4000000',...(seen.extraDays?
+                return {digest:id(ref+':'+seen.deadline),request:{message:{buyer,seller,price:'100000000',deadline:seen.deadline}},amounts:{net:'96000000',publisherFee:'4000000',...(seen.extraDays?
                     {total:'107000000',payerFee:'7000000'}:
                     {total:'105000000',payerFee:'5000000',blueAmount:'20000000',redAmount:'85000000'})}};
             };
-            return {quote,prepare:async ref=>({evidence:{...await quote(ref),message:{buyer,seller,baseDuration:"2592000"},calldataHash:id('call')}}),
+            return {quote,prepare:async ref=>({evidence:{...await quote(ref),message:{buyer,seller,price:'100000000',baseDuration:"2592000"},calldataHash:id('call')}}),
                 confirm:async(evidence,txHash)=>final?{...evidence,txHash,
                     amortizations:[{user:incorrect?'0x'+'3'.repeat(40):seller,amount:'3000000'}]}:null};
         }});

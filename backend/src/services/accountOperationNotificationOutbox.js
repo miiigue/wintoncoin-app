@@ -16,7 +16,7 @@ const ALLOWED_EVENT_TYPES = new Set([
   'wallet_usdt_transferred',
   'wallet_blue_amortized',
   'wallet_collateral_released',
-  'wallet_operation_failed'
+  'wallet_operation_failed', 'delivery_buyer_review', 'delivery_seller_review'
 ]);
 
 const SECURITY_EVENT_TYPES = new Set([
@@ -94,6 +94,10 @@ function sanitizePayload(raw = {}) {
  */
 function buildInAppMessage(eventType, payload = {}) {
   switch (eventType) {
+    case 'delivery_buyer_review':
+      return 'Estamos revisando tu pago de prueba. No vuelvas a pagar. Revisa el historial y comunícate con soporte desde la plataforma para verificar la operación. Cualquier nuevo pago requiere tu autorización. Referencia '+payload.reference;
+    case 'delivery_seller_review':
+      return 'Abrimos un reclamo por tu cobro de prueba. En Demo no hay fondo de cobertura ni compensación automática. Si ya entregaste, conserva la constancia. Si aún no entregaste, espera la revisión. Referencia '+payload.reference;
     case 'wallet_backup_confirmed':
       return 'Tu respaldo de billetera quedó registrado. Ya puedes continuar con la activación.';
     case 'wallet_activated':
@@ -164,6 +168,9 @@ function buildDiscreetPush(eventType, environment = 'production') {
         body: 'Abre WintonCoin para ver tu comprobante.',
         data: { url: '/wallet' }
       };
+    case 'delivery_buyer_review':
+    case 'delivery_seller_review':
+      return {title:'Demo · Operación en revisión',body:'Consulta tu aviso en WintonCoin.',data:{url:'/wallet'}};
     case 'wallet_operation_failed':
       return {
         title: `${prefix}Operación no completada`,
@@ -327,6 +334,10 @@ function buildOperationEmail(toEmail, eventType, payload = {}, env = process.env
         amount: `${payload.amount || '0'} USDT`,
         details
       };
+    case 'delivery_buyer_review':
+    case 'delivery_seller_review':
+      return {toEmail, subject:'[DEMO] Operación en revisión — WintonCoin',title:'Reclamo de prueba abierto',
+        message:buildInAppMessage(eventType,payload)+demoDisclaimer, amount:'En revisión',details};
     case 'wallet_operation_failed': {
       const label = WALLET_ACTION_LABELS[payload.action] || 'operación de billetera';
       details.push({ label: 'Operación', value: label });

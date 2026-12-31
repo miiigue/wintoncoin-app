@@ -210,11 +210,11 @@ function createTermSaleAdapter({provider,config,settler,loadLocked}) {
 
     // evidence and txHash must come from the durable server journal. Return
     // null on pending finality. Do not re-quote an already consumed sale.
-    async function confirm(evidence,txHash) {
+    async function confirm(evidence,txHash,level='safe') {
         const {message:m,amounts:q,digest}=evidence;
         check(fingerprint===evidence.fingerprint && digestOf(m)===digest &&
             String((await provider.getNetwork()).chainId)===CHAIN);
-        const receipt=await confirmedReceipt(provider,hash(txHash));
+        const receipt=await confirmedReceipt(provider,hash(txHash),{finality:level==='finalized'?'finalized':'safe'});
         if(!receipt)return null;
         check(receipt.status===1 && receipt.hash===txHash && address(receipt.to)===target && address(receipt.from)===sender);
         const [block,tx]=await Promise.all([provider.getBlock(receipt.blockNumber),provider.getTransaction(txHash)]);

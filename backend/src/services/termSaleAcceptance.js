@@ -256,7 +256,9 @@ function createTermSaleStore({pool,provider,config,settler}) {
         check(row?.agreement.fingerprint===config.fingerprint);
         if(row.state==='confirmed')return row.receipt;
         check(row.state==='submitted');
-        const receipt=await verifier.confirm(row.proof.evidence,row.tx_hash);
+        const reinforced=await require('./deliveryVerification').requiresFinalized(pool,config,row.tx_hash,
+            formatUnits(BigInt(row.proof.evidence.message.price),6));
+        const receipt=await verifier.confirm(row.proof.evidence,row.tx_hash,reinforced?'finalized':'safe');
         if(!receipt)return null;
         return transaction(pool,async db=>{
             await db.query('SELECT id FROM publications WHERE id=$1 FOR UPDATE',[row.publication_id]);
