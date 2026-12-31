@@ -1,6 +1,7 @@
 import React from 'react';
 import OperationAuthorization from './components/OperationAuthorization.jsx';
 import IncomingPayments from './components/IncomingPayments.jsx';
+import PendingRatingModal from './components/PendingRatingModal.jsx';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import MainLayout from './layouts/MainLayout';
 import Home from './pages/Home.jsx';
@@ -47,7 +48,12 @@ const PUBLIC_NO_PAYMENT_BANNER_PATHS = new Set([
 function GlobalIncomingPayments() {
   const { pathname } = useLocation();
   if (PUBLIC_NO_PAYMENT_BANNER_PATHS.has(pathname)) return null;
-  return <IncomingPayments />;
+  return (
+    <>
+      <IncomingPayments />
+      <PendingRatingModal />
+    </>
+  );
 }
 
 function App() {

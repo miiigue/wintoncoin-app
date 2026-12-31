@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import TokenIcon from '../common/TokenIcon.jsx';
 
 /**
  * ============================================================================
@@ -249,7 +250,8 @@ export default function WalletTabs({
                     </p>
                   </div>
 
-                  <div className="balance-item">
+                  <div className="balance-item" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
+                    <TokenIcon token="BLUE" size={34} withGlow={true} />
                     <span id="saldoBlue" className="balance-amount blue-amount">
                       {renderBalanceWithDecimals(liquidBlue)}
                     </span>
@@ -328,9 +330,12 @@ export default function WalletTabs({
                   </div>
 
                   <div className="balance-item">
-                    <span id="saldoRed" className="balance-amount red-amount">
-                      {renderBalanceWithDecimals(redCommitment)}
-                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
+                      <TokenIcon token="RED" size={34} withGlow={true} />
+                      <span id="saldoRed" className="balance-amount red-amount">
+                        {renderBalanceWithDecimals(redCommitment)}
+                      </span>
+                    </div>
                     {/* Solo mostrar DISPONIBLE si el monto es estrictamente mayor a cero */}
                     {parseFloat(availableRedCapacity) > 0 && (
                       <div style={{ marginTop: '5px', fontSize: '0.85rem', color: '#ef4444', fontWeight: 600, letterSpacing: '0.5px' }}>

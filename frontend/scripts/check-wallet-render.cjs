@@ -76,6 +76,73 @@ async function main(){
   s.check(html);
   console.log('PASS:',s.name);
  }
+ // Verificar layout de dirección de billetera en 1 línea y sin recorte (CODEX-376):
+ // Etiqueta y botón Copiar comparten la fila superior; <code> ocupa 100% de ancho sin overflow:hidden ni nowrap.
+ {
+  const testAddress='0x89902e67aa4b89d153b2772d099cd39e0937ab34';
+  global.__walletScenario={address:testAddress,balance:{isKYCVerified:true,usdtWalletBalance:10,debtLots:[]}};
+  compiled._compile(build.outputFiles[0].text,compiled.filename);
+  const html=renderToStaticMarkup(React.createElement(MemoryRouter,null,React.createElement(compiled.exports.default)));
+  assert(html.includes(testAddress),'La dirección completa de 42 caracteres debe renderizarse');
+  assert(html.includes('Dirección de tu billetera:'),'Debe mostrar etiqueta de dirección');
+  assert(html.includes('aria-label="Copiar dirección de billetera"'),'Debe incluir botón Copiar accesible');
+  const codeTag=html.match(/<code[^>]*>0x89902e67aa4b89d153b2772d099cd39e0937ab34<\/code>/)?.[0]||'';
+  assert(codeTag,'Debe encontrar el <code> con la dirección completa');
+  assert(!/overflow:\s*hidden/i.test(codeTag),'La dirección nunca debe usar overflow:hidden');
+  assert(!/white-space:\s*nowrap/i.test(codeTag),'La dirección no debe bloquear salto si la fuente crece');
+  assert(/overflow-wrap:\s*anywhere/i.test(codeTag),'La dirección debe permitir salto limpio en fuentes ampliadas');
+  assert(/width:\s*100%/i.test(codeTag),'La dirección debe ocupar todo el ancho disponible');
+  console.log('PASS: dirección completa sin recorte ni overflow:hidden');
+
+  // Si Playwright está disponible, medir en Chromium real a 320, 340, 360, 390px y con fuente ampliada antes/después de Copiar.
+  let chromium;
+  try{({chromium}=require('playwright'));}catch{chromium=null;}
+  if(chromium){
+   const fs=require('node:fs');
+   const walletCss=fs.readFileSync(path.join(root,'src/pages/Wallet.module.css'),'utf8');
+   const browser=await chromium.launch({headless:true});
+   try{
+    const page=await browser.newPage();
+    for(const copied of [false,true]){
+     for(const [width,rootFont] of [[320,16],[340,16],[360,16],[390,16],[320,20],[360,20]]){
+      await page.setViewportSize({width,height:700});
+      const copyText=copied?'✓ Copiado':'Copiar';
+      const escapedCss=walletCss.replace(/\.([a-zA-Z0-9_-]+)/g,(m,cls)=>`.w-${cls}`);
+      const cardHtml=html
+       .replace(/class="([^"]*)"/g,'class="w-$1"')
+       .replace(/>Copiar<\/button>/,`>${copyText}</button>`);
+      await page.setContent(`<!doctype html><html><head><style>
+       html{font-size:${rootFont}px}
+       body{margin:0;box-sizing:border-box}
+       *,*::before,*::after{box-sizing:border-box}
+       ${escapedCss}
+      </style></head><body>${cardHtml}</body></html>`);
+      const metrics=await page.evaluate(()=>{
+       const code=document.querySelector('code');
+       if(!code)return null;
+       const rect=code.getBoundingClientRect();
+       const range=document.createRange();
+       range.selectNodeContents(code);
+       const textRect=range.getBoundingClientRect();
+       const card=code.parentElement;
+       const cardRect=card.getBoundingClientRect();
+       return {
+        scrollW:code.scrollWidth,
+        clientW:code.clientWidth,
+        codeRight:rect.right,
+        cardRight:cardRect.right,
+        textW:textRect.width,
+        fullText:code.textContent
+       };
+      });
+      assert(metrics && metrics.fullText===testAddress,`Dirección completa alterada en ${width}px (copied=${copied}, font=${rootFont})`);
+      assert(metrics.scrollW<=metrics.clientW+1,`Recorte horizontal en ${width}px (copied=${copied}, font=${rootFont}): ${metrics.scrollW}/${metrics.clientW}`);
+     }
+    }
+    console.log('PASS: Chromium real sin recorte de dirección antes/después de copiar (320/340/360/390px y fuente ampliada)');
+   }finally{await browser.close();}
+  }
+ }
  delete global.__walletScenario;delete global.localStorage;
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

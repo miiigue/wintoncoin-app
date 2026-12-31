@@ -195,6 +195,7 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
   const submittingRef = useRef(false);
   const primaryActionRef = useRef(null);
   const fetchInFlightRef = useRef(false);
+  const queuedRefetchRef = useRef(false);
   const getAbortRef = useRef(null);
   const postAbortRef = useRef(null);
   const unmountedRef = useRef(false);
@@ -273,10 +274,16 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
 
   // Consulta segura y fail-closed de pagos pendientes de calificar con timeout explícito.
   const fetchPendingRatings = useCallback(async ({ ignoreBackoff = false } = {}) => {
-    if (standalone || sessionExpiredRef.current || fetchInFlightRef.current || unmountedRef.current) {
+    if (standalone || sessionExpiredRef.current || unmountedRef.current) {
       return { status: 'skipped', ok: false, items: null };
     }
     if (!ignoreBackoff && Date.now() < nextPollAtRef.current) {
+      return { status: 'skipped', ok: false, items: null };
+    }
+    if (fetchInFlightRef.current) {
+      // Si un evento de pago confirmado llega mientras hay un GET en curso,
+      // encolar una única re-consulta inmediata al finalizar (sin romper 429).
+      queuedRefetchRef.current = true;
       return { status: 'skipped', ok: false, items: null };
     }
 
@@ -375,8 +382,14 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
       window.clearTimeout(timeoutId);
       if (getAbortRef.current === controller) getAbortRef.current = null;
       fetchInFlightRef.current = false;
+      if (queuedRefetchRef.current && !unmountedRef.current && !sessionExpiredRef.current && Date.now() >= nextPollAtRef.current) {
+        queuedRefetchRef.current = false;
+        void fetchPendingRatings();
+      } else {
+        queuedRefetchRef.current = false;
+      }
     }
-  }, [getTimeoutMs]);
+  }, [getTimeoutMs, standalone]);
 
   // Reconciliación explícita sin límite de página para un par puntual tras POST incierto.
   const fetchRatingStatus = useCallback(async (publicationId, counterpartyUsername) => {
@@ -560,6 +573,7 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
           setComment('');
           setErrorMsg('');
           void fetchPendingRatings({ ignoreBackoff: true });
+          try { window.dispatchEvent(new CustomEvent('winton:rating-submitted')); } catch { /* noop */ }
           if (typeof onRatedRef.current === 'function') {
             onRatedRef.current();
           }
@@ -596,6 +610,7 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
         setComment('');
         setErrorMsg('');
 
+        try { window.dispatchEvent(new CustomEvent('winton:rating-submitted')); } catch { /* noop */ }
         if (typeof onRatedRef.current === 'function') {
           onRatedRef.current();
         }
@@ -647,6 +662,7 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
         setRating(0);
         setComment('');
         setErrorMsg('');
+        try { window.dispatchEvent(new CustomEvent('winton:rating-submitted')); } catch { /* noop */ }
         if (typeof onRatedRef.current === 'function') {
           onRatedRef.current();
         }
