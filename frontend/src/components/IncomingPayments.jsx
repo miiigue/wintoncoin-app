@@ -283,22 +283,24 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           aria-live="polite"
           style={{
             position: 'relative',
+            zIndex: 5,
+            boxSizing: 'border-box',
             width: 'calc(100% - 24px)',
             maxWidth: 520,
-            margin: '12px auto 0',
+            margin: '72px auto 12px',
             background: '#122b40',
             color: '#effaff',
             border: '1px solid #2686ad',
             borderRadius: 14,
             padding: '0.85rem 1rem',
             boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
-            overflowWrap: 'anywhere'
+            overflowWrap: 'break-word'
           }}
         >
           <strong>Pagos recibidos</strong>
           {visibleAsideItems.map(item => (
-            <div key={item.id} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginTop: 8 }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
+            <div key={item.id} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
+              <div style={{ minWidth: 0, flex: '1 1 auto' }}>
                 <b style={{ color: ['confirmed', 'authorized'].includes(item.stage) ? '#56efc0' : '#ffd17a' }}>
                   {item.stage === 'authorized' ? '' : `${notices[item.stage].title} · `}{item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
                 </b>
@@ -320,16 +322,25 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
                 aria-label="Cerrar aviso"
                 onClick={() => handleDismissBanner(item)}
                 style={{
+                  boxSizing: 'border-box',
+                  width: 44,
+                  height: 44,
                   minWidth: 44,
                   minHeight: 44,
+                  maxWidth: 44,
+                  padding: 0,
+                  margin: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                   borderRadius: 10,
                   border: '1px solid rgba(148,163,184,0.35)',
                   background: 'transparent',
                   color: '#cbd5e1',
-                  fontSize: '1.25rem',
+                  fontSize: '1.3rem',
                   lineHeight: 1,
                   cursor: 'pointer',
-                  flexShrink: 0,
+                  flex: '0 0 44px',
                   touchAction: 'manipulation'
                 }}
               >
