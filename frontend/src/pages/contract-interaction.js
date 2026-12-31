@@ -1163,7 +1163,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             // Construimos dinámicamente la query string de forma segura.
             // Si el filtro actual es 'hidden', añadimos el parámetro correspondiente para el lazy loading.
             const filterParam = currentFilter === 'hidden' ? '&filter=hidden' : '';
-            const response = await fetch(`${API_URL}/publications/active?user=${storedUsername}${filterParam}`);
+            const authToken = localStorage.getItem('token');
+            const response = await fetch(`${API_URL}/publications/active?user=${encodeURIComponent(storedUsername)}${filterParam}`, {
+                headers: authToken ? { 'Authorization': `Bearer ${authToken}` } : {}
+            });
             
             if (!response.ok) {
                 elements.publicationsList.innerHTML = '<p>Error al cargar las publicaciones.</p>';

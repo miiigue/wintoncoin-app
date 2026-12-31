@@ -961,7 +961,7 @@
 
                 if (response.ok) {
                     showCustomAlert('✅ Postulación registrada exitosamente.\n\n📬 Recibirás una notificación en la app y en tu correo cuando nuestro equipo revise tu caso.\n\nPuedes ver el estado de tu solicitud en tu bandeja de notificaciones.', () => {
-                        window.location.href = 'contract_interaction.html';
+                        window.location.href = '/dashboard';
                     });
                 } else {
                     showCustomAlert('❌ Error: ' + (result.message || 'No se pudo registrar la postulación.'));

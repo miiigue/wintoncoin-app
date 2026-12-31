@@ -209,7 +209,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                 'donation': settings.allow_donation_publications === 'true'
             };
 
-            if (!typePermissionMap[publicationType]) {
+            if (!Object.hasOwn(typePermissionMap, publicationType) || !typePermissionMap[publicationType]) {
                 throw { status: 403, message: `La creación de publicaciones de tipo "${publicationType}" está desactivada temporalmente.` };
             }
 
@@ -561,20 +561,59 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
 
     // Ruta para obtener publicaciones activas (y opcionalmente las que el usuario ha ocultado)
     router.get('/publications/active', async (req, res) => {
-        // Extraemos 'user' (usuario que consulta), 'search' (criterio de búsqueda por texto),
-        // y el nuevo parámetro 'filter' que nos indica si se solicitan las publicaciones ocultas.
-        const { user: requestingUser, search, filter } = req.query; 
-        
+        // Extraemos 'user', 'search', 'filter' y los parámetros opcionales de filtro/orden/paginación.
+        const {
+            user: requestingUser,
+            search,
+            filter,
+            category,
+            sort,
+            limit: rawLimit,
+            offset: rawOffset,
+            includeMeta
+        } = req.query;
+
         // Validación estricta del parámetro requerido para la consulta.
         if (!requestingUser) return res.status(400).json({ message: "Es necesario especificar un usuario." });
 
         // Evaluamos si el filtro solicitado es específicamente para publicaciones ocultas.
         const isHiddenFilter = filter === 'hidden';
 
+        // Zero-Trust (Cierre P1 IDOR): solo confiamos en el usuario de sesión verificado por JWT.
+        // Si no coincide con req.query.user, no se exponen datos privados ni ocultos de terceros.
+        const verifiedUser = await resolveVerifiedJwtUsername(req, pool);
+        const isVerifiedSelf = Boolean(
+            verifiedUser &&
+            String(verifiedUser).toLowerCase() === String(requestingUser).toLowerCase()
+        );
+
+        if (isHiddenFilter && !isVerifiedSelf) {
+            return res.status(401).json({ message: "Inicia sesión para ver tus publicaciones ocultas." });
+        }
+
+        // Identidad efectiva para la consulta SQL ($1): cadena vacía si no hay sesión verificada,
+        // devolviendo únicamente publicaciones públicas activas (sin participants ni ventas dirigidas).
+        const effectiveQueryUser = isVerifiedSelf ? verifiedUser : '';
+
+        // Allowlist estricta de paginación (previene descargas masivas y offsets inválidos).
+        const parsedLimit = Number.parseInt(String(rawLimit ?? ''), 10);
+        const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(parsedLimit, 200) : 200;
+        const parsedOffset = Number.parseInt(String(rawOffset ?? ''), 10);
+        const offset = Number.isFinite(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
+
+        // Allowlist estricta de categoría/filtro aplicado ANTES de LIMIT/OFFSET.
+        const ALLOWED_CATEGORIES = new Set(['all', 'sell', 'request', 'donation', 'mine', 'pending']);
+        const normalizedCategory = typeof category === 'string' && ALLOWED_CATEGORIES.has(category)
+            ? category
+            : 'all';
+
+        // Si un cliente solicita filtros estrictamente personales sin sesión verificada, responder 401 sin exponer datos.
+        if ((normalizedCategory === 'mine' || normalizedCategory === 'pending') && !isVerifiedSelf) {
+            return res.status(401).json({ message: "Inicia sesión para ver tus publicaciones." });
+        }
+
         // Estándar de Ciberseguridad: La consulta SQL se arma dinámicamente seleccionando 
         // una de dos opciones estáticas pre-codificadas en Javascript.
-        // Esto elimina cualquier posibilidad de inyección SQL (SQL Injection Vulnerability) 
-        // ya que no se interpola directamente texto ingresado por el usuario en la estructura SQL.
         const hiddenSubquery = isHiddenFilter
             ? `p.id IN (SELECT hp.publication_id FROM hidden_publications hp WHERE hp.hider_username = $1)`
             : `p.id NOT IN (SELECT hp.publication_id FROM hidden_publications hp WHERE hp.hider_username = $1)`;
@@ -586,27 +625,163 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
         const platformUser = (settingsMap.platform_username || process.env.PLATFORM_USERNAME || 'Plataforma WintonCoin').toLowerCase();
 
         // Parámetros seguros para la consulta SQL parametrizada.
-        const queryParams = [requestingUser];
+        const queryParams = [effectiveQueryUser];
         let searchCondition = "";
-        
-        // Sanitización y armado dinámico de la búsqueda si el usuario ingresó texto.
-        if (search) {
-            // Se utiliza el placeholder correspondiente al índice de parámetro sanitizado.
-            searchCondition = ` AND (p.title ILIKE $${queryParams.length + 1} OR p.description ILIKE $${queryParams.length + 1})`;
-            queryParams.push(`%${search}%`);
+
+        // Sanitización y armado dinámico de la búsqueda (longitud acotada + comodines ILIKE escapados).
+        if (typeof search === 'string' && search.trim()) {
+            const escapedSearch = search.trim().slice(0, 100).replace(/[\\%_]/g, '\\$&');
+            searchCondition = ` AND (p.title ILIKE $${queryParams.length + 1} ESCAPE '\\' OR p.description ILIKE $${queryParams.length + 1} ESCAPE '\\' OR u.username ILIKE $${queryParams.length + 1} ESCAPE '\\')`;
+            queryParams.push(`%${escapedSearch}%`);
+        }
+
+        // Filtro por categoría/estado (solo fragmentos SQL estáticos allowlisted, cero interpolación de usuario).
+        let categoryCondition = "";
+        if (!isHiddenFilter) {
+            if (normalizedCategory === 'sell') {
+                categoryCondition = ` AND (COALESCE(p.is_sell_post, FALSE) = TRUE OR p.category = 'sell') AND p.category <> 'donation'`;
+            } else if (normalizedCategory === 'request') {
+                categoryCondition = ` AND COALESCE(p.is_sell_post, FALSE) = FALSE AND COALESCE(p.category, 'request') <> 'donation' AND COALESCE(p.category, 'request') <> 'sell'`;
+            } else if (normalizedCategory === 'donation') {
+                categoryCondition = ` AND p.category = 'donation'`;
+            } else if (normalizedCategory === 'mine') {
+                categoryCondition = ` AND u.username = $1`;
+            } else if (normalizedCategory === 'pending') {
+                categoryCondition = ` AND (
+                    EXISTS (
+                        SELECT 1 FROM publication_acceptances pa_pend
+                        WHERE pa_pend.publication_id = p.id
+                          AND pa_pend.acceptor_username = $1
+                          AND pa_pend.status IN ('approved', 'pending_approval', 'completed')
+                    )
+                    OR (
+                        u.username = $1 AND EXISTS (
+                            SELECT 1 FROM publication_acceptances pa_auth
+                            WHERE pa_auth.publication_id = p.id
+                              AND pa_auth.status IN ('approved', 'pending_approval', 'completed')
+                        )
+                    )
+                )`;
+            }
         }
 
         // REGLA PROTOCOLAR FINTECH:
-        // Si el modo pre-lanzamiento está DESACTIVADO (modo normal Web3 / Blockchain):
-        // Todas las publicaciones de la plataforma que se crearon para liquidar BLUE IOU virtual
-        // deben ocultarse del marketplace y quedar en pausa temporalmente.
-        // EXCEPCIÓN: Las tareas con is_booster_task = TRUE permanecen vigentes y activas.
         let preLaunchFilterCondition = "";
         if (!preLaunchMode) {
             const platformParamIdx = queryParams.length + 1;
             preLaunchFilterCondition = ` AND NOT (LOWER(u.username) IN ($${platformParamIdx}, 'plataforma', 'wintoncoin', 'plataforma wintoncoin') AND p.is_booster_task = FALSE)`;
             queryParams.push(platformUser);
         }
+
+        // Allowlist estricta de ordenamiento con desempate determinista por p.id
+        // para garantizar paginación sin pérdidas ni duplicados ante fechas/valores empatados.
+        const ORDER_BY_MAP = {
+            recent: 'p.created_at DESC, p.id DESC',
+            oldest: 'p.created_at ASC, p.id ASC',
+            reward_desc: 'COALESCE(p.blue_cost, p.goal_amount, 0) DESC, p.created_at DESC, p.id DESC',
+            reward_asc: 'COALESCE(p.blue_cost, p.goal_amount, 0) ASC, p.created_at DESC, p.id DESC',
+            rating_desc: 'COALESCE(u.average_rating, 0) DESC, COALESCE(u.ratings_count, 0) DESC, p.created_at DESC, p.id DESC'
+        };
+        const orderByClause = (typeof sort === 'string' && Object.hasOwn(ORDER_BY_MAP, sort))
+            ? ORDER_BY_MAP[sort]
+            : ORDER_BY_MAP.recent;
+
+        const whereClause = `
+                WHERE
+                    ${hiddenSubquery}
+                    AND p.deleted_at IS NULL
+                    AND COALESCE(p.is_paused, FALSE) = FALSE
+                    AND NOT (
+                        (
+                            COALESCE(p.allow_repeat_participation, FALSE) = FALSE
+                            AND EXISTS (
+                                SELECT 1
+                                FROM publication_acceptances pa_done
+                                WHERE pa_done.publication_id = p.id
+                                  AND pa_done.acceptor_username = $1
+                                  AND pa_done.status = 'confirmed_paid'
+                            )
+                        )
+                        OR
+                        (
+                            COALESCE(p.allow_repeat_participation, FALSE) = TRUE
+                            AND p.max_repeat_per_user IS NOT NULL
+                            AND (
+                                SELECT COUNT(*)
+                                FROM publication_acceptances pa_done
+                                WHERE pa_done.publication_id = p.id
+                                  AND pa_done.acceptor_username = $1
+                                  AND pa_done.status = 'confirmed_paid'
+                            ) >= p.max_repeat_per_user
+                        )
+                        OR
+                        (
+                            COALESCE(p.allow_repeat_participation, FALSE) = TRUE
+                            AND p.repeat_cooldown_hours IS NOT NULL
+                            AND p.repeat_cooldown_hours > 0
+                            AND EXISTS (
+                                SELECT 1
+                                FROM publication_acceptances pa_cool
+                                WHERE pa_cool.publication_id = p.id
+                                  AND pa_cool.acceptor_username = $1
+                                  AND pa_cool.status = 'confirmed_paid'
+                                  AND (pa_cool.paid_recorded_at IS NULL OR pa_cool.paid_recorded_at > NOW() - (p.repeat_cooldown_hours * INTERVAL '1 hour'))
+                            )
+                            AND (
+                                p.max_repeat_per_user IS NULL
+                                OR (
+                                    SELECT COUNT(*)
+                                    FROM publication_acceptances pa_max
+                                    WHERE pa_max.publication_id = p.id
+                                      AND pa_max.acceptor_username = $1
+                                      AND pa_max.status = 'confirmed_paid'
+                                ) < p.max_repeat_per_user
+                            )
+                        )
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM publication_acceptances pa_rej
+                        WHERE pa_rej.publication_id = p.id
+                          AND pa_rej.acceptor_username = $1
+                          AND pa_rej.status = 'rejected'
+                    )
+                    AND (
+            (
+                p.is_quick_sale = false 
+                AND (p.target_username IS NULL OR p.target_username = $1)
+                AND (
+                    (p.available_slots > 0 AND (p.expires_at IS NULL OR p.expires_at > NOW()))
+                    OR 
+                    (u.username = $1 AND EXISTS (SELECT 1 FROM publication_acceptances pa WHERE pa.publication_id = p.id AND pa.status != 'confirmed_paid'))
+                    OR 
+                    (p.id IN (SELECT pa.publication_id FROM publication_acceptances pa WHERE pa.acceptor_username = $1 AND pa.status != 'confirmed_paid'))
+                )
+            )
+            OR
+            (
+                p.is_quick_sale = true 
+                AND (p.target_username = $1 OR u.username = $1)
+                AND p.available_slots > 0 
+                AND p.expires_at IS NOT NULL AND p.expires_at > NOW()
+            )
+        )
+                    ${searchCondition}
+                    ${categoryCondition}
+                    ${preLaunchFilterCondition}
+        `;
+
+        const countSql = `
+                SELECT COUNT(*)::int AS total
+                FROM publications p
+                JOIN users u ON p.author_id = u.id
+                ${whereClause}
+        `;
+
+        // Pedimos limit + 1 para saber con certeza si existen más filas incluso si falla countSql.
+        const dataParams = [...queryParams, limit + 1, offset];
+        const limitParamIdx = queryParams.length + 1;
+        const offsetParamIdx = queryParams.length + 2;
 
         // Estructura de consulta SQL optimizada con índices y subqueries.
         const sql = `
@@ -625,16 +800,16 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             u.average_rating as author_average_rating,
             u.ratings_count as author_ratings_count,
                     (
-                        SELECT pa.status 
-                        FROM publication_acceptances pa 
+                        SELECT pa.status
+                        FROM publication_acceptances pa
                         WHERE pa.publication_id = p.id AND pa.acceptor_username = $1
                         ORDER BY created_at DESC LIMIT 1
                     ) as user_acceptance_status,
                     (
                         SELECT COUNT(*)
                         FROM publication_acceptances pa
-                        WHERE pa.publication_id = p.id 
-                        AND pa.acceptor_username = $1 
+                        WHERE pa.publication_id = p.id
+                        AND pa.acceptor_username = $1
                         AND pa.status = 'confirmed_paid'
                     ) as successful_participations,
                     (CASE
@@ -657,107 +832,33 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     publications p
                 JOIN
                     users u on p.author_id = u.id
-                WHERE
-                    ${hiddenSubquery}
-                    AND p.deleted_at IS NULL
-                    AND COALESCE(p.is_paused, FALSE) = FALSE
-                    -- (UX + seguridad de negocio): Si la publicación NO es repetible y el usuario ya la completó/pagó,
-                    -- entonces NO debe aparecer como "disponible" para ese usuario.
-                    AND NOT (
-                        -- Caso A: Publicación NO repetible y el usuario ya la completó
-                        (
-                            COALESCE(p.allow_repeat_participation, FALSE) = FALSE
-                            AND EXISTS (
-                                SELECT 1
-                                FROM publication_acceptances pa_done
-                                WHERE pa_done.publication_id = p.id
-                                  AND pa_done.acceptor_username = $1
-                                  AND pa_done.status = 'confirmed_paid'
-                            )
-                        )
-                        OR
-                        -- Caso B: Publicación repetible pero el usuario ya alcanzó el máximo de repeticiones
-                        (
-                            COALESCE(p.allow_repeat_participation, FALSE) = TRUE
-                            AND p.max_repeat_per_user IS NOT NULL
-                            AND (
-                                SELECT COUNT(*)
-                                FROM publication_acceptances pa_done
-                                WHERE pa_done.publication_id = p.id
-                                  AND pa_done.acceptor_username = $1
-                                  AND pa_done.status = 'confirmed_paid'
-                            ) >= p.max_repeat_per_user
-                        )
-                        OR
-                        -- Caso C: COOLDOWN ACTIVO — Publicación repetible pero el usuario completó una
-                        -- participación dentro del período de espera (repeat_cooldown_hours).
-                        -- Mientras el cooldown esté activo, la publicación se oculta del feed para
-                        -- evitar que el usuario intente aceptarla antes de tiempo.
-                        -- Ejemplo: si cooldown = 24h y completó hace 6h → oculta las próximas 18h.
-                        (
-                            COALESCE(p.allow_repeat_participation, FALSE) = TRUE
-                            AND p.repeat_cooldown_hours IS NOT NULL
-                            AND p.repeat_cooldown_hours > 0
-                            AND EXISTS (
-                                SELECT 1
-                                FROM publication_acceptances pa_cool
-                                WHERE pa_cool.publication_id = p.id
-                                  AND pa_cool.acceptor_username = $1
-                                  AND pa_cool.status = 'confirmed_paid'
-                                  AND (pa_cool.paid_recorded_at IS NULL OR pa_cool.paid_recorded_at > NOW() - (p.repeat_cooldown_hours * INTERVAL '1 hour'))
-                            )
-                            -- Solo aplicar cooldown si NO ha alcanzado el máximo (ese caso ya se cubre arriba)
-                            AND (
-                                p.max_repeat_per_user IS NULL
-                                OR (
-                                    SELECT COUNT(*)
-                                    FROM publication_acceptances pa_max
-                                    WHERE pa_max.publication_id = p.id
-                                      AND pa_max.acceptor_username = $1
-                                      AND pa_max.status = 'confirmed_paid'
-                                ) < p.max_repeat_per_user
-                            )
-                        )
-                    )
-                    -- NUEVO (Hard Reject): Si el usuario fue rechazado alguna vez en esta publicación, ocultarla del feed.
-                    AND NOT EXISTS (
-                        SELECT 1
-                        FROM publication_acceptances pa_rej
-                        WHERE pa_rej.publication_id = p.id
-                          AND pa_rej.acceptor_username = $1
-                          AND pa_rej.status = 'rejected'
-                    )
-                    AND (
-            -- Caso 1: Publicaciones normales que están activas o en las que el usuario participa
-            -- NUEVO: Si target_username está definido, solo ese usuario puede verla
-            (
-                p.is_quick_sale = false 
-                AND (p.target_username IS NULL OR p.target_username = $1)
-                AND (
-                    (p.available_slots > 0 AND (p.expires_at IS NULL OR p.expires_at > NOW()))
-                    OR 
-                    (u.username = $1 AND EXISTS (SELECT 1 FROM publication_acceptances pa WHERE pa.publication_id = p.id AND pa.status != 'confirmed_paid'))
-                    OR 
-                    (p.id IN (SELECT pa.publication_id FROM publication_acceptances pa WHERE pa.acceptor_username = $1 AND pa.status != 'confirmed_paid'))
-                )
-            )
-            OR
-            -- Caso 2: Ventas Rápidas que están activas Y son para el usuario o del usuario
-            (
-                p.is_quick_sale = true 
-                AND (p.target_username = $1 OR u.username = $1)
-                AND p.available_slots > 0 
-                AND p.expires_at IS NOT NULL AND p.expires_at > NOW()
-            )
-        )
-                    ${searchCondition}
-                    ${preLaunchFilterCondition}
+                ${whereClause}
                         ORDER BY
-                            p.created_at DESC
+                            ${orderByClause}
+                        LIMIT $${limitParamIdx}
+                        OFFSET $${offsetParamIdx}
                     `;
 
         try {
-            const result = await pool.query(sql, queryParams);
+            const result = await pool.query(sql, dataParams);
+            const pageHasMore = result.rows.length > limit;
+            const pageRows = pageHasMore ? result.rows.slice(0, limit) : result.rows;
+            let total = null;
+            if (includeMeta === '1' || pageHasMore || offset > 0) {
+                try {
+                    const countRes = await pool.query(countSql, queryParams);
+                    const parsedTotal = Number(countRes?.rows?.[0]?.total);
+                    if (Number.isFinite(parsedTotal) && parsedTotal >= 0) total = parsedTotal;
+                } catch (countError) {
+                    console.warn('[PUBLICATIONS] Error al calcular total de publicaciones activas:', countError?.message || countError);
+                    total = null;
+                }
+            }
+            if (total === null) {
+                total = offset + pageRows.length + (pageHasMore ? 1 : 0);
+            }
+            const hasMore = pageHasMore || (offset + pageRows.length < total);
+            res.set('X-Total-Count', String(total));
 
             const boosterService = require('../services/boosterService');
             const currentMultiplierInfo = await boosterService.calculateMultipliedAmount(1);
@@ -767,7 +868,7 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
             // REGLA PROTOCOLAR (DEFENSE IN DEPTH):
             // Si el modo pre-lanzamiento está desactivado, excluimos cualquier publicación
             // institucional de la plataforma que no sea explícitamente is_booster_task = TRUE.
-            const visibleRows = result.rows.filter(p => {
+            const visibleRows = pageRows.filter(p => {
                 if (!preLaunchMode) {
                     const authorLower = (p.author_username || '').toLowerCase();
                     const isPlatformPub = authorLower === platformUser || authorLower === 'plataforma' || authorLower === 'wintoncoin' || authorLower === 'plataforma wintoncoin';
@@ -792,11 +893,14 @@ module.exports = function (router, pool, requireAcceptedLegalByUsernameField, ve
                     current_multiplier: multiplierUsed,
                     current_stage_name: activeStageName,
                     blue_cost: finalBlueCost,
-                    is_booster_tx: isBoosterTx, // Frontend: controla si mostrar desglose de multiplicador
-                    requires_kyc_to_accept: requiresKycToAccept, // Cumplimiento AML: true si el pago liquida on-chain y pre-lanzamiento está inactivo
+                    is_booster_tx: isBoosterTx,
+                    requires_kyc_to_accept: requiresKycToAccept,
                     participants: p.participants || [],
                 };
             });
+            if (includeMeta === '1') {
+                return res.status(200).json({ publications, total, hasMore, limit, offset });
+            }
             res.status(200).json(publications);
         } catch (error) {
             console.error("Error al obtener las publicaciones activas:", error);

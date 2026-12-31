@@ -309,14 +309,19 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const commissionResponse = await fetch(`${API_URL}/api/settings`);
                 if (!commissionResponse.ok) return;
                 const generalSettings = await commissionResponse.json();
-                const commissionPercentage = generalSettings.platform_commission_percentage || 0;
+                const commissionPercentage = Number(generalSettings.platform_commission_percentage) || 0;
 
                 if (commissionPercentage > 0) {
-                    noticeContainer.innerHTML = `
-                        <div class="commission-notice">
-                            <p>Al completarse, se aplicará una comisión de plataforma del <strong>${commissionPercentage}%</strong>, que se suma al compromiso RED de quien recibe el bien o servicio.</p>
-                        </div>
-                    `;
+                    const noticeDiv = document.createElement('div');
+                    noticeDiv.className = 'commission-notice';
+                    const noticeP = document.createElement('p');
+                    noticeP.appendChild(document.createTextNode('Al completarse, se aplicará una comisión de plataforma del '));
+                    const strongPct = document.createElement('strong');
+                    strongPct.textContent = `${commissionPercentage}%`;
+                    noticeP.appendChild(strongPct);
+                    noticeP.appendChild(document.createTextNode(', que se suma al compromiso RED de quien recibe el bien o servicio.'));
+                    noticeDiv.appendChild(noticeP);
+                    noticeContainer.replaceChildren(noticeDiv);
                 }
             }
         } catch (error) {
@@ -336,7 +341,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (publicationType === 'sell') {
         costWrapper.style.display = 'none';
         sellWrapper.style.display = 'block';
-        if (repeatWrapper) repeatWrapper.style.display = 'none';
+        // En ofertas de venta/servicio no es necesario pedir evidencias fotográficas al comprador.
+        const evidenceWrapper = document.getElementById('evidence-wrapper');
+        const requiresEvidenceInput = document.getElementById('requiresEvidence');
+        if (evidenceWrapper) evidenceWrapper.style.display = 'none';
+        if (requiresEvidenceInput) requiresEvidenceInput.checked = false;
+
+        // Aprobación automática activada por defecto para agilizar ventas y servicios.
+        const autoApproveInput = document.getElementById('autoApprove');
+        if (autoApproveInput) autoApproveInput.checked = true;
+
+        // El backend habilita recompras automáticas en ventas mientras haya stock disponible.
+        // Mostramos el interruptor activo (solo lectura) sin campos de límite ni espera innecesarios.
+        if (repeatWrapper) {
+            repeatWrapper.style.display = 'block';
+            const repeatLabel = repeatWrapper.querySelector('label[for="allowRepeatParticipation"]');
+            const repeatHint = repeatWrapper.querySelector('.switch-label-group .input-hint');
+            const repeatInput = document.getElementById('allowRepeatParticipation');
+            if (repeatLabel) repeatLabel.textContent = 'Permitir compras repetidas';
+            if (repeatHint) repeatHint.textContent = 'Los compradores pueden volver a comprar mientras haya stock disponible.';
+            if (repeatInput) {
+                repeatInput.checked = true;
+                repeatInput.disabled = true;
+            }
+        }
         if (repeatLimitWrapper) repeatLimitWrapper.style.display = 'none';
         if (repeatCooldownWrapper) repeatCooldownWrapper.style.display = 'none';
         pageTitle.textContent = 'Crear una Oferta de Venta';
@@ -397,7 +425,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const repeatCheckbox = document.getElementById('allowRepeatParticipation');
-    if (repeatCheckbox && repeatLimitWrapper && repeatCooldownWrapper) {
+    if (repeatCheckbox && repeatLimitWrapper && repeatCooldownWrapper && publicationType !== 'sell') {
         const updateRepeatVisibility = () => {
             repeatLimitWrapper.style.display = repeatCheckbox.checked ? 'flex' : 'none';
             repeatCooldownWrapper.style.display = repeatCheckbox.checked ? 'flex' : 'none';
@@ -670,33 +698,38 @@ document.addEventListener('DOMContentLoaded', async () => {
         data.requires_evidence = document.getElementById('requiresEvidence')?.checked || false;
 
         data.autoApprove = document.getElementById('autoApprove').checked;
-        data.allowRepeatParticipation = document.getElementById('allowRepeatParticipation').checked;
-        if (data.allowRepeatParticipation) {
-            const repeatLimit = repeatLimitInput ? parseInt(repeatLimitInput.value, 10) : NaN;
-            if (!Number.isFinite(repeatLimit) || repeatLimit < 2) {
-                showCustomAlert('Indica el máximo de repeticiones por usuario (mínimo 2).');
-                return;
-            }
-            data.maxRepeatPerUser = repeatLimit;
-            const repeatDays = repeatCooldownDaysInput ? parseInt(repeatCooldownDaysInput.value, 10) : 0;
-            const repeatHours = repeatCooldownHoursInput ? parseInt(repeatCooldownHoursInput.value, 10) : 0;
-            const repeatMinutes = repeatCooldownMinutesInput ? parseInt(repeatCooldownMinutesInput.value, 10) : 0;
-            const safeDays = Number.isFinite(repeatDays) ? repeatDays : 0;
-            const safeHours = Number.isFinite(repeatHours) ? repeatHours : 0;
-            const safeMinutes = Number.isFinite(repeatMinutes) ? repeatMinutes : 0;
-            const totalMinutes = (safeDays * 24 * 60) + (safeHours * 60) + safeMinutes;
-            if (totalMinutes < 1) {
-                showCustomAlert('Indica un tiempo mínimo para repetir (mínimo 1 minuto).');
-                return;
-            }
-            data.repeatCooldownDays = safeDays;
-            data.repeatCooldownHours = safeHours;
-            data.repeatCooldownMinutes = safeMinutes;
+        if (publicationType === 'sell') {
+            data.requires_evidence = false;
+            data.allowRepeatParticipation = true;
         } else {
-            data.maxRepeatPerUser = 1;
-            data.repeatCooldownDays = 0;
-            data.repeatCooldownHours = 0;
-            data.repeatCooldownMinutes = 12;
+            data.allowRepeatParticipation = document.getElementById('allowRepeatParticipation').checked;
+            if (data.allowRepeatParticipation) {
+                const repeatLimit = repeatLimitInput ? parseInt(repeatLimitInput.value, 10) : NaN;
+                if (!Number.isFinite(repeatLimit) || repeatLimit < 2) {
+                    showCustomAlert('Indica el máximo de repeticiones por usuario (mínimo 2).');
+                    return;
+                }
+                data.maxRepeatPerUser = repeatLimit;
+                const repeatDays = repeatCooldownDaysInput ? parseInt(repeatCooldownDaysInput.value, 10) : 0;
+                const repeatHours = repeatCooldownHoursInput ? parseInt(repeatCooldownHoursInput.value, 10) : 0;
+                const repeatMinutes = repeatCooldownMinutesInput ? parseInt(repeatCooldownMinutesInput.value, 10) : 0;
+                const safeDays = Number.isFinite(repeatDays) ? repeatDays : 0;
+                const safeHours = Number.isFinite(repeatHours) ? repeatHours : 0;
+                const safeMinutes = Number.isFinite(repeatMinutes) ? repeatMinutes : 0;
+                const totalMinutes = (safeDays * 24 * 60) + (safeHours * 60) + safeMinutes;
+                if (totalMinutes < 1) {
+                    showCustomAlert('Indica un tiempo mínimo para repetir (mínimo 1 minuto).');
+                    return;
+                }
+                data.repeatCooldownDays = safeDays;
+                data.repeatCooldownHours = safeHours;
+                data.repeatCooldownMinutes = safeMinutes;
+            } else {
+                data.maxRepeatPerUser = 1;
+                data.repeatCooldownDays = 0;
+                data.repeatCooldownHours = 0;
+                data.repeatCooldownMinutes = 12;
+            }
         }
 
         if (setExpirationCheckbox.checked) {

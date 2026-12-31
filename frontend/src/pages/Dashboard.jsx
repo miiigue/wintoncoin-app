@@ -29,6 +29,21 @@ import { showLegalAcceptanceModal } from '../modules/alerts';
  * - Compliance SOC 2 / Legal: Verificación de términos y condiciones en arranque.
  * ============================================================================
  */
+// Helper DRY para leer causas ocultas en localStorage sin lanzar ante JSON corrupto, null u objetos.
+function readHiddenCauseIds(user) {
+  if (!user) return [];
+  try {
+    const raw = localStorage.getItem(`hidden_causes_${user}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const PUBLICATIONS_PAGE_SIZE = 200;
+
 export default function Dashboard() {
   const navigate = useNavigate();
 
@@ -55,9 +70,16 @@ export default function Dashboard() {
   // Expediente SOS Venezuela (si el usuario tiene uno registrado)
   const [sosCase, setSosCase] = useState(null);
 
-  // Feed de Publicaciones
+  // Feed de Publicaciones (estado único de carga para evitar desincronización entre carga inicial y Cargar más)
   const [publications, setPublications] = useState([]);
-  const [isLoadingPublications, setIsLoadingPublications] = useState(true);
+  const [publicationsLoadMode, setPublicationsLoadMode] = useState('initial'); // 'idle' | 'initial' | 'more'
+  const isLoadingPublications = publicationsLoadMode === 'initial';
+  const isLoadingMore = publicationsLoadMode === 'more';
+  const [hasMorePublications, setHasMorePublications] = useState(false);
+  const [publicationsError, setPublicationsError] = useState(null);
+  const publicationsQueryRef = useRef({ filter: 'all', sort: 'recent', search: '' });
+  const publicationsOffsetRef = useRef(0);
+  const publicationsRequestSeqRef = useRef(0);
 
   // Notificaciones
   const [notifications, setNotifications] = useState([]);
@@ -188,73 +210,164 @@ export default function Dashboard() {
     } catch (_) {}
   }, []);
 
-  // 5. Consulta de Publicaciones Activas y Causas Solidarias
-  const fetchPublications = useCallback(async (filterMode = 'all') => {
-    setIsLoadingPublications(true);
+  // 5. Consulta de Publicaciones Activas y Causas Solidarias (paginación real + anti-carrera + errores explícitos)
+  const fetchPublications = useCallback(async (filterMode = 'all', options = {}) => {
+    const append = options.append === true;
+    const nextSort = options.sort || publicationsQueryRef.current.sort || 'recent';
+    const nextSearch = typeof options.search === 'string' ? options.search : publicationsQueryRef.current.search;
+    const normalizedFilter = filterMode || 'all';
+    const nextOffset = append ? publicationsOffsetRef.current : 0;
+    const reqSeq = ++publicationsRequestSeqRef.current;
+
+    publicationsQueryRef.current = { filter: normalizedFilter, sort: nextSort, search: nextSearch };
+
+    if (append) {
+      setPublicationsLoadMode('more');
+    } else {
+      setPublicationsLoadMode('initial');
+      setPublicationsError(null);
+      publicationsOffsetRef.current = 0;
+    }
+
     try {
       const API_URL = getApiUrl();
       const user = username || localStorage.getItem('username') || '';
-      const filterParam = filterMode === 'hidden' ? '&filter=hidden' : '';
+      const params = new URLSearchParams({
+        user,
+        limit: String(PUBLICATIONS_PAGE_SIZE),
+        offset: String(nextOffset),
+        includeMeta: '1',
+        sort: nextSort === 'default' ? 'recent' : nextSort
+      });
+      if (normalizedFilter === 'hidden') {
+        params.set('filter', 'hidden');
+      } else {
+        params.set('category', normalizedFilter);
+      }
+      if (nextSearch.trim()) {
+        params.set('search', nextSearch.trim().slice(0, 100));
+      }
 
+      const authHeaders = token ? { 'Authorization': `Bearer ${token}` } : {};
       const [pubRes, causesRes] = await Promise.all([
-        fetch(`${API_URL}/publications/active?user=${encodeURIComponent(user)}${filterParam}`),
-        token ? fetch(`${API_URL}/api/humanitarian/causes/approved`, {
-          headers: { 'Authorization': `Bearer ${token}` }
+        fetch(`${API_URL}/publications/active?${params.toString()}`, { headers: authHeaders }),
+        (!append && token) ? fetch(`${API_URL}/api/humanitarian/causes/approved`, {
+          headers: authHeaders
         }) : Promise.resolve(null)
       ]);
 
-      let pubs = [];
-      if (pubRes.ok) {
-        const data = await pubRes.json();
-        pubs = Array.isArray(data) ? data : data.publications || [];
+      // Descartar si ya se disparó una consulta más reciente o cambió la sesión.
+      if (reqSeq !== publicationsRequestSeqRef.current) return;
+
+      if (pubRes.status === 401) {
+        if (!append) setPublications([]);
+        setHasMorePublications(false);
+        setPublicationsError({
+          kind: 'auth',
+          message: normalizedFilter === 'hidden'
+            ? 'Tu sesión venció. Inicia sesión de nuevo para ver tus publicaciones ocultas.'
+            : 'Tu sesión venció. Inicia sesión de nuevo para actualizar tus publicaciones.'
+        });
+        return;
       }
 
-      let causes = [];
-      if (causesRes && causesRes.ok) {
-        const cData = await causesRes.json();
-        if (cData.success && Array.isArray(cData.causes)) {
-          causes = cData.causes;
+      if (!pubRes.ok) {
+        if (!append) setPublications([]);
+        setHasMorePublications(false);
+        setPublicationsError({
+          kind: 'network',
+          message: 'No pudimos cargar las publicaciones en este momento. Intenta de nuevo.'
+        });
+        return;
+      }
+
+      const data = await pubRes.json();
+      if (reqSeq !== publicationsRequestSeqRef.current) return;
+
+      // Validar forma estricta de respuesta 200 (nunca aceptar JSON incompleto como lista vacía).
+      const hasValidShape = Array.isArray(data) || (Boolean(data) && typeof data === 'object' && Array.isArray(data.publications));
+      if (!hasValidShape) {
+        if (!append) setPublications([]);
+        setHasMorePublications(false);
+        setPublicationsError({
+          kind: 'network',
+          message: 'La respuesta del servidor no llegó completa. Intenta de nuevo.'
+        });
+        return;
+      }
+
+      const pubs = Array.isArray(data) ? data : data.publications;
+      const serverHasMore = !Array.isArray(data) && Boolean(data.hasMore);
+      publicationsOffsetRef.current = nextOffset + pubs.length;
+      setHasMorePublications(serverHasMore);
+      setPublicationsError(null);
+
+      let mappedCauses = [];
+      if (!append) {
+        let causes = [];
+        if (causesRes && causesRes.ok) {
+          const cData = await causesRes.json();
+          if (reqSeq !== publicationsRequestSeqRef.current) return;
+          if (cData.success && Array.isArray(cData.causes)) {
+            causes = cData.causes;
+          }
         }
+
+        // Lectura segura de causas humanitarias ocultadas (tolera JSON corrupto, null u objeto).
+        const hiddenCauseIds = readHiddenCauseIds(user);
+        const filteredCauses = causes.filter(c => {
+          const isHidden = hiddenCauseIds.includes(c.id);
+          return normalizedFilter === 'hidden' ? isHidden : !isHidden;
+        });
+
+        mappedCauses = filteredCauses.map(cause => ({
+          id: `cause-${cause.id}`,
+          cause_id: cause.id,
+          title: cause.title,
+          description: cause.story,
+          goal_amount: cause.goal_amount,
+          current_amount: cause.current_amount,
+          amount_on_hold: cause.amount_on_hold,
+          created_at: cause.created_at,
+          author_username: cause.creator_username,
+          beneficiary_username: cause.beneficiary_username,
+          foundation_name: cause.foundation_name,
+          category: 'donation',
+          is_humanitarian_cause: true,
+          image_urls: (cause.evidence_urls || []).filter(url => {
+            if (!url || typeof url !== 'string') return false;
+            const lower = url.toLowerCase();
+            return lower.includes('/uploads/') || /\.(webp|png|jpg|jpeg|gif)(\?.*)?$/i.test(lower);
+          }),
+          available_slots: 1,
+          blue_cost: 0
+        }));
       }
 
-      // Filtrado local de causas humanitarias ocultadas
-      const hiddenCausesKey = `hidden_causes_${user}`;
-      const hiddenCauseIds = JSON.parse(localStorage.getItem(hiddenCausesKey) || '[]');
+      if (reqSeq !== publicationsRequestSeqRef.current) return;
 
-      const filteredCauses = causes.filter(c => {
-        const isHidden = hiddenCauseIds.includes(c.id);
-        return filterMode === 'hidden' ? isHidden : !isHidden;
-      });
-
-      // Mapear causas al esquema del feed de publicaciones
-      const mappedCauses = filteredCauses.map(cause => ({
-        id: `cause-${cause.id}`,
-        cause_id: cause.id,
-        title: cause.title,
-        description: cause.story,
-        goal_amount: cause.goal_amount,
-        current_amount: cause.current_amount,
-        amount_on_hold: cause.amount_on_hold,
-        created_at: cause.created_at,
-        author_username: cause.creator_username,
-        beneficiary_username: cause.beneficiary_username,
-        foundation_name: cause.foundation_name,
-        category: 'donation',
-        is_humanitarian_cause: true,
-        image_urls: (cause.evidence_urls || []).filter(url => {
-          if (!url || typeof url !== 'string') return false;
-          const lower = url.toLowerCase();
-          return lower.includes('/uploads/') || /\.(webp|png|jpg|jpeg|gif)(\?.*)?$/i.test(lower);
-        }),
-        available_slots: 1,
-        blue_cost: 0
-      }));
-
-      setPublications([...mappedCauses, ...pubs]);
+      if (append) {
+        setPublications(prev => {
+          const seen = new Set(prev.map(p => String(p.id)));
+          const uniqueNew = pubs.filter(p => !seen.has(String(p.id)));
+          return [...prev, ...uniqueNew];
+        });
+      } else {
+        setPublications([...mappedCauses, ...pubs]);
+      }
     } catch (err) {
+      if (reqSeq !== publicationsRequestSeqRef.current) return;
       console.error('[Dashboard] Error al consultar publicaciones:', err);
+      if (!append) setPublications([]);
+      setHasMorePublications(false);
+      setPublicationsError({
+        kind: 'network',
+        message: 'No pudimos conectar para cargar las publicaciones. Revisa tu conexión e intenta de nuevo.'
+      });
     } finally {
-      setIsLoadingPublications(false);
+      if (reqSeq === publicationsRequestSeqRef.current) {
+        setPublicationsLoadMode('idle');
+      }
     }
   }, [token, username]);
 
@@ -262,17 +375,20 @@ export default function Dashboard() {
   const handleHidePublication = async (pub) => {
     const API_URL = getApiUrl();
     const user = username || localStorage.getItem('username');
+    const seqAtStart = publicationsRequestSeqRef.current;
     if (pub.is_humanitarian_cause) {
       const key = `hidden_causes_${user}`;
-      const hidden = JSON.parse(localStorage.getItem(key) || '[]');
+      const hidden = readHiddenCauseIds(user);
       if (!hidden.includes(pub.cause_id)) {
         hidden.push(pub.cause_id);
-        localStorage.setItem(key, JSON.stringify(hidden));
+        try { localStorage.setItem(key, JSON.stringify(hidden)); } catch { /* noop */ }
       }
-      setPublications(prev => prev.filter(p => p.id !== pub.id));
+      if (seqAtStart === publicationsRequestSeqRef.current) {
+        setPublications(prev => prev.filter(p => p.id !== pub.id));
+      }
     } else {
       try {
-        await fetch(`${API_URL}/api/publications/hide`, {
+        const res = await fetch(`${API_URL}/api/publications/hide`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -280,7 +396,11 @@ export default function Dashboard() {
           },
           body: JSON.stringify({ publicationId: pub.id, username: user })
         });
-        setPublications(prev => prev.filter(p => p.id !== pub.id));
+        // Solo descontar offset y quitar de la lista si seguimos en la misma consulta/filtro.
+        if (res.ok && seqAtStart === publicationsRequestSeqRef.current) {
+          publicationsOffsetRef.current = Math.max(0, publicationsOffsetRef.current - 1);
+          setPublications(prev => prev.filter(p => p.id !== pub.id));
+        }
       } catch (err) {
         console.warn('[Dashboard] Error al ocultar publicación:', err);
       }
@@ -291,15 +411,18 @@ export default function Dashboard() {
   const handleUnhidePublication = async (pub) => {
     const API_URL = getApiUrl();
     const user = username || localStorage.getItem('username');
+    const seqAtStart = publicationsRequestSeqRef.current;
     if (pub.is_humanitarian_cause) {
       const key = `hidden_causes_${user}`;
-      const hidden = JSON.parse(localStorage.getItem(key) || '[]');
+      const hidden = readHiddenCauseIds(user);
       const updated = hidden.filter(id => id !== pub.cause_id);
-      localStorage.setItem(key, JSON.stringify(updated));
-      setPublications(prev => prev.filter(p => p.id !== pub.id));
+      try { localStorage.setItem(key, JSON.stringify(updated)); } catch { /* noop */ }
+      if (seqAtStart === publicationsRequestSeqRef.current) {
+        setPublications(prev => prev.filter(p => p.id !== pub.id));
+      }
     } else {
       try {
-        await fetch(`${API_URL}/api/publications/unhide`, {
+        const res = await fetch(`${API_URL}/api/publications/unhide`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -307,7 +430,11 @@ export default function Dashboard() {
           },
           body: JSON.stringify({ publicationId: pub.id, username: user })
         });
-        setPublications(prev => prev.filter(p => p.id !== pub.id));
+        // Solo descontar offset y quitar de la lista si seguimos en la misma consulta/filtro.
+        if (res.ok && seqAtStart === publicationsRequestSeqRef.current) {
+          publicationsOffsetRef.current = Math.max(0, publicationsOffsetRef.current - 1);
+          setPublications(prev => prev.filter(p => p.id !== pub.id));
+        }
       } catch (err) {
         console.warn('[Dashboard] Error al restaurar publicación:', err);
       }
@@ -462,6 +589,7 @@ export default function Dashboard() {
     startPolling();
 
     return () => {
+      publicationsRequestSeqRef.current += 1;
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
@@ -587,12 +715,21 @@ export default function Dashboard() {
             allowQuickSale={platformSettings?.allow_quick_sale_publications !== false}
           />
 
+          {/* Destino del portal para el aviso compacto "Pago recibido" debajo de los botones principales */}
+          <div id="incoming-payment-banner-slot" />
+
           <PublicationsFeed
             publications={publications}
             isLoading={isLoadingPublications}
+            isLoadingMore={isLoadingMore}
+            hasMore={hasMorePublications}
+            error={publicationsError}
             currentUsername={username}
             isPreLaunch={isPreLaunch}
-            onFilterChange={(filter) => fetchPublications(filter)}
+            onFilterChange={(filter, opts) => fetchPublications(filter, opts)}
+            onLoadMore={() => fetchPublications(publicationsQueryRef.current.filter, { append: true })}
+            onRetry={() => fetchPublications(publicationsQueryRef.current.filter)}
+            onLoginRedirect={() => navigate(`/login?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`, { replace: true })}
             onHidePublication={handleHidePublication}
             onUnhidePublication={handleUnhidePublication}
             onSelectPublication={(pub) => {

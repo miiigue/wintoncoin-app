@@ -222,22 +222,44 @@ function renderStarRating(rating, count) {
 export default function PublicationsFeed({
   publications = [],
   isLoading = false,
+  isLoadingMore = false,
+  hasMore = false,
+  error = null,
   currentUsername = '',
   isPreLaunch = false,
   onSelectPublication,
   onHidePublication,
   onUnhidePublication,
   onFilterChange,
+  onLoadMore,
+  onRetry,
+  onLoginRedirect,
 }) {
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchText, setSearchText] = useState('');
   const [debouncedSearchText, setDebouncedSearchText] = useState('');
-  const [sortBy, setSortBy] = useState('recent');
+  const [sortBy, setSortBy] = useState('default');
+  const didMountSearchRef = useRef(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearchText(searchText), 250);
     return () => window.clearTimeout(timer);
   }, [searchText]);
+
+  // Sincroniza búsquedas con el backend (después del montaje inicial) para filtrar antes de LIMIT.
+  useEffect(() => {
+    if (!didMountSearchRef.current) {
+      didMountSearchRef.current = true;
+      return;
+    }
+    if (onFilterChange) {
+      onFilterChange(activeFilter, {
+        sort: sortBy === 'default' ? 'recent' : sortBy,
+        search: debouncedSearchText
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearchText]);
 
   const effectiveUsername = currentUsername || (typeof window !== 'undefined' ? localStorage.getItem('username') : '') || '';
   const chipsRef = useRef(null);
@@ -265,14 +287,12 @@ export default function PublicationsFeed({
   }, [updateChipScroll]);
 
   const handleChipClick = (filterId) => {
-    const prevFilter = activeFilter;
     setActiveFilter(filterId);
     if (onFilterChange) {
-      if (filterId === 'hidden') {
-        onFilterChange('hidden');
-      } else if (prevFilter === 'hidden') {
-        onFilterChange('all');
-      }
+      onFilterChange(filterId, {
+        sort: sortBy === 'default' ? 'recent' : sortBy,
+        search: debouncedSearchText
+      });
     }
   };
 
@@ -312,10 +332,10 @@ export default function PublicationsFeed({
     // 'all' y 'hidden' no requieren filtro adicional por tipo
 
     // --- Paso 2: Ordenamiento determinista según preferencia del usuario ---
-    if (sortBy === 'recent' || sortBy === 'oldest') {
+    if (sortBy === 'default' || sortBy === 'recent' || sortBy === 'oldest') {
       result.sort((a, b) => {
         const diff = getPublicationTimestamp(b) - getPublicationTimestamp(a);
-        return sortBy === 'recent' ? diff : -diff;
+        return sortBy === 'oldest' ? -diff : diff;
       });
     } else if (sortBy === 'reward_desc' || sortBy === 'reward_asc') {
       result.sort((a, b) => {
@@ -323,6 +343,16 @@ export default function PublicationsFeed({
         const costB = Number(b.blue_cost ?? b.goal_amount ?? b.reward ?? 0);
         const diff = costB - costA;
         return sortBy === 'reward_desc' ? diff : -diff;
+      });
+    } else if (sortBy === 'rating_desc') {
+      result.sort((a, b) => {
+        const ratingA = Number(a.author_average_rating) || 0;
+        const ratingB = Number(b.author_average_rating) || 0;
+        if (ratingB !== ratingA) return ratingB - ratingA;
+        const countA = Number(a.author_ratings_count) || 0;
+        const countB = Number(b.author_ratings_count) || 0;
+        if (countB !== countA) return countB - countA;
+        return getPublicationTimestamp(b) - getPublicationTimestamp(a);
       });
     }
 
@@ -416,11 +446,11 @@ export default function PublicationsFeed({
             }}
           >
             {[
-              { id: 'all', label: 'Todos' },
-              { id: 'mine', label: 'Mías' },
-              { id: 'pending', label: 'En proceso' },
-              { id: 'request', label: 'Solicitud' },
+              { id: 'all', label: 'Todas' },
               { id: 'sell', label: 'Venta' },
+              { id: 'request', label: 'Solicitud' },
+              { id: 'pending', label: 'En proceso' },
+              { id: 'mine', label: 'Mías' },
               { id: 'donation', label: 'Donación' },
               { id: 'hidden', label: 'Ocultas' }
             ].map((chip) => {
@@ -517,13 +547,22 @@ export default function PublicationsFeed({
               </button>
             )}
           </div>
-          <label htmlFor="publicationSortSelect" className="publication-sort-label">Ordenar:</label>
+          <label htmlFor="publicationSortSelect" className="publication-sort-label">Ordenar por:</label>
           <select
             id="publicationSortSelect"
             className="publication-sort-select"
             aria-label="Ordenar publicaciones"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
+            onChange={(e) => {
+              const nextSort = e.target.value;
+              setSortBy(nextSort);
+              if (onFilterChange) {
+                onFilterChange(activeFilter, {
+                  sort: nextSort === 'default' ? 'recent' : nextSort,
+                  search: debouncedSearchText
+                });
+              }
+            }}
             style={{
               background: 'rgba(255, 255, 255, 0.06)',
               backdropFilter: 'blur(12px)',
@@ -532,10 +571,13 @@ export default function PublicationsFeed({
               boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)'
             }}
           >
+            <option value="default" disabled hidden>Ordenar por</option>
             <option value="recent">Más reciente</option>
+            <option value="nearest" disabled>Más cerca (próximamente)</option>
+            <option value="reward_asc">Menor valor</option>
+            <option value="reward_desc">Mayor valor</option>
+            <option value="rating_desc">Calificación</option>
             <option value="oldest">Más antigua</option>
-            <option value="reward_desc">Mayor recompensa</option>
-            <option value="reward_asc">Menor recompensa</option>
           </select>
         </div>
       </div>
@@ -546,6 +588,32 @@ export default function PublicationsFeed({
           <div style={{ textAlign: 'center', padding: '40px 0', color: '#94a3b8' }}>
             <div style={{ fontSize: '1.5rem', marginBottom: '8px' }}>⏳</div>
             <div>Cargando publicaciones activas...</div>
+          </div>
+        ) : error ? (
+          <div role="alert" style={{ textAlign: 'center', padding: '32px 20px', background: 'rgba(127, 29, 29, 0.25)', borderRadius: '16px', border: '1px solid rgba(248, 113, 113, 0.35)', color: '#fecaca' }}>
+            <div style={{ fontSize: '1.7rem', marginBottom: '8px' }}>
+              {error.kind === 'auth' ? '🔒' : '⚠️'}
+            </div>
+            <p style={{ margin: '0 0 14px', fontSize: '0.94rem', lineHeight: 1.45 }}>
+              {error.message}
+            </p>
+            {error.kind === 'auth' && onLoginRedirect ? (
+              <button
+                type="button"
+                onClick={onLoginRedirect}
+                style={{ minHeight: '44px', padding: '0 20px', width: 'auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation' }}
+              >
+                Iniciar sesión
+              </button>
+            ) : onRetry ? (
+              <button
+                type="button"
+                onClick={onRetry}
+                style={{ minHeight: '44px', padding: '0 20px', width: 'auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation' }}
+              >
+                Reintentar
+              </button>
+            ) : null}
           </div>
         ) : filteredPublications.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 20px', background: 'rgba(30, 41, 59, 0.4)', borderRadius: '16px', border: '1px solid rgba(255, 255, 255, 0.05)', color: '#94a3b8' }}>
@@ -757,6 +825,32 @@ export default function PublicationsFeed({
               </a>
             );
           })
+        )}
+        {!isLoading && !error && hasMore && onLoadMore && (
+          <div style={{ textAlign: 'center', marginTop: '14px' }}>
+            <button
+              type="button"
+              onClick={onLoadMore}
+              disabled={isLoadingMore}
+              style={{
+                minHeight: '44px',
+                padding: '0 24px',
+                width: 'auto',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: '12px',
+                background: 'rgba(56, 189, 248, 0.16)',
+                border: '1px solid rgba(56, 189, 248, 0.45)',
+                color: '#e0f2fe',
+                fontWeight: 600,
+                cursor: isLoadingMore ? 'wait' : 'pointer',
+                touchAction: 'manipulation'
+              }}
+            >
+              {isLoadingMore ? 'Cargando más…' : 'Cargar más'}
+            </button>
+          </div>
         )}
       </div>
     </>

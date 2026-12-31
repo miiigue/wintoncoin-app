@@ -50,8 +50,9 @@
     </FilesMatch>
 
     # 4. Cabeceras de Seguridad Básicas
-    Header set X-Content-Type-Options "nosniff"
-    Header set X-Frame-Options "SAMEORIGIN"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
 </IfModule>
 
 # Habilitar compresión Gzip para entrega ultra-rápida
@@ -67,6 +68,9 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteBase /
+
+    # Redirigir enlaces antiguos o marcadores del panel legado al Dashboard React SPA
+    RewriteRule ^contract_interaction\.html$ /dashboard [R=302,L,QSA]
 
     # Si la petición apunta a un archivo físico o carpeta que existe realmente, servirlo tal cual
     RewriteCond %{REQUEST_FILENAME} -f [OR]

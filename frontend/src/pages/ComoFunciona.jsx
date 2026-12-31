@@ -33,7 +33,7 @@ const INTERACTIVE_TOURS = [
     icon: '📱',
     title: 'Pantalla Principal',
     description: 'Mira qué hace cada botón de tu pantalla principal sin miedo a equivocarte.',
-    href: '/contract_interaction.html?start_tour=true',
+    href: '/dashboard?start_tour=true',
     tone: 'blue',
   },
   {
@@ -41,7 +41,7 @@ const INTERACTIVE_TOURS = [
     icon: '👛',
     title: 'Billetera',
     description: 'Aprende a ver y usar tu saldo BLUE y tus compromisos RED.',
-    href: '/contract_interaction.html?start_wallet_tour=true',
+    href: '/dashboard?start_wallet_tour=true',
     tone: 'blue',
   },
   {
@@ -49,7 +49,7 @@ const INTERACTIVE_TOURS = [
     icon: '✅',
     title: 'Cancelar Compromiso',
     description: 'Mira paso a paso cómo cancelar tu compromiso RED usando tus BLUE.',
-    href: '/contract_interaction.html?start_burn_tour=true',
+    href: '/dashboard?start_burn_tour=true',
     tone: 'red',
   },
   {
@@ -57,7 +57,7 @@ const INTERACTIVE_TOURS = [
     icon: '📢',
     title: 'Crear Publicación',
     description: 'Conoce cómo publicar una tarea, compra, venta o solicitud de ayuda.',
-    href: '/contract_interaction.html?start_publish_tour=true',
+    href: '/dashboard?start_publish_tour=true',
     tone: 'blue',
   },
   {
@@ -65,7 +65,7 @@ const INTERACTIVE_TOURS = [
     icon: '📝',
     title: 'Detalle de Tarea',
     description: 'Descubre cómo revisar las condiciones y el avance de cada acuerdo.',
-    href: '/contract_interaction.html?start_task_tour=true',
+    href: '/dashboard?start_task_tour=true',
     tone: 'blue',
   },
 ];
@@ -239,7 +239,7 @@ export default function ComoFunciona() {
       {/* Barra superior fija */}
       <header className="econ-topbar">
         <div className="econ-topbar-inner">
-          <a href="/contract_interaction.html" className="econ-back-link">
+          <a href="/dashboard" className="econ-back-link">
             ← Volver al panel
           </a>
           <span className="econ-sync-pill">Guía oficial WintonCoin</span>

@@ -57,7 +57,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             <nav class="sidebar-nav">
                 <ul>
-                    <li><a href="/contract_interaction.html" class="nav-link"><span class="icon">🏠</span> Resumen</a></li>
+                    <li><a href="/dashboard" class="nav-link"><span class="icon">🏠</span> Resumen</a></li>
                     <li><a href="/como-funciona.html" class="nav-link"><span class="icon">❓</span> ¿Cómo funciona?</a></li>
                     <li><a href="/wallet.html" class="nav-link">Billetera Web3</a></li>
                     <li><a href="/exchange.html" class="nav-link"><span class="icon">💱</span> Exchange BLUE/USDT</a></li>
@@ -92,7 +92,7 @@ document.addEventListener('DOMContentLoaded', () => {
     links.forEach(link => {
         // Obtenemos solo la ruta de href sin origen
         const hrefPath = new URL(link.href, window.location.origin).pathname;
-        if (currentPath.includes(hrefPath) || (currentPath === '/' && hrefPath.includes('contract_interaction.html'))) {
+        if (currentPath.includes(hrefPath) || (currentPath === '/' && hrefPath === '/dashboard')) {
             link.classList.add('active');
         }
     });

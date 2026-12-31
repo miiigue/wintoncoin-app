@@ -186,7 +186,7 @@ self.addEventListener('push', (event) => {
         icon: '/assets/icons/icon-192x192.png',
         badge: '/assets/icons/icon-72x72.png',
         tag: 'wintoncoin-notification',
-        data: { url: '/contract_interaction.html' }
+        data: { url: '/dashboard' }
     };
 
     if (event.data) {
@@ -230,7 +230,7 @@ self.addEventListener('notificationclick', (event) => {
         return;
     }
 
-    const urlToOpen = event.notification.data?.url || '/contract_interaction.html';
+    const urlToOpen = event.notification.data?.url || '/dashboard';
 
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true })

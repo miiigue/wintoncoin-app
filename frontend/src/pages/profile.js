@@ -316,7 +316,7 @@ function initializeProfilePage() {
         if (elements.ratingsList) elements.ratingsList.innerHTML = '';
         showCustomAlert(message, () => {
             if (redirect) {
-                window.location.href = 'contract_interaction.html';
+                window.location.href = '/dashboard';
             }
         });
     }

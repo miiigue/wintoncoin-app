@@ -125,7 +125,7 @@ function initializeLoginForm() {
                         );
                     }
 
-                    window.location.href = returnTo || 'contract_interaction.html';
+                    window.location.href = returnTo || '/dashboard';
                 } else {
                     showCustomAlert('Error: La respuesta del servidor no incluyó un token de sesión.');
                 }

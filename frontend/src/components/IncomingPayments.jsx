@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { getApiUrl } from '../modules/config.js';
 import './OperationAuthorization.css';
 
@@ -22,7 +23,7 @@ const notices = {
     message: 'Espera la confirmación antes de entregar tu producto o servicio.'
   },
   authorized: {
-    title: 'Pagos recibidos', icon: '🟢',
+    title: 'Pago recibido', icon: '🟢',
     message: ''
   },
   confirmed: {
@@ -63,6 +64,22 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
   const [activeModal, setActiveModal] = useState(null);
   const [deferForSignature, setDeferForSignature] = useState(false);
   const [dismissedBanners, setDismissedBanners] = useState({});
+  const [bannerSlot, setBannerSlot] = useState(null);
+
+  useEffect(() => {
+    const syncSlot = () => {
+      const slot = typeof document !== 'undefined' ? document.getElementById('incoming-payment-banner-slot') : null;
+      setBannerSlot(prev => (prev === slot ? prev : slot));
+    };
+    syncSlot();
+    const observer = typeof window !== 'undefined' && typeof window.MutationObserver === 'function'
+      ? new window.MutationObserver(syncSlot)
+      : null;
+    if (observer && document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => observer?.disconnect();
+  }, []);
 
   const update = useRef(onChange);
   update.current = onChange;
@@ -275,158 +292,140 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
     return !dismissedBanners[key] && safeStorageGet(key) !== '1';
   });
 
-  return (
-    <>
-      {visibleAsideItems.length > 0 && (
-        <aside
-          role="status"
-          aria-live="polite"
-          style={{
-            position: 'relative',
-            zIndex: 5,
-            boxSizing: 'border-box',
-            width: 'calc(100% - 24px)',
-            maxWidth: 520,
-            margin: 'calc(68px + env(safe-area-inset-top, 0px)) auto 12px',
-            background: 'linear-gradient(145deg, rgba(15, 35, 58, 0.88), rgba(10, 22, 38, 0.92))',
-            backdropFilter: 'blur(14px)',
-            WebkitBackdropFilter: 'blur(14px)',
-            color: '#f1f5f9',
-            border: '1px solid rgba(148, 163, 184, 0.22)',
-            borderRadius: 16,
-            padding: '12px 10px 14px 14px',
-            boxShadow: '0 10px 28px rgba(2, 6, 23, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
-            overflowWrap: 'break-word'
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {visibleAsideItems.map((item, idx) => {
-              const isPositive = ['confirmed', 'authorized'].includes(item.stage);
-              const accentColor = isPositive ? '#56efc0' : '#ffd17a';
-              const pillBg = isPositive ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.14)';
-              const pillBorder = isPositive ? 'rgba(52, 211, 153, 0.30)' : 'rgba(251, 191, 36, 0.30)';
-              const shortId = String(item.id).slice(0, 8);
-              const showTitle = item.stage === 'authorized' ? 'Pagos recibidos' : notices[item.stage].title;
+  const bannerNode = visibleAsideItems.length > 0 ? (
+    <aside
+      role="status"
+      aria-live="polite"
+      style={{
+        position: 'relative',
+        zIndex: 5,
+        boxSizing: 'border-box',
+        width: bannerSlot ? '100%' : 'calc(100% - 24px)',
+        maxWidth: bannerSlot ? '100%' : 520,
+        margin: bannerSlot ? '10px auto 12px' : 'calc(68px + env(safe-area-inset-top, 0px)) auto 12px',
+        background: 'linear-gradient(145deg, rgba(15, 35, 58, 0.88), rgba(10, 22, 38, 0.92))',
+        backdropFilter: 'blur(14px)',
+        WebkitBackdropFilter: 'blur(14px)',
+        color: '#f1f5f9',
+        border: '1px solid rgba(148, 163, 184, 0.22)',
+        borderRadius: 14,
+        padding: '8px 6px 9px 12px',
+        boxShadow: '0 8px 22px rgba(2, 6, 23, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+        overflowWrap: 'break-word'
+      }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {visibleAsideItems.map((item, idx) => {
+          const isPositive = ['confirmed', 'authorized'].includes(item.stage);
+          const accentColor = isPositive ? '#56efc0' : '#ffd17a';
+          const pillBg = isPositive ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.14)';
+          const pillBorder = isPositive ? 'rgba(52, 211, 153, 0.30)' : 'rgba(251, 191, 36, 0.30)';
+          const shortId = String(item.id).slice(0, 8);
+          const showTitle = item.stage === 'authorized' ? 'Pago recibido' : notices[item.stage].title;
 
-              return (
-                <div
-                  key={item.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    paddingTop: idx > 0 ? 12 : 0,
-                    borderTop: idx > 0 ? '1px solid rgba(148, 163, 184, 0.14)' : 'none'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: '1 1 auto' }}>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: 32,
-                        height: 32,
-                        minWidth: 32,
-                        borderRadius: '50%',
-                        background: pillBg,
-                        border: `1px solid ${pillBorder}`,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '0.95rem',
-                        marginTop: 2,
-                        flexShrink: 0
-                      }}
-                    >
-                      {notices[item.stage].icon}
-                    </span>
-
-                    <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 8px' }}>
-                        <span style={{ fontSize: '0.84rem', fontWeight: 600, color: '#e2e8f0', letterSpacing: '0.01em' }}>
-                          {showTitle}
-                        </span>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            padding: '2px 10px',
-                            borderRadius: 999,
-                            background: pillBg,
-                            border: `1px solid ${pillBorder}`,
-                            color: accentColor,
-                            fontSize: '0.92rem',
-                            fontWeight: 700,
-                            fontVariantNumeric: 'tabular-nums',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          {item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
-                        </span>
-                      </div>
-
-                      <div
-                        style={{
-                          marginTop: 6,
-                          fontSize: '0.82rem',
-                          lineHeight: 1.45,
-                          color: '#cbd5e1',
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          alignItems: 'center',
-                          gap: '2px 6px'
-                        }}
-                      >
-                        {item.payer && <span>De <strong style={{ color: '#f8fafc', fontWeight: 600 }}>@{item.payer}</strong></span>}
-                        {item.payer && item.concept && <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>}
-                        {item.concept && <span>{item.concept}</span>}
-                        {(item.payer || item.concept) && <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>}
-                        <span style={{ whiteSpace: 'nowrap', color: '#94a3b8' }}>Ref. {shortId}</span>
-                      </div>
-
-                      {item.stage !== 'confirmed' && notices[item.stage].message && (
-                        <small style={{ display: 'block', marginTop: 6, fontSize: '0.80rem', lineHeight: 1.4, color: '#e2e8f0' }}>
-                          {notices[item.stage].message}
-                        </small>
-                      )}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    aria-label="Cerrar aviso"
-                    onClick={() => handleDismissBanner(item)}
+          return (
+            <div
+              key={item.id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+                paddingTop: idx > 0 ? 8 : 0,
+                borderTop: idx > 0 ? '1px solid rgba(148, 163, 184, 0.14)' : 'none'
+              }}
+            >
+              <div style={{ minWidth: 0, flex: '1 1 auto', textAlign: 'left' }}>
+                {/* Línea 1: Pago recibido + importe + Ref. */}
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 6px' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#e2e8f0', whiteSpace: 'nowrap' }}>
+                    {showTitle}
+                  </span>
+                  <span
                     style={{
-                      boxSizing: 'border-box',
-                      width: 44,
-                      height: 44,
-                      minWidth: 44,
-                      minHeight: 44,
-                      maxWidth: 44,
-                      padding: 0,
-                      margin: '-6px -2px 0 0',
                       display: 'inline-flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      borderRadius: '50%',
-                      border: '1px solid transparent',
-                      background: 'rgba(255, 255, 255, 0.05)',
-                      color: '#cbd5e1',
-                      fontSize: '1.35rem',
-                      lineHeight: 1,
-                      cursor: 'pointer',
-                      flex: '0 0 44px',
-                      touchAction: 'manipulation'
+                      padding: '1px 8px',
+                      borderRadius: 999,
+                      background: pillBg,
+                      border: `1px solid ${pillBorder}`,
+                      color: accentColor,
+                      fontSize: '0.84rem',
+                      fontWeight: 700,
+                      fontVariantNumeric: 'tabular-nums',
+                      whiteSpace: 'nowrap'
                     }}
                   >
-                    ×
-                  </button>
+                    {item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
+                  </span>
+                  <span style={{ fontSize: '0.76rem', whiteSpace: 'nowrap', color: '#94a3b8' }}>
+                    Ref. {shortId}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-        </aside>
-      )}
+
+                {/* Línea 2: Remitente y concepto */}
+                <div
+                  style={{
+                    marginTop: 3,
+                    fontSize: '0.79rem',
+                    lineHeight: 1.3,
+                    color: '#cbd5e1',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                  }}
+                >
+                  {item.payer && <span>De <strong style={{ color: '#f8fafc', fontWeight: 600 }}>@{item.payer}</strong></span>}
+                  {item.payer && item.concept && <span aria-hidden="true" style={{ opacity: 0.45 }}> · </span>}
+                  {item.concept && <span>{item.concept}</span>}
+                </div>
+
+                {item.stage !== 'confirmed' && notices[item.stage].message && (
+                  <small style={{ display: 'block', marginTop: 4, fontSize: '0.76rem', lineHeight: 1.35, color: '#e2e8f0' }}>
+                    {notices[item.stage].message}
+                  </small>
+                )}
+              </div>
+
+              <button
+                type="button"
+                aria-label="Cerrar aviso"
+                onClick={() => handleDismissBanner(item)}
+                style={{
+                  boxSizing: 'border-box',
+                  width: 44,
+                  height: 44,
+                  minWidth: 44,
+                  minHeight: 44,
+                  maxWidth: 44,
+                  padding: 0,
+                  margin: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: '50%',
+                  border: '1px solid transparent',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  color: '#cbd5e1',
+                  fontSize: '1.35rem',
+                  lineHeight: 1,
+                  cursor: 'pointer',
+                  flex: '0 0 44px',
+                  touchAction: 'manipulation'
+                }}
+              >
+                ×
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  ) : null;
+
+  return (
+    <>
+      {bannerNode && (bannerSlot ? createPortal(bannerNode, bannerSlot) : bannerNode)}
 
       {showModal && (
         <div className="operation-backdrop" data-modal="incoming-payment" style={{paddingBottom: "max(16px, env(safe-area-inset-bottom))"}}>

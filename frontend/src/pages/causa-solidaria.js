@@ -262,7 +262,7 @@ function buildCauseHTML(cause, donations) {
     return `
         <!-- HEADER: Navegación + Badge -->
         <div class="solidario-header">
-            <a href="contract_interaction.html" class="solidario-back-btn" id="solidarioBackBtn">
+            <a href="/dashboard" class="solidario-back-btn" id="solidarioBackBtn">
                 ← Volver
             </a>
             <div class="solidario-badge-container">
@@ -769,7 +769,7 @@ function showErrorPage(message, showLogin = false) {
             <h2>⚠️</h2>
             <p>${escapeHtml(message)}</p>
             ${showLogin ? '<p><a href="login.html">Iniciar sesión</a></p>' : ''}
-            <p><a href="contract_interaction.html">Volver al inicio</a></p>
+            <p><a href="/dashboard">Volver al inicio</a></p>
         </div>
     `;
 }
