@@ -154,12 +154,15 @@ function parseRetryAfterMs(headerValue, fallbackMs = RATE_LIMIT_FALLBACK_MS, max
  * confirmado antes de continuar. No incluye botón de cierre ni permite cerrar
  * con Escape o clic en el fondo.
  */
-export default function PendingRatingModal({ onRated, requestTimeoutMs }) {
+export default function PendingRatingModal({ onRated, requestTimeoutMs, initialItem = null, initialStep = 'receipt', standalone = false }) {
   const getTimeoutMs = Number.isFinite(requestTimeoutMs) && requestTimeoutMs > 0 ? requestTimeoutMs : GET_TIMEOUT_MS;
   const postTimeoutMs = Number.isFinite(requestTimeoutMs) && requestTimeoutMs > 0 ? requestTimeoutMs : POST_TIMEOUT_MS;
 
-  const [queue, setQueue] = useState([]);
-  const [step, setStep] = useState('receipt'); // 'receipt' | 'rate'
+  const [queue, setQueue] = useState(() => {
+    const seeded = initialItem ? normalizePendingItem(initialItem) : null;
+    return seeded ? [seeded] : [];
+  });
+  const [step, setStep] = useState(initialStep === 'rate' ? 'rate' : 'receipt'); // 'receipt' | 'rate'
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -224,16 +227,16 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs }) {
     return () => window.clearInterval(timer);
   }, [activeItem]);
 
-  // Al cambiar el par activo o volver visible, reiniciar el formulario a Paso 1.
+  // Al cambiar el par activo o volver visible, reiniciar el formulario respetando initialStep en modo standalone.
   useEffect(() => {
     if (!activeItem) return;
-    setStep('receipt');
+    setStep(standalone && initialStep === 'rate' ? 'rate' : 'receipt');
     setRating(0);
     setComment('');
     setErrorMsg('');
     setIsSubmitting(false);
     submittingRef.current = false;
-  }, [activeItem?.pairKey]);
+  }, [activeItem?.pairKey, standalone, initialStep]);
 
   // Llevar el foco al botón principal al mostrar el diálogo o cambiar de paso (a11y).
   useEffect(() => {
@@ -256,7 +259,7 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs }) {
 
   // Consulta segura y fail-closed de pagos pendientes de calificar con timeout explícito.
   const fetchPendingRatings = useCallback(async ({ ignoreBackoff = false } = {}) => {
-    if (sessionExpiredRef.current || fetchInFlightRef.current || unmountedRef.current) {
+    if (standalone || sessionExpiredRef.current || fetchInFlightRef.current || unmountedRef.current) {
       return { status: 'skipped', ok: false, items: null };
     }
     if (!ignoreBackoff && Date.now() < nextPollAtRef.current) {
@@ -422,7 +425,7 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs }) {
 
   // Polling al montar, al volver a primer plano (visibilitychange/focus) y cada 60s visible.
   useEffect(() => {
-    if (typeof window === 'undefined' || !safeLocalStorageGet('token')) return undefined;
+    if (standalone || typeof window === 'undefined' || !safeLocalStorageGet('token')) return undefined;
 
     fetchPendingRatings();
 

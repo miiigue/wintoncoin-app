@@ -48,6 +48,9 @@ function safeStorageSet(key, value) {
 function dismissedKey(id, stage) {
   return `${DISMISSED_PREFIX}${id}:${stage}`;
 }
+function bannerDismissedKey(id, stage) {
+  return `${DISMISSED_PREFIX}${id}:${stage}:banner`;
+}
 function isSignatureModalActive() {
   if (typeof document === 'undefined') return false;
   return Boolean(document.querySelector('[data-priority="signature"]'));
@@ -59,6 +62,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
   const [queue, setQueue] = useState([]);
   const [activeModal, setActiveModal] = useState(null);
   const [deferForSignature, setDeferForSignature] = useState(false);
+  const [dismissedBanners, setDismissedBanners] = useState({});
 
   const update = useRef(onChange);
   update.current = onChange;
@@ -255,10 +259,21 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
     }
   }
 
+  function handleDismissBanner(item) {
+    if (!item) return;
+    const key = bannerDismissedKey(item.id, item.stage);
+    safeStorageSet(key, '1');
+    setDismissedBanners(prev => ({ ...prev, [key]: true }));
+  }
+
   const showModal = Boolean(activeModal && !deferForSignature);
   const notice = showModal ? notices[activeModal.stage] : null;
-  // Evitar duplicar en el banner el mismo pago que ya se muestra en el modal abierto.
-  const visibleAsideItems = showModal ? items.filter(item => item.id !== activeModal.id) : items;
+  // Evitar duplicar en el banner el mismo pago que ya se muestra en el modal abierto, y respetar cierre manual (×).
+  const visibleAsideItems = items.filter(item => {
+    if (showModal && item.id === activeModal.id) return false;
+    const key = bannerDismissedKey(item.id, item.stage);
+    return !dismissedBanners[key] && safeStorageGet(key) !== '1';
+  });
 
   return (
     <>
@@ -267,40 +282,59 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           role="status"
           aria-live="polite"
           style={{
-            position: 'fixed',
-            left: 12,
-            right: 12,
-            bottom: 'max(14px, env(safe-area-inset-bottom))',
-            maxWidth: 460,
-            margin: '0 auto',
-            zIndex: 900,
+            position: 'relative',
+            width: 'calc(100% - 24px)',
+            maxWidth: 520,
+            margin: '12px auto 0',
             background: '#122b40',
             color: '#effaff',
             border: '1px solid #2686ad',
             borderRadius: 14,
-            padding: '1rem',
-            boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
+            padding: '0.85rem 1rem',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
             overflowWrap: 'anywhere'
           }}
         >
           <strong>Pagos recibidos</strong>
           {visibleAsideItems.map(item => (
-            <div key={item.id} style={{ marginTop: 8 }}>
-              <b style={{ color: ['confirmed', 'authorized'].includes(item.stage) ? '#56efc0' : '#ffd17a' }}>
-                {item.stage === 'authorized' ? '' : `${notices[item.stage].title} · `}{item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
-              </b>
-              <div>
-                <small>
-                  {item.payer ? `De @${item.payer} · ` : ''}
-                  {item.concept ? `${item.concept} · ` : ''}
-                  Ref. {String(item.id).slice(0, 8)}
-                </small>
+            <div key={item.id} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginTop: 8 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <b style={{ color: ['confirmed', 'authorized'].includes(item.stage) ? '#56efc0' : '#ffd17a' }}>
+                  {item.stage === 'authorized' ? '' : `${notices[item.stage].title} · `}{item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
+                </b>
+                <div>
+                  <small>
+                    {item.payer ? `De @${item.payer} · ` : ''}
+                    {item.concept ? `${item.concept} · ` : ''}
+                    Ref. {String(item.id).slice(0, 8)}
+                  </small>
+                </div>
+                {item.stage !== 'confirmed' && notices[item.stage].message && (
+                  <small style={{ display: 'block', marginTop: 4, color: '#cbd5e1' }}>
+                    {notices[item.stage].message}
+                  </small>
+                )}
               </div>
-              {item.stage !== 'confirmed' && notices[item.stage].message && (
-                <small style={{ display: 'block', marginTop: 4, color: '#cbd5e1' }}>
-                  {notices[item.stage].message}
-                </small>
-              )}
+              <button
+                type="button"
+                aria-label="Cerrar aviso"
+                onClick={() => handleDismissBanner(item)}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  borderRadius: 10,
+                  border: '1px solid rgba(148,163,184,0.35)',
+                  background: 'transparent',
+                  color: '#cbd5e1',
+                  fontSize: '1.25rem',
+                  lineHeight: 1,
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                  touchAction: 'manipulation'
+                }}
+              >
+                ×
+              </button>
             </div>
           ))}
         </aside>

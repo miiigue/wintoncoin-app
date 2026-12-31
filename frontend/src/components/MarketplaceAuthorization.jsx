@@ -128,7 +128,7 @@ function Dialog({id,quote,onClose}) {
     setPhase('pending');
     setMessage(notice || (result.authorization
       ? mayRetry(result)?'El servidor confirma que no hay un envío registrado. Puedes revisar el mismo pago o cerrar para solicitar la cancelación.':'Verificando si la autorización llegó al servidor. No vuelvas a firmar.'
-      : 'Estamos comprobando el pago. Puedes cerrar esta ventana. No repitas el envío.'));
+      : 'Puedes cerrar esta ventana. Te avisaremos al confirmarse.'));
   }
   useEffect(()=>{
     if(!checkOnly)return;
@@ -171,8 +171,9 @@ function Dialog({id,quote,onClose}) {
       } finally {clearTimeout(timer);}
       if(closed.current)return;
       sessionStorage.setItem(submittedKey,'true');
-      submitting=true;setCheckOnly(true);setRetryAvailable(false);setPhase('sending');
-      setMessage('Autorización recibida. Enviando el pago y comprobando el resultado…');
+      submitting=true;setCheckOnly(true);setRetryAvailable(false);
+      setPhase('sending');
+      setMessage('Enviando pago…');
       const result=await operationRequest('/marketplace/'+id+'/authorize',{signature});
       present(result);
     }catch(e){
@@ -184,10 +185,9 @@ function Dialog({id,quote,onClose}) {
   const noSponsorship=!checkOnly&&(loadingQuota||!hasQuota(quota));
   return <div className="operation-backdrop"><section className="operation-dialog" role="dialog" aria-modal="true" aria-labelledby="marketplace-sign-title" data-priority="signature">
     <div style={{display:'flex',alignItems:'center',gap:'10px',marginBottom:'12px'}}>
-      <span style={{fontSize:'1.5rem'}}>{checkOnly?'⏳':'🔐'}</span>
-      <h2 id="marketplace-sign-title" style={{margin:0,fontSize:'1.3rem'}}>{checkOnly?(included?'Pago incluido · En verificación':'Comprobando el pago'):'Confirmar pago'}</h2>
+      <span style={{fontSize:'1.5rem'}}>{checkOnly?(included?'🟢':'⏳'):'🔐'}</span>
+      <h2 id="marketplace-sign-title" style={{margin:0,fontSize:'1.3rem'}}>{checkOnly?(included?'Pago enviado':'Pago en proceso'):'Confirmar pago'}</h2>
     </div>
-    {checkOnly&&!included&&<p role="status">Lo estamos revisando por ti. Puedes cerrar esta ventana sin repetir el pago.</p>}
     {a&&<div style={{background:'rgba(255,255,255,0.05)',padding:'12px 14px',borderRadius:'10px',marginBottom:'14px',border:'1px solid rgba(255,255,255,0.08)'}}>
       {concept&&<p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Concepto:</strong> {concept}</p>}
       <p style={{margin:'4px 0',overflowWrap:'anywhere'}}><strong>Destinatario:</strong> {recipient?`@${recipient}`:<span className="operation-address" style={{color:'#38bdf8',fontSize:'0.85rem'}}>{a.payee}</span>}</p>

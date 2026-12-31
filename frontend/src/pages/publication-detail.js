@@ -9,6 +9,7 @@ import {operationRequest} from '../modules/pinOperations.js';
 import {nextPollDelay, isTrackedPayment, includedNotice} from '../modules/paymentProgress.js';
 import {authorizeMarketplace} from '../components/MarketplaceAuthorization.jsx';
 import IncomingPayments from '../components/IncomingPayments.jsx';
+import PendingRatingModal from '../components/PendingRatingModal.jsx';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {mountSaleReviews} from '../components/SaleReview.jsx';
@@ -155,7 +156,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         const pubCategory=window.currentPublication?.category;
-        const isRatable=(pubCategory==='request'||pubCategory==='sell'||Boolean(window.currentPublication?.is_sell_post))&&Boolean(recipient)&&typeof openRatingModal==='function';
+        const isRatable=(pubCategory==='request'||pubCategory==='sell'||Boolean(window.currentPublication?.is_sell_post))&&Boolean(recipient);
 
         if(isRatable){
             // Calificación necesaria antes de cerrar: mensaje breve y amable (sin "obligatorio").
@@ -170,7 +171,41 @@ document.addEventListener('DOMContentLoaded', () => {
             rateBtn.textContent='⭐ Calificar a @'+recipient;
             rateBtn.addEventListener('click',()=>{
                 backdrop.remove();
-                openRatingModal(publicationId,storedUsername,recipient,true,previousFocus);
+                if(typeof createRoot==='function'&&typeof React!=='undefined'&&typeof PendingRatingModal==='function'){
+                    const ratingHost=document.createElement('div');
+                    ratingHost.setAttribute('data-unified-rating-host','true');
+                    document.body.appendChild(ratingHost);
+                    const ratingRoot=createRoot(ratingHost);
+                    const closeUnified=()=>{
+                        try{ratingRoot.unmount();}catch{/* noop */}
+                        ratingHost.remove();
+                        restoreFocus();
+                    };
+                    ratingRoot.render(React.createElement(PendingRatingModal,{
+                        standalone:true,
+                        initialStep:'rate',
+                        initialItem:{
+                            id:refId||`${publicationId}:${recipient}`,
+                            publicationId,
+                            role:'payer',
+                            counterpartyUsername:recipient,
+                            concept:window.currentPublication?.title||null,
+                            amount:receipt.amount||null,
+                            fee:receipt.fee||null,
+                            total:receipt.total||null,
+                            blueUsed:receipt.blueUsed||null,
+                            redAssumed:receipt.redAssumed||null,
+                            durationDays:receipt.durationDays||null,
+                            amortizedBlue:receipt.amortizedBlue||null,
+                            reference:refId||null
+                        },
+                        onRated:closeUnified
+                    }));
+                    return;
+                }
+                if(typeof openRatingModal==='function'){
+                    openRatingModal(publicationId,storedUsername,recipient,true,previousFocus);
+                }
             });
             actions.appendChild(rateBtn);
             dialog.appendChild(actions);
@@ -1691,7 +1726,8 @@ Puedes ver los detalles aquí:`;
         try {
             const result = await fetchFromServer('/rate', 'POST', body);
             uncertain = !result || result.uncertain === true;
-            if (uncertain || result.success === false) throw new Error('rating_unconfirmed');
+            const alreadyRated = result && result.code === 'RATING_ALREADY_SUBMITTED';
+            if (!alreadyRated && (uncertain || result.success === false)) throw new Error('rating_unconfirmed');
             ratingModalMandatory = false;
             elements.ratingModal.style.display = 'none';
             if (ratingPreviousFocus?.isConnected) { try { ratingPreviousFocus.focus(); } catch { /* noop */ } }
@@ -1754,6 +1790,7 @@ Puedes ver los detalles aquí:`;
 
             if(endpoint==='/rate' && response.status>=500)return {success:false,uncertain:true};
             if(endpoint==='/rate' && response.status===400)return {success:false};
+            if(endpoint==='/rate' && response.status===409)return result?.code==='RATING_ALREADY_SUBMITTED'?result:{success:false,uncertain:true};
             // El POST solo aporta una referencia. Incluido un 409, consultar la operación
             // autenticada antes de limpiar referencias, mostrar el comprobante o firmar.
             if(result.code==='PAYMENT_PENDING'||result.code==='PAYMENT_SETTLED'){
