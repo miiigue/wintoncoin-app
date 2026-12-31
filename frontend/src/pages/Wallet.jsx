@@ -11,7 +11,6 @@
  * ============================================================================
  */
 
-import IncomingPayments from '../components/IncomingPayments.jsx';
 import PendingRatingModal from '../components/PendingRatingModal.jsx';
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
@@ -116,6 +115,10 @@ function Wallet() {
     if (storedUsername) setUsername(storedUsername);
 
     if(!isSetupMode)syncOnChain();
+    if (isSetupMode) return undefined;
+    const onIncomingConfirmed = () => { void syncOnChain(); };
+    window.addEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
+    return () => window.removeEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
   }, []);
 
   useEffect(()=>{
@@ -277,7 +280,6 @@ function Wallet() {
   return (
     <div className={styles.walletContainer}>
       <div className={styles.walletWrapper}>
-      <IncomingPayments onChange={syncOnChain} />
       <PendingRatingModal onRated={syncOnChain} />
         <nav aria-label="Navegación de la billetera" className={styles.walletNav}>
           <Link to="/dashboard" className={styles.backLink}><span aria-hidden="true">←</span> Volver al panel</Link>

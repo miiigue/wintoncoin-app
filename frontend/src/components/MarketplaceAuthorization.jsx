@@ -235,7 +235,7 @@ function Dialog({id,quote,onClose}) {
       </button>}
     </div>}
     <p style={{fontSize:'0.85rem',color:'#94a3b8',marginBottom:'14px',lineHeight:'1.4'}}>
-      Aplicaremos tu saldo disponible y las reglas de compromiso RED. Nunca compartas tu frase de recuperación.
+      Nunca compartas tu frase de recuperación.
     </p>
     <div style={{
       background: checkOnly ? 'rgba(56, 189, 248, 0.12)' : 'rgba(255, 255, 255, 0.05)',

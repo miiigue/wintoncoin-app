@@ -1,4 +1,3 @@
-import IncomingPayments from '../components/IncomingPayments.jsx';
 import PendingRatingModal from '../components/PendingRatingModal.jsx';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -430,6 +429,9 @@ export default function Dashboard() {
     checkLegalCompliance();
     fetchAppConfigAndStatus();
 
+    const onIncomingConfirmed = () => { void fetchUserBalances(); };
+    window.addEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
+
     // 3. Page Visibility API: sondeo inteligente de batería y datos móviles
     const startPolling = () => {
       if (!pollingIntervalRef.current) {
@@ -462,6 +464,7 @@ export default function Dashboard() {
     return () => {
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
     };
   }, [fetchUserBalances, fetchSosCase, fetchPublications, fetchNotifications, checkLegalCompliance, fetchAppConfigAndStatus, username]);
 
@@ -480,7 +483,6 @@ export default function Dashboard() {
 
   return (
     <div className="dashboard-main-content">
-      <IncomingPayments onChange={fetchUserBalances} />
       <PendingRatingModal onRated={fetchUserBalances} />
       {loginNotice && (
         <div

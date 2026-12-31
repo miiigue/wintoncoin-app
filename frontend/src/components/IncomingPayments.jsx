@@ -22,8 +22,8 @@ const notices = {
     message: 'Espera la confirmación antes de entregar tu producto o servicio.'
   },
   authorized: {
-    title: 'Puedes entregar', icon: '🟢',
-    message: 'Confirmación pendiente. En Demo, WintonCoin asume el riesgo y revisará el caso si el pago se revierte. No hay fondo de cobertura ni compensación automática.'
+    title: 'Pagos recibidos', icon: '🟢',
+    message: ''
   },
   confirmed: {
     title: '¡Cobro confirmado!', icon: '✅',
@@ -211,7 +211,10 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
             setItems(data);
             applyStreamItems.current?.(data);
             const ids = data.filter(item => item.stage === 'confirmed').map(item => item.id).join(',');
-            if (ids && previous !== ids) update.current?.();
+            if (ids && previous !== ids) {
+              update.current?.();
+              window.dispatchEvent(new CustomEvent('winton:incoming-payment-confirmed'));
+            }
             previous = ids;
           }
         }
@@ -264,12 +267,19 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           role="status"
           aria-live="polite"
           style={{
+            position: 'fixed',
+            left: 12,
+            right: 12,
+            bottom: 'max(14px, env(safe-area-inset-bottom))',
+            maxWidth: 460,
+            margin: '0 auto',
+            zIndex: 900,
             background: '#122b40',
             color: '#effaff',
             border: '1px solid #2686ad',
             borderRadius: 14,
             padding: '1rem',
-            margin: '1rem 0',
+            boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
             overflowWrap: 'anywhere'
           }}
         >
@@ -277,7 +287,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
           {visibleAsideItems.map(item => (
             <div key={item.id} style={{ marginTop: 8 }}>
               <b style={{ color: ['confirmed', 'authorized'].includes(item.stage) ? '#56efc0' : '#ffd17a' }}>
-                {notices[item.stage].title} · {item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
+                {item.stage === 'authorized' ? '' : `${notices[item.stage].title} · `}{item.stage === 'confirmed' ? '+' : ''}{item.amount} BLUE
               </b>
               <div>
                 <small>
@@ -286,7 +296,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
                   Ref. {String(item.id).slice(0, 8)}
                 </small>
               </div>
-              {item.stage !== 'confirmed' && (
+              {item.stage !== 'confirmed' && notices[item.stage].message && (
                 <small style={{ display: 'block', marginTop: 4, color: '#cbd5e1' }}>
                   {notices[item.stage].message}
                 </small>
@@ -345,15 +355,17 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
               </p>
             </div>
 
-            <p
-              aria-live="polite"
-              style={{
-                margin: '0 0 16px', fontSize: '0.94rem', lineHeight: 1.5,
-                color: ['confirmed', 'authorized'].includes(activeModal.stage) ? '#e2e8f0' : '#fde68a'
-              }}
-            >
-              {notice.message}
-            </p>
+            {notice.message && (
+              <p
+                aria-live="polite"
+                style={{
+                  margin: '0 0 16px', fontSize: '0.94rem', lineHeight: 1.5,
+                  color: ['confirmed', 'authorized'].includes(activeModal.stage) ? '#e2e8f0' : '#fde68a'
+                }}
+              >
+                {notice.message}
+              </p>
+            )}
 
             <div className="operation-actions">
               <button

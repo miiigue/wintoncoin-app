@@ -1,6 +1,7 @@
 import React from 'react';
 import OperationAuthorization from './components/OperationAuthorization.jsx';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import IncomingPayments from './components/IncomingPayments.jsx';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import MainLayout from './layouts/MainLayout';
 import Home from './pages/Home.jsx';
 import Login from './pages/Login.jsx';
@@ -36,9 +37,24 @@ import ComoFunciona from './pages/ComoFunciona.jsx';
  * - "*" (Comodín) -> Redirección segura a "/" para garantizar CERO pantallas en blanco.
  * ============================================================================
  */
+const PUBLIC_NO_PAYMENT_BANNER_PATHS = new Set([
+  '/', '/index', '/index.html',
+  '/login', '/login.html',
+  '/register', '/register.html',
+  '/forgot-password', '/forgot-password.html'
+]);
+
+function GlobalIncomingPayments() {
+  const { pathname } = useLocation();
+  if (PUBLIC_NO_PAYMENT_BANNER_PATHS.has(pathname)) return null;
+  return <IncomingPayments />;
+}
+
 function App() {
   return (
-    <OperationAuthorization><Routes>
+    <OperationAuthorization>
+      <GlobalIncomingPayments />
+      <Routes>
       {/* Vistas Corporativas / Landing con Layout Maestro (Header y Footer globales) */}
       <Route path="/" element={<MainLayout />}>
         <Route index element={<Home />} />
