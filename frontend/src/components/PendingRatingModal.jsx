@@ -731,7 +731,7 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
                   <span className={styles.receiptValue}>{String(activeItem.fee)} BLUE</span>
                 </p>
               )}
-              {activeItem.total !== null && activeItem.total !== undefined && activeItem.total !== '' && (
+              {!isPayee && activeItem.total !== null && activeItem.total !== undefined && activeItem.total !== '' && (
                 <p className={styles.receiptRow}>
                   <strong className={styles.receiptLabel}>Total de la operación:</strong>
                   <span className={styles.receiptValue}>{String(activeItem.total)} BLUE</span>

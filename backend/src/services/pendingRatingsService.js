@@ -260,20 +260,24 @@ function buildPendingRatingItem(row) {
     };
 
     if (row.kind === 'sale') {
-        // Comprobante para ventas con acuerdo firmado (term_sale_acceptances)
+        // Comprobante para ventas con acuerdo firmado (term_sale_acceptances).
+        // Privacidad y claridad FinTech: cada parte ve únicamente la comisión que le corresponde.
         const netUnits = toUnits(row.sale_net_units);
         const payerFeeUnits = toUnits(row.sale_payer_fee_units);
         const publisherFeeUnits = toUnits(row.sale_publisher_fee_units);
         const totalUnits = toUnits(row.sale_total_units);
 
-        if (netUnits !== null) item.amount = formatUnits(netUnits, 6);
-        if (payerFeeUnits !== null && publisherFeeUnits !== null) {
-            item.fee = formatUnits(payerFeeUnits + publisherFeeUnits, 6);
-        }
-        if (totalUnits !== null) item.total = formatUnits(totalUnits, 6);
-
-        // Privacidad CODEX-359: solo el pagador ve su desglose BLUE/RED y plazo del compromiso RED.
         if (isPayer) {
+            // El pagador ve el importe de la venta (net + publisherFee cuando existe), su propia comisión (payerFee) y su total.
+            const payerItemAmount = (netUnits !== null && publisherFeeUnits !== null)
+                ? netUnits + publisherFeeUnits
+                : netUnits;
+            if (payerItemAmount !== null) item.amount = formatUnits(payerItemAmount, 6);
+            if (payerFeeUnits !== null && payerFeeUnits > 0n) {
+                item.fee = formatUnits(payerFeeUnits, 6);
+            }
+            if (totalUnits !== null) item.total = formatUnits(totalUnits, 6);
+
             const blueUnits = toUnits(row.sale_blue_units);
             const redUnits = toUnits(row.sale_red_units);
             const extraDaysUnits = toUnits(row.sale_extra_days);
@@ -287,9 +291,17 @@ function buildPendingRatingItem(row) {
                     item.durationDays = 30 + extraDays;
                 }
             }
+        } else {
+            // El cobrador ve el importe neto recibido y únicamente su propia comisión si aplica (> 0).
+            // Nunca se expone la comisión cobrada al pagador ni el total debitado al pagador.
+            if (netUnits !== null) item.amount = formatUnits(netUnits, 6);
+            if (publisherFeeUnits !== null && publisherFeeUnits > 0n) {
+                item.fee = formatUnits(publisherFeeUnits, 6);
+            }
         }
     } else {
-        // Comprobante para pagos directos marketplace (marketplace_payment_settlements)
+        // Comprobante para pagos directos marketplace (marketplace_payment_settlements).
+        // En pagos directos la comisión de plataforma la asume el pagador; el cobrador recibe el importe neto sin comisión.
         const amountUnits = toUnits(row.auth_amount_units) ?? parseDecimalToUnits(row.payload_amount);
         const feeBpsUnits = toUnits(row.auth_fee_bps);
         const feeUnits = (amountUnits !== null && feeBpsUnits !== null)
@@ -300,11 +312,13 @@ function buildPendingRatingItem(row) {
             : null;
 
         if (amountUnits !== null) item.amount = formatUnits(amountUnits, 6);
-        if (feeUnits !== null) item.fee = formatUnits(feeUnits, 6);
-        if (totalUnits !== null) item.total = formatUnits(totalUnits, 6);
 
-        // Privacidad CODEX-359: solo el pagador ve su desglose BLUE/RED y plazo del compromiso RED.
+        // Privacidad CODEX-359 + separación de comisiones por rol:
+        // solo el pagador ve su comisión, total debitado, desglose BLUE/RED y plazo del compromiso RED.
         if (isPayer) {
+            if (feeUnits !== null && feeUnits > 0n) item.fee = formatUnits(feeUnits, 6);
+            if (totalUnits !== null) item.total = formatUnits(totalUnits, 6);
+
             const blueUnits = toUnits(row.auth_blue_units);
             const redUnits = toUnits(row.auth_red_units);
             const durationSecondsUnits = toUnits(row.auth_duration_seconds);

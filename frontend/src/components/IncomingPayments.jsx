@@ -380,7 +380,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
                   {item.concept && <span>{item.concept}</span>}
                 </div>
 
-                {item.stage !== 'confirmed' && notices[item.stage].message && (
+                {['review', 'recheck'].includes(item.stage) && notices[item.stage].message && (
                   <small style={{ display: 'block', marginTop: 4, fontSize: '0.76rem', lineHeight: 1.35, color: '#e2e8f0' }}>
                     {notices[item.stage].message}
                   </small>

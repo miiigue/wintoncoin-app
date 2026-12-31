@@ -258,6 +258,8 @@ describe('pendingRatingsService (CODEX-359)', () => {
         expect(items[0].role).toBe('payee');
         expect(items[0].counterpartyUsername).toBe('Pagador1');
         expect(items[0].amount).toBe('50.0');
+        expect('fee' in items[0]).toBe(false);
+        expect('total' in items[0]).toBe(false);
         expect('blueUsed' in items[0]).toBe(false);
         expect('redAssumed' in items[0]).toBe(false);
         expect('durationDays' in items[0]).toBe(false);
@@ -437,8 +439,8 @@ describe('pendingRatingsService (CODEX-359)', () => {
                 role: 'payer',
                 counterpartyUsername: 'Test7',
                 concept: 'Venta laptop',
-                amount: '47.5',
-                fee: '2.5',
+                amount: '48.5',
+                fee: '1.5',
                 total: '50.0',
                 blueUsed: '20.0',
                 redAssumed: '30.0',
@@ -451,8 +453,8 @@ describe('pendingRatingsService (CODEX-359)', () => {
         expect(payeeItems).toHaveLength(1);
         expect(payeeItems[0].role).toBe('payee');
         expect(payeeItems[0].amount).toBe('47.5');
-        expect(payeeItems[0].fee).toBe('2.5');
-        expect(payeeItems[0].total).toBe('50.0');
+        expect(payeeItems[0].fee).toBe('1.0');
+        expect('total' in payeeItems[0]).toBe(false);
         expect('blueUsed' in payeeItems[0]).toBe(false);
         expect('redAssumed' in payeeItems[0]).toBe(false);
         expect('durationDays' in payeeItems[0]).toBe(false);
