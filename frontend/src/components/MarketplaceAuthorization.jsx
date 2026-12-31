@@ -120,7 +120,14 @@ function Dialog({id,quote,onClose}) {
   function present(result){
     if(closed.current)return;
     verifyPaymentContext(id,result,quote.paymentContext);
-    if(terminal(result)){close(result);return;}
+    if(terminal(result)){
+      try{localStorage.removeItem('winton-pending-payment-watch');}catch{/* noop */}
+      if(result?.settled===true){
+        window.dispatchEvent(new CustomEvent('winton:outgoing-payment-settled'));
+      }
+      close(result);
+      return;
+    }
     const notice=includedNotice(result);
     setRegistered(isTrackedPayment(result));
     setIncluded(Boolean(notice));
@@ -171,6 +178,8 @@ function Dialog({id,quote,onClose}) {
       } finally {clearTimeout(timer);}
       if(closed.current)return;
       sessionStorage.setItem(submittedKey,'true');
+      try{localStorage.setItem('winton-pending-payment-watch',String(Date.now()));}catch{/* noop */}
+      window.dispatchEvent(new CustomEvent('winton:outgoing-payment-started'));
       submitting=true;setCheckOnly(true);setRetryAvailable(false);
       setPhase('sending');
       setMessage('Enviando pago…');

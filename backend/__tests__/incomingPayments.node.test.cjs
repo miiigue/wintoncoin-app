@@ -137,3 +137,483 @@ test('canal RPC de avisos agrupa lecturas y rechaza escrituras sin transporte',a
         assert.equal(calls.filter(Array.isArray).length,1);
     }finally{provider.destroy();}
 });
+
+test('CODEX-371/372/373: separa validacion, BAD_DATA y errores desconocidos de indisponibilidad RPC comprobada (ambos ordenes, getBlock y politicas)',async()=>{
+    const makeErr=(msg,code)=>{const e=new Error(msg);if(code)e.code=code;return e;};
+    const delay=(ms,fn)=>new Promise((resolve,reject)=>setTimeout(()=>{Promise.resolve().then(fn).then(resolve,reject);},ms));
+    const runTick=async({testRow,rpcBehavior,deliveryNodes=null,waitMs=60,customConfig=config})=>{
+        const frames=[];
+        const res=new EventEmitter();
+        res.set=()=>{};
+        res.write=s=>{if(s.startsWith('data: '))frames.push(JSON.parse(s.slice(6)));};
+        const pool={
+            query:async(sql)=>{
+                const text=String(sql);
+                if(text.includes('rapid_delivery_policies')){
+                    return {rows:[{version:1,settings:{enabled:true,allowUnfunded:true,requireDualRpc:true,rapidLimit:'50',safeLimit:'100',buyerLimit:'50',globalLimit:'500'}}]};
+                }
+                if(text.includes("d.state='claim'"))return {rows:[]};
+                return {rows:[testRow]};
+            }
+        };
+        const feed=createFeed({
+            config:customConfig,
+            pool,
+            rpc:rpcBehavior,
+            deliveryNodes
+        });
+        try{
+            feed.subscribe(1,res);
+            await new Promise(r=>setTimeout(r,waitMs));
+        }finally{res.emit('close');}
+        return frames.at(-1)||[];
+    };
+
+    const settledRow={...row,settled:true};
+    const rpcValid={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcTimeout={
+        getNetwork:async()=>{throw makeErr('RPC timeout','TIMEOUT');},
+        getTransactionReceipt:async()=>{throw makeErr('RPC timeout','TIMEOUT');},
+        getBlock:async()=>{throw makeErr('RPC timeout','TIMEOUT');}
+    };
+    const rpcReceiptTimeoutValidNet={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>{throw makeErr('RPC timeout','TIMEOUT');},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcBlockTimeout={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:async()=>{throw makeErr('Block timeout','TIMEOUT');}
+    };
+    const rpcRealDeadline={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:()=>new Promise(()=>{}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcBlockRealDeadline={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:()=>new Promise(()=>{})
+    };
+    // BAD_DATA y excepciones desconocidas (sin code reconocido) NUNCA deben clasificarse como indisponibilidad.
+    const rpcBadDataReceipt={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>{throw makeErr('invalid receipt payload','BAD_DATA');},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcBadDataNet={
+        getNetwork:async()=>{throw makeErr('invalid chainId payload','BAD_DATA');},
+        getTransactionReceipt:async()=>{throw makeErr('RPC timeout','TIMEOUT');},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcBadDataBlock={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:async()=>{throw makeErr('invalid block payload','BAD_DATA');}
+    };
+    const rpcUnknownReceiptErr={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>{throw new Error('Unexpected parser failure');},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcUnknownBlockErr={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:async()=>{throw new Error('Unexpected block error');}
+    };
+    // Red discordante (chainId 1) combinada con TIMEOUT en getTransactionReceipt en AMBOS órdenes temporales:
+    const rpcWrongChainFirstReceiptTimeoutLater={
+        getNetwork:()=>delay(2,()=>({chainId:1})),
+        getTransactionReceipt:()=>delay(20,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcReceiptTimeoutFirstWrongChainLater={
+        getNetwork:()=>delay(20,()=>({chainId:1})),
+        getTransactionReceipt:()=>delay(2,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    // Contradicción de recibo (status 0 / logs=[]) combinada con TIMEOUT en getNetwork en AMBOS órdenes temporales:
+    const rpcNetTimeoutFirstBadReceiptLater={
+        getNetwork:()=>delay(2,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getTransactionReceipt:()=>delay(20,()=>({...receipt,status:0})),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcBadReceiptFirstNetTimeoutLater={
+        getNetwork:()=>delay(20,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getTransactionReceipt:()=>delay(2,()=>({...receipt,logs:[]})),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    // Contradicción de getBlock combinada con TIMEOUT en getNetwork (ambos órdenes) y red discordante con TIMEOUT en getBlock:
+    const rpcNetTimeoutValidReceiptWrongBlock={
+        getNetwork:()=>delay(15,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:()=>delay(2,()=>({hash:hash,number:100}))
+    };
+    const rpcNetTimeoutFirstWrongBlockLater={
+        getNetwork:()=>delay(2,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:()=>delay(15,()=>({hash:hash,number:100}))
+    };
+    const rpcWrongChainSlowBlockTimeoutFast={
+        getNetwork:()=>delay(20,()=>({chainId:1})),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:()=>delay(2,()=>{throw makeErr('Block timeout','TIMEOUT');})
+    };
+    const rpcNetworkMismatchCode={
+        getNetwork:async()=>{throw makeErr('wrong chain','NETWORK_MISMATCH');},
+        getTransactionReceipt:async()=>{throw makeErr('RPC timeout','TIMEOUT');},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+
+    const rpcStatusZero={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>({...receipt,status:0}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcEmptyLogs={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>({...receipt,logs:[]}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcDupLogs={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>({...receipt,logs:[log,log]}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const wrongAmtLog={address:contracts.PaymentEngine,...iface.encodeEventLog('PaymentProcessed',[payer,payee,1000000,50000,0,1050000,1])};
+    const rpcWrongAmount={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>({...receipt,logs:[wrongAmtLog]}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const rpcWrongBlock={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:async()=>({hash:hash,number:100})
+    };
+    const rpcWrongChain={
+        getNetwork:async()=>({chainId:1}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+
+    // 1. Control válido emite 2.0 BLUE confirmado.
+    const validControl=await runTick({testRow:settledRow,rpcBehavior:rpcValid});
+    assert.equal(validControl.length,1);
+    assert.equal(validControl[0].amount,'2.0');
+    assert.equal(validControl[0].settled,true);
+
+    // 2. Indisponibilidad RPC comprobada (TIMEOUT en recibo/red/getBlock y deadline real 2000ms) con evidencia persistida coherente.
+    const okMarketplace=await runTick({testRow:settledRow,rpcBehavior:rpcTimeout});
+    assert.equal(okMarketplace.length,1);
+    assert.equal(okMarketplace[0].amount,'2.0');
+    assert.equal(okMarketplace[0].settled,true);
+
+    const okReceiptTimeout=await runTick({testRow:settledRow,rpcBehavior:rpcReceiptTimeoutValidNet});
+    assert.equal(okReceiptTimeout.length,1);
+    assert.equal(okReceiptTimeout[0].amount,'2.0');
+
+    const okBlockTimeout=await runTick({testRow:settledRow,rpcBehavior:rpcBlockTimeout});
+    assert.equal(okBlockTimeout.length,1);
+    assert.equal(okBlockTimeout[0].amount,'2.0');
+    assert.equal(okBlockTimeout[0].settled,true);
+
+    const okRealTimeout=await runTick({testRow:settledRow,rpcBehavior:rpcRealDeadline,waitMs:2150});
+    assert.equal(okRealTimeout.length,1);
+    assert.equal(okRealTimeout[0].amount,'2.0');
+    assert.equal(okRealTimeout[0].settled,true);
+
+    const okBlockRealTimeout=await runTick({testRow:settledRow,rpcBehavior:rpcBlockRealDeadline,waitMs:2150});
+    assert.equal(okBlockRealTimeout.length,1);
+    assert.equal(okBlockRealTimeout[0].amount,'2.0');
+    assert.equal(okBlockRealTimeout[0].settled,true);
+
+    const saleSettledRow={
+        ...row,id:'sale-1',kind:'sale',settled:true,digest:hash,
+        quote:{request:{message:{buyer:payer,seller:payee,saleId:blockHash,price:'2000000',extraDays:0}},amounts:{total:'2100000',net:'1920000'}}
+    };
+    const okSale=await runTick({testRow:saleSettledRow,rpcBehavior:rpcTimeout});
+    assert.equal(okSale.length,1);
+    assert.equal(okSale[0].amount,'1.92');
+    assert.equal(okSale[0].settled,true);
+
+    // 3. BAD_DATA, excepciones desconocidas, red discordante + TIMEOUT (ambos órdenes) y evidencia persistida incoherente NUNCA confirman.
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcBadDataReceipt}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcBadDataNet}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcBadDataBlock}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcUnknownReceiptErr}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcUnknownBlockErr}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcWrongChainFirstReceiptTimeoutLater,waitMs:80}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcReceiptTimeoutFirstWrongChainLater,waitMs:80}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcNetTimeoutFirstBadReceiptLater,waitMs:80}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcBadReceiptFirstNetTimeoutLater,waitMs:80}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcNetTimeoutValidReceiptWrongBlock,waitMs:80}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcNetTimeoutFirstWrongBlockLater,waitMs:80}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcWrongChainSlowBlockTimeoutFast,waitMs:80}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcNetworkMismatchCode}),[]);
+
+    // Evidencia persistida incoherente o red distinta durante TIMEOUT tampoco usa respaldo:
+    assert.deepEqual(await runTick({testRow:{...settledRow,wallet:payer},rpcBehavior:rpcTimeout}),[]);
+    assert.deepEqual(await runTick({testRow:{...settledRow,chain_id:'1'},rpcBehavior:rpcTimeout}),[]);
+    assert.deepEqual(await runTick({testRow:{...settledRow,authorization:{...settledRow.authorization,redAmount:1000000}},rpcBehavior:rpcTimeout}),[]);
+    assert.deepEqual(await runTick({testRow:{...saleSettledRow,wallet:payer},rpcBehavior:rpcTimeout}),[]);
+    assert.deepEqual(await runTick({testRow:{...saleSettledRow,digest:'invalid'},rpcBehavior:rpcTimeout}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcTimeout,customConfig:{...config,chainId:'1'}}),[]);
+
+    // Contradicciones directas de validación:
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcEmptyLogs}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcDupLogs}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcWrongAmount}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcStatusZero}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcWrongBlock}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:rpcWrongChain}),[]);
+    assert.deepEqual(await runTick({testRow:{...settledRow,wallet:payer},rpcBehavior:rpcValid}),[]);
+
+    // 4. Con política activa (deliveryNodes): control válido, TIMEOUT genuino (incl. getBlock), ambos órdenes con chainId=1, BAD_DATA, excepciones desconocidas y hash incoherente.
+    const prevDemoEnv=process.env.IS_DEMO_ENV;
+    const prevEnvId=process.env.WINTON_ENVIRONMENT_ID;
+    process.env.IS_DEMO_ENV='true';
+    process.env.WINTON_ENVIRONMENT_ID='demo';
+    try{
+        const validPolicyControl=await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash,delivery_block:blockHash},
+            rpcBehavior:rpcValid,
+            deliveryNodes:[rpcValid,rpcValid]
+        });
+        assert.equal(validPolicyControl.length,1);
+        assert.equal(validPolicyControl[0].deliveryState,'confirmed');
+        assert.equal(validPolicyControl[0].amount,'2.0');
+
+        const waitingPolicy=await runTick({
+            testRow:{...settledRow,delivery_state:'waiting',delivery_hash:hash},
+            rpcBehavior:rpcTimeout,
+            deliveryNodes:[rpcTimeout,rpcTimeout]
+        });
+        assert.equal(waitingPolicy.length,1);
+        assert.equal(waitingPolicy[0].deliveryState,'waiting');
+
+        const authorizedPolicy=await runTick({
+            testRow:{...settledRow,delivery_state:'authorized',delivery_hash:hash},
+            rpcBehavior:rpcTimeout,
+            deliveryNodes:[rpcTimeout,rpcTimeout]
+        });
+        assert.equal(authorizedPolicy.length,1);
+        assert.equal(authorizedPolicy[0].deliveryState,'authorized');
+
+        const settledPolicy=await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcTimeout,
+            deliveryNodes:[rpcTimeout,rpcTimeout]
+        });
+        assert.equal(settledPolicy.length,1);
+        assert.equal(settledPolicy[0].deliveryState,'confirmed');
+
+        const settledBlockTimeoutPolicy=await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcBlockTimeout,
+            deliveryNodes:[rpcBlockTimeout,rpcBlockTimeout]
+        });
+        assert.equal(settledBlockTimeoutPolicy.length,1);
+        assert.equal(settledBlockTimeoutPolicy[0].deliveryState,'confirmed');
+
+        assert.deepEqual(await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcEmptyLogs,
+            deliveryNodes:[rpcEmptyLogs,rpcEmptyLogs]
+        }),[]);
+        assert.deepEqual(await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcBadDataReceipt,
+            deliveryNodes:[rpcBadDataReceipt,rpcBadDataReceipt]
+        }),[]);
+        assert.deepEqual(await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcBadDataBlock,
+            deliveryNodes:[rpcBadDataBlock,rpcBadDataBlock]
+        }),[]);
+        assert.deepEqual(await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcUnknownReceiptErr,
+            deliveryNodes:[rpcUnknownReceiptErr,rpcUnknownReceiptErr]
+        }),[]);
+        assert.deepEqual(await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcWrongChainFirstReceiptTimeoutLater,
+            deliveryNodes:[rpcWrongChainFirstReceiptTimeoutLater,rpcWrongChainFirstReceiptTimeoutLater],
+            waitMs:80
+        }),[]);
+        assert.deepEqual(await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:hash},
+            rpcBehavior:rpcReceiptTimeoutFirstWrongChainLater,
+            deliveryNodes:[rpcReceiptTimeoutFirstWrongChainLater,rpcReceiptTimeoutFirstWrongChainLater],
+            waitMs:80
+        }),[]);
+        // delivery_hash contradictorio frente a row.hash nunca emite respaldo:
+        assert.deepEqual(await runTick({
+            testRow:{...settledRow,delivery_state:'settled',delivery_hash:blockHash},
+            rpcBehavior:rpcTimeout,
+            deliveryNodes:[rpcTimeout,rpcTimeout]
+        }),[]);
+    }finally{
+        if(prevDemoEnv===undefined)delete process.env.IS_DEMO_ENV; else process.env.IS_DEMO_ENV=prevDemoEnv;
+        if(prevEnvId===undefined)delete process.env.WINTON_ENVIRONMENT_ID; else process.env.WINTON_ENVIRONMENT_ID=prevEnvId;
+    }
+});
+
+test('CODEX-374: NETWORK_ERROR real de ethers (event changed) y NETWORK_ERROR generico bloquean respaldo en las 3 lecturas, ambos ordenes, politicas y recuperacion',async()=>{
+    const {AbstractProvider,Network}=require('ethers');
+    class MismatchedEthersProvider extends AbstractProvider{
+        constructor(){super(11155420);}
+        async _detectNetwork(){return Network.from(1);}
+    }
+    const mismatchedProvider=new MismatchedEthersProvider();
+    let realNetworkChangedErr=null;
+    try{await mismatchedProvider.getNetwork();}catch(err){realNetworkChangedErr=err;}
+    finally{mismatchedProvider.destroy();}
+    assert.ok(realNetworkChangedErr,'AbstractProvider debe lanzar error real al cambiar red');
+    assert.equal(realNetworkChangedErr.code,'NETWORK_ERROR');
+    assert.equal(realNetworkChangedErr.event,'changed');
+
+    const makeErr=(msg,code,extra={})=>Object.assign(new Error(msg),{code,...extra});
+    const delay=(ms,fn)=>new Promise((resolve,reject)=>setTimeout(()=>{Promise.resolve().then(fn).then(resolve,reject);},ms));
+    const settledRow={...row,settled:true};
+    const runTick=async({testRow,rpcBehavior,deliveryNodes=null,waitMs=80})=>{
+        const frames=[];
+        const res=new EventEmitter();
+        res.set=()=>{};
+        res.write=s=>{if(s.startsWith('data: '))frames.push(JSON.parse(s.slice(6)));};
+        const pool={
+            query:async(sql)=>{
+                const text=String(sql);
+                if(text.includes('rapid_delivery_policies')){
+                    return {rows:[{version:1,settings:{enabled:true,allowUnfunded:true,requireDualRpc:true,rapidLimit:'50',safeLimit:'100',buyerLimit:'50',globalLimit:'500'}}]};
+                }
+                if(text.includes("d.state='claim'"))return {rows:[]};
+                return {rows:[testRow]};
+            }
+        };
+        const feed=createFeed({config,pool,rpc:rpcBehavior,deliveryNodes});
+        try{
+            feed.subscribe(1,res);
+            await new Promise(r=>setTimeout(r,waitMs));
+        }finally{res.emit('close');}
+        return frames.at(-1)||[];
+    };
+
+    // 1. Error real de ethers en getNetwork + TIMEOUT en getTransactionReceipt (ambos órdenes):
+    const netChangedFirst={
+        getNetwork:()=>delay(2,()=>{throw realNetworkChangedErr;}),
+        getTransactionReceipt:()=>delay(20,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const timeoutFirstNetChangedLater={
+        getNetwork:()=>delay(20,()=>{throw realNetworkChangedErr;}),
+        getTransactionReceipt:()=>delay(2,()=>{throw makeErr('RPC timeout','TIMEOUT');}),
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    // 2. Error real de ethers en getTransactionReceipt y en getBlock:
+    const receiptNetChanged={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>{throw realNetworkChangedErr;},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const blockNetChanged={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>receipt,
+        getBlock:async()=>{throw realNetworkChangedErr;}
+    };
+    // 3. NETWORK_ERROR genérico (sin event:'noNetwork') NO es transporte comprobado; con event:'noNetwork' sí lo es:
+    const genericNetworkError={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>{throw makeErr('generic network error','NETWORK_ERROR');},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+    const explicitNoNetworkError={
+        getNetwork:async()=>({chainId:11155420}),
+        getTransactionReceipt:async()=>{throw makeErr('offline','NETWORK_ERROR',{event:'noNetwork'});},
+        getBlock:async()=>({hash:blockHash,number:100})
+    };
+
+    // Sin política:
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:netChangedFirst}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:timeoutFirstNetChangedLater}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:receiptNetChanged}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:blockNetChanged}),[]);
+    assert.deepEqual(await runTick({testRow:settledRow,rpcBehavior:genericNetworkError}),[]);
+    const okNoNet=await runTick({testRow:settledRow,rpcBehavior:explicitNoNetworkError});
+    assert.equal(okNoNet.length,1);
+    assert.equal(okNoNet[0].amount,'2.0');
+
+    // Con política activa (delivery_state='settled' coincidente):
+    const prevDemoEnv=process.env.IS_DEMO_ENV;
+    const prevEnvId=process.env.WINTON_ENVIRONMENT_ID;
+    process.env.IS_DEMO_ENV='true';
+    process.env.WINTON_ENVIRONMENT_ID='demo';
+    try{
+        const settledPolicyRow={...settledRow,delivery_state:'settled',delivery_hash:hash};
+        assert.deepEqual(await runTick({testRow:settledPolicyRow,rpcBehavior:netChangedFirst,deliveryNodes:[netChangedFirst,netChangedFirst]}),[]);
+        assert.deepEqual(await runTick({testRow:settledPolicyRow,rpcBehavior:timeoutFirstNetChangedLater,deliveryNodes:[timeoutFirstNetChangedLater,timeoutFirstNetChangedLater]}),[]);
+        assert.deepEqual(await runTick({testRow:settledPolicyRow,rpcBehavior:receiptNetChanged,deliveryNodes:[receiptNetChanged,receiptNetChanged]}),[]);
+        assert.deepEqual(await runTick({testRow:settledPolicyRow,rpcBehavior:blockNetChanged,deliveryNodes:[blockNetChanged,blockNetChanged]}),[]);
+        assert.deepEqual(await runTick({testRow:settledPolicyRow,rpcBehavior:genericNetworkError,deliveryNodes:[genericNetworkError,genericNetworkError]}),[]);
+
+        // Control positivo de recuperación tras cambio de red en el MISMO feed:
+        // Tick 1: network changed -> bloquea e invalida identidad;
+        // Tick 2: TIMEOUT mientras sigue invalidada -> bloquea respaldo;
+        // Tick 3: vuelve a 11155420 válido -> recupera y confirma 2.0 BLUE.
+        let phase=1;
+        const recoveringRpc={
+            getNetwork:async()=>{
+                if(phase===1)throw realNetworkChangedErr;
+                if(phase===2)throw makeErr('RPC timeout','TIMEOUT');
+                return {chainId:11155420};
+            },
+            getTransactionReceipt:async()=>{
+                if(phase<=2)throw makeErr('RPC timeout','TIMEOUT');
+                return receipt;
+            },
+            getBlock:async()=>({hash:blockHash,number:100})
+        };
+        const frames=[];
+        const res=new EventEmitter();
+        res.set=()=>{};
+        res.write=s=>{if(s.startsWith('data: '))frames.push(JSON.parse(s.slice(6)));};
+        const feed=createFeed({
+            config,
+            pool:{
+                query:async(sql)=>{
+                    const text=String(sql);
+                    if(text.includes('rapid_delivery_policies')){
+                        return {rows:[{version:1,settings:{enabled:true,allowUnfunded:true,requireDualRpc:true,rapidLimit:'50',safeLimit:'100',buyerLimit:'50',globalLimit:'500'}}]};
+                    }
+                    if(text.includes("d.state='claim'"))return {rows:[]};
+                    return {rows:[settledPolicyRow]};
+                }
+            },
+            rpc:recoveringRpc,
+            deliveryNodes:[recoveringRpc,recoveringRpc]
+        });
+        try{
+            feed.subscribe(1,res);
+            await new Promise(r=>setTimeout(r,80));
+            assert.deepEqual(frames.at(-1),[],'Tick 1 con network changed debe emitir []');
+            phase=2;
+            await new Promise(r=>setTimeout(r,2650));
+            assert.deepEqual(frames.at(-1),[],'Tick 2 con TIMEOUT tras mismatch debe seguir bloqueando respaldo');
+            phase=3;
+            await new Promise(r=>setTimeout(r,2650));
+            const recovered=frames.at(-1)||[];
+            assert.equal(recovered.length,1);
+            assert.equal(recovered[0].amount,'2.0');
+            assert.equal(recovered[0].deliveryState,'confirmed');
+        }finally{res.emit('close');}
+    }finally{
+        if(prevDemoEnv===undefined)delete process.env.IS_DEMO_ENV; else process.env.IS_DEMO_ENV=prevDemoEnv;
+        if(prevEnvId===undefined)delete process.env.WINTON_ENVIRONMENT_ID; else process.env.WINTON_ENVIRONMENT_ID=prevEnvId;
+    }
+});

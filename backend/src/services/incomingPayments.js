@@ -5,6 +5,55 @@ const payments=require('./marketplacePaymentV6');
 const {abi}=require('./termSaleV61');
 const demo=()=>process.env.IS_DEMO_ENV==='true' && process.env.WINTON_ENVIRONMENT_ID==='demo';
 
+function settledFallbackAmount(row,config){
+    if(row?.settled!==true)return null;
+    if(!config||config.epoch!=='V6_DEMO'||config.chainId!=='11155420'||!config.fingerprint||
+        !isHexString(row.hash,32))return null;
+    if(row.chain_id!==undefined&&row.chain_id!==null&&String(row.chain_id)!==config.chainId)return null;
+    if(row.fingerprint!==undefined&&row.fingerprint!==null&&row.fingerprint!==config.fingerprint)return null;
+    try{
+        const recipientWallet=getAddress(row.wallet);
+        if(row.kind==='marketplace'){
+            const payment=row.authorization;
+            if(!payment||typeof payment!=='object')return null;
+            if(payment.chainId!==undefined&&payment.chainId!==null&&String(payment.chainId)!==config.chainId)return null;
+            const payerAddr=getAddress(payment.payer);
+            const payeeAddr=getAddress(payment.payee);
+            if(payeeAddr!==recipientWallet||payerAddr===payeeAddr)return null;
+            const rawAmount=payment.amount,rawFeeBps=payment.feeBps,rawBlue=payment.blueAmount,rawRed=payment.redAmount;
+            if([rawAmount,rawFeeBps,rawBlue,rawRed].some(v=>v===undefined||v===null||!/^\d+$/.test(String(v))))return null;
+            const units=BigInt(String(rawAmount));
+            const feeBps=BigInt(String(rawFeeBps));
+            const blueUsed=BigInt(String(rawBlue));
+            const redCreated=BigInt(String(rawRed));
+            if(units<=0n||feeBps>10000n)return null;
+            const fee=units*feeBps/10000n;
+            if(blueUsed+redCreated!==units+fee)return null;
+            return formatUnits(units,6);
+        }
+        if(row.kind==='sale'){
+            if(!isHexString(row.digest,32)||!row.quote||typeof row.quote!=='object')return null;
+            const {request,amounts}=row.quote;
+            if(!request?.message||!amounts)return null;
+            if(request.domain?.chainId!==undefined&&request.domain?.chainId!==null&&
+                String(request.domain.chainId)!==config.chainId)return null;
+            const m=request.message;
+            const buyerAddr=getAddress(m.buyer);
+            const sellerAddr=getAddress(m.seller);
+            if(sellerAddr!==recipientWallet||buyerAddr===sellerAddr||!isHexString(m.saleId,32))return null;
+            if(m.extraDays!==undefined&&(!Number.isInteger(Number(m.extraDays))||Number(m.extraDays)<0))return null;
+            const rawPrice=m.price,rawNet=amounts.net,rawTotal=amounts.total;
+            if([rawPrice,rawNet,rawTotal].some(v=>v===undefined||v===null||!/^\d+$/.test(String(v))))return null;
+            const price=BigInt(String(rawPrice));
+            const net=BigInt(String(rawNet));
+            const total=BigInt(String(rawTotal));
+            if(price<=0n||net<=0n||net>price||total<price)return null;
+            return formatUnits(net,6);
+        }
+    }catch{return null;}
+    return null;
+}
+
 function amountFor(row,receipt,contracts){
     if(!receipt || receipt.status!==1 || receipt.hash!==row.hash ||
         !isHexString(receipt.blockHash,32) || !Number.isSafeInteger(receipt.blockNumber))return null;
@@ -34,10 +83,41 @@ function sharedRead(rpc,key,read){
     let pending=inFlight.get(rpc);
     if(!pending){pending=new Map();inFlight.set(rpc,pending);}
     if(pending.has(key))return pending.get(key);
-    if(key!=='chain'&&pending.size-(pending.has('chain')?1:0)>=24)throw Error('Lecturas ocupadas');
+    if(key!=='chain'&&pending.size-(pending.has('chain')?1:0)>=24)throw Object.assign(Error('Lecturas ocupadas'),{code:'RPC_BUSY'});
     const result=Promise.resolve().then(read).finally(()=>pending.delete(key));
     pending.set(key,result);
     return result;
+}
+
+const TRANSPORT_UNAVAILABLE_CODES=new Set([
+    'TIMEOUT','SERVER_ERROR','RPC_RATE_LIMIT','RPC_BUSY',
+    'ECONNRESET','ECONNREFUSED','ETIMEDOUT','ENOTFOUND','EAI_AGAIN','ENETUNREACH','EHOSTUNREACH'
+]);
+function isNetworkMismatchError(err){
+    if(!err||typeof err!=='object')return false;
+    if(err.code==='NETWORK_MISMATCH')return true;
+    if(err.event==='changed')return true;
+    if(err.detectedNetwork&&err.detectedNetwork.chainId!==undefined&&String(err.detectedNetwork.chainId)!=='11155420')return true;
+    return false;
+}
+function markIdentityMismatch(identity){
+    if(!identity)return;
+    identity.network=null;
+    identity.until=0;
+    identity.mismatch=true;
+}
+function isTransportUnavailableError(err){
+    if(!err||typeof err!=='object')return false;
+    if(isNetworkMismatchError(err))return false;
+    if(err.rpcDeadline===true)return true;
+    const code=typeof err.code==='string'?err.code:'';
+    if(code==='NETWORK_ERROR')return err.event==='noNetwork';
+    return Boolean(code)&&TRANSPORT_UNAVAILABLE_CODES.has(code);
+}
+function markTransportUnavailable(err){
+    const e=err instanceof Error ? err : new Error(String(err||'Lectura pendiente'));
+    e.rpcUnavailable=true;
+    return e;
 }
 
 // Only the chain identity of a pinned reader survives a tick. Never cache a
@@ -46,14 +126,25 @@ function networkFor(rpc,identity){
     const now=Date.now();
     if(identity?.until>now)return identity.network;
     return sharedRead(rpc,'chain',async()=>{
-        const network=await rpc.getNetwork();
-        if(identity&&String(network.chainId)==='11155420'){
-            identity.network=network;
-            identity.until=now+30000;
+        try{
+            const network=await rpc.getNetwork();
+            if(identity){
+                if(network&&String(network.chainId)==='11155420'){
+                    identity.network=network;
+                    identity.until=now+30000;
+                    identity.mismatch=false;
+                }else{
+                    markIdentityMismatch(identity);
+                }
+            }
+            return network;
+        }catch(err){
+            if(isNetworkMismatchError(err))markIdentityMismatch(identity);
+            throw err;
         }
-        return network;
     });
 }
+
 async function preview(row,rpc,config,{cache,blocks,identity}={}){
     if(config.epoch!=='V6_DEMO'||config.chainId!=='11155420'||!config.fingerprint||
        !isHexString(row.hash,32))return null;
@@ -61,26 +152,120 @@ async function preview(row,rpc,config,{cache,blocks,identity}={}){
     // Limit user-visible latency without opening a second request while the
     // underlying provider is still retrying. A timeout never means a failure.
     const deadline=new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(Error('Lectura pendiente')),1200);
+        timer=setTimeout(()=>reject(Object.assign(Error('Lectura pendiente'),{rpcDeadline:true,rpcUnavailable:true})),2000);
     });
     try{
-        const [network,receipt]=await Promise.race([Promise.all([
-            networkFor(rpc,identity),
+        const netRead=Promise.resolve().then(()=>networkFor(rpc,identity));
+        const recRead=Promise.resolve().then(()=>
             cache?.get(row.hash)||sharedRead(rpc,row.hash,()=>rpc.getTransactionReceipt(row.hash))
-        ]),deadline]);
-        if(String(network.chainId)!==config.chainId)return null;
-        const amount=amountFor(row,receipt,config.contracts);
-        if(!amount)return null;
+        );
+        netRead.catch(()=>{});
+        recRead.catch(()=>{});
+
+        // Preservar contradicciones y excepciones no transitorias (ej. BAD_DATA, cambio de red ethers)
+        // en ambos órdenes, sin que Promise.all salte la validación cuando otra lectura falla.
+        const earlyAbort=new Promise(resolve=>{
+            netRead.then(
+                net=>{if(!net||String(net.chainId)!==config.chainId){markIdentityMismatch(identity);resolve({type:'contradiction'});}},
+                err=>{
+                    if(isNetworkMismatchError(err)){markIdentityMismatch(identity);resolve({type:'contradiction'});}
+                    else if(!isTransportUnavailableError(err))resolve({type:'error',err});
+                }
+            );
+            recRead.then(
+                rec=>{
+                    let amt=null;
+                    try{amt=amountFor(row,rec,config.contracts);}catch{amt=null;}
+                    if(!amt)resolve({type:'contradiction',clearCache:true});
+                },
+                err=>{
+                    if(isNetworkMismatchError(err)){markIdentityMismatch(identity);resolve({type:'contradiction'});}
+                    else if(!isTransportUnavailableError(err))resolve({type:'error',err});
+                }
+            );
+        });
+
+        const outcome=await Promise.race([
+            earlyAbort,
+            Promise.allSettled([
+                Promise.race([netRead,deadline]),
+                Promise.race([recRead,deadline])
+            ]).then(([netRes,recRes])=>({type:'settled',netRes,recRes}))
+        ]);
+
+        if(outcome.type==='contradiction'){
+            cache?.delete(row.hash);
+            return null;
+        }
+        if(outcome.type==='error')throw outcome.err;
+
+        const {netRes,recRes}=outcome;
+        if(netRes.status==='fulfilled'){
+            if(!netRes.value||String(netRes.value.chainId)!==config.chainId){
+                markIdentityMismatch(identity);
+                cache?.delete(row.hash);
+                return null;
+            }
+        }else if(isNetworkMismatchError(netRes.reason)){
+            markIdentityMismatch(identity);
+            cache?.delete(row.hash);
+            return null;
+        }else if(!isTransportUnavailableError(netRes.reason)){
+            throw netRes.reason;
+        }
+
+        if(recRes.status==='rejected'){
+            if(isNetworkMismatchError(recRes.reason)){
+                markIdentityMismatch(identity);
+                cache?.delete(row.hash);
+                return null;
+            }
+            if(!isTransportUnavailableError(recRes.reason))throw recRes.reason;
+            throw markTransportUnavailable(recRes.reason);
+        }
+
+        const receipt=recRes.value;
+        // Cualquier excepción en amountFor/confirmedPayment (logs vacíos, duplicados, importe distinto)
+        // es una contradicción de validación, nunca indisponibilidad de transporte RPC.
+        let amount;
+        try{
+            amount=amountFor(row,receipt,config.contracts);
+        }catch{
+            cache?.delete(row.hash);
+            return null;
+        }
+        if(!amount){
+            cache?.delete(row.hash);
+            return null;
+        }
+
         const n=receipt.blockNumber;
         let check=blocks?.get(n);
         if(!check||Date.now()-check.at>2000){
-            check={at:Date.now(),result:sharedRead(rpc,n,()=>rpc.getBlock(n))};
+            const blockRead=sharedRead(rpc,n,()=>rpc.getBlock(n));
+            blockRead.catch(()=>{});
+            check={at:Date.now(),result:blockRead};
             blocks?.set(n,check);
         }
-        const block=await Promise.race([check.result,deadline]);
+        let block;
+        try{
+            block=await Promise.race([check.result,deadline]);
+        }catch(err){
+            blocks?.delete(n);
+            if(isNetworkMismatchError(err)){
+                markIdentityMismatch(identity);
+                cache?.delete(row.hash);
+                return null;
+            }
+            if(isTransportUnavailableError(err))throw markTransportUnavailable(err);
+            throw err;
+        }
         if(block?.hash!==receipt.blockHash||(block.number!=null&&block.number!==n)){
             cache?.delete(row.hash);
             return null;
+        }
+        if(netRes.status!=='fulfilled'){
+            throw markTransportUnavailable(netRes.reason);
         }
         return {amount,receipt};
     }finally{clearTimeout(timer);}
@@ -173,7 +358,8 @@ function createFeed({pool,rpc,config,deliveryNodes=null}){
         running=true;
         const started=Date.now(), users=[...clients.keys()];
         const views=new Map(), active=new Set(), blocks=new Map();
-        const scope={cache,blocks};
+        if(!identities.has(rpc))identities.set(rpc,{});
+        const scope={cache,blocks,identity:identities.get(rpc)};
         const votes=deliveryNodes?.map(nodeScope);
         let errors=0, cursor=null, pages=0;
         try{
@@ -200,17 +386,79 @@ function createFeed({pool,rpc,config,deliveryNodes=null}){
                         try{
                             if(row.delivery_state==='claim'||row.delivery_state==='resolved')continue;
                             const dual=settings?.requireDualRpc && !row.settled && !row.delivery_state && deliveryNodes.length===2;
-                            let verified,second;
+                            let verified=null,second=null,rpcUnavailable=false,contradicted=false;
                             if(dual){
                                 const pair=await Promise.all(deliveryNodes.map((node,i)=>
-                                    preview(row,node,config,votes[i]).catch(()=>null)));
+                                    preview(row,node,config,votes[i]).then(
+                                        val=>{if(!val)contradicted=true;return val;},
+                                        err=>{
+                                            if(err?.rpcUnavailable===true)rpcUnavailable=true;
+                                            else{contradicted=true;errors++;}
+                                            return null;
+                                        }
+                                    )));
+                                if(contradicted)rpcUnavailable=false;
                                 // A third sequential read cannot create an independent vote.
                                 verified=pair[0]||pair[1];
                                 second=pair[0]?pair[1]:null;
                             }else{
-                                verified=await preview(row,rpc,config,scope);
+                                try{
+                                    verified=await preview(row,rpc,config,scope);
+                                    if(!verified)contradicted=true;
+                                }catch(err){
+                                    if(err?.rpcUnavailable===true)rpcUnavailable=true;
+                                    else{contradicted=true;errors++;}
+                                }
                             }
-                            if(!verified)continue;
+                            if(!verified){
+                                // Distinguir indisponibilidad RPC comprobada de contradicción o error desconocido:
+                                // verificar red y evidencia persistida antes de emitir cualquier respaldo.
+                                const networkMismatch=scope.identity?.mismatch===true ||
+                                    Boolean(votes?.some(v=>v.identity?.mismatch===true));
+                                if(rpcUnavailable && !contradicted && !networkMismatch && row.settled===true){
+                                    const fallbackAmt=settledFallbackAmount(row,config);
+                                    if(fallbackAmt){
+                                        let fallbackDelivery;
+                                        let deliveryCoherent=true;
+                                        if(settings){
+                                            const hashMatches=!row.delivery_hash || row.delivery_hash===row.hash;
+                                            const blockValid=!row.delivery_block || isHexString(row.delivery_block,32);
+                                            if(!hashMatches || !blockValid){
+                                                deliveryCoherent=false;
+                                            }else if(row.delivery_state==='settled'){
+                                                if(row.delivery_hash===row.hash)fallbackDelivery='confirmed';
+                                                else deliveryCoherent=false;
+                                            }else if(row.delivery_state==='authorized'){
+                                                if(row.delivery_hash===row.hash)fallbackDelivery='authorized';
+                                                else deliveryCoherent=false;
+                                            }else if(row.delivery_state==='waiting'||row.delivery_state===null||row.delivery_state===undefined){
+                                                // Nunca elevar 'waiting' o ausente a 'confirmed' sin prueba RPC.
+                                                fallbackDelivery='waiting';
+                                            }else{
+                                                deliveryCoherent=false;
+                                            }
+                                        }
+                                        if(deliveryCoherent){
+                                            if(!views.has(key))views.set(key,[]);
+                                            const items=views.get(key);
+                                            items.push({
+                                                id:row.id,
+                                                kind:row.kind||'marketplace',
+                                                publicationId:row.publication_id||null,
+                                                amount:fallbackAmt,
+                                                payer:row.payer_username||null,
+                                                concept:row.concept||null,
+                                                ...(fallbackDelivery?{deliveryState:fallbackDelivery}:{}),
+                                                settled:true
+                                            });
+                                            if(items.length===1)publish(key,items,true);
+                                            continue;
+                                        }
+                                    }
+                                }
+                                if(rpcUnavailable || row.settled===true)errors++;
+                                continue;
+                            }
                             const {amount,receipt}=verified;
                             active.add(row.hash);
                             if(cache.size<5000)cache.set(row.hash,receipt);

@@ -666,6 +666,46 @@ async function mountScenario(browser, bundle, { pendingItems, onRate, onRatingSt
       await page.close();
       console.log('PASS: check 18 (par activo y borrador intactos tras GET con 20 pares distintos)');
     }
+
+    // 19 (CODEX-372): eventos winton:outgoing-payment-settled y winton:incoming-payment-confirmed disparan GET y respetan 429 Retry-After
+    {
+      let pendingCalls = 0;
+      const settledItem = { operationId: 'ev-1', reference: 'ev111111', publicationId: 109, role: 'payer', counterpartyUsername: 'sofia', amount: '12' };
+      const { page, errors } = await mountScenario(browser, bundle, {
+        pendingItems: (route) => {
+          pendingCalls++;
+          if (pendingCalls === 1) return { success: true, items: [] };
+          if (pendingCalls === 2) {
+            // Responde 429 Retry-After: 60s -> eventos posteriores NO deben saltarse el backoff.
+            route.fulfill({
+              status: 429,
+              headers: { 'Retry-After': '60' },
+              contentType: 'application/json',
+              body: JSON.stringify({ message: 'rate limited' })
+            });
+            return undefined;
+          }
+          return { success: true, items: [settledItem] };
+        }
+      });
+      await page.waitForTimeout(150);
+      assert.equal(pendingCalls, 1);
+      // Disparar evento de liquidación del pagador -> dispara consulta #2 (que responde 429).
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('winton:outgoing-payment-settled')));
+      await page.waitForTimeout(200);
+      assert.equal(pendingCalls, 2);
+      // Con 429 activo (60s), eventos rápidos y focus NO deben emitir nuevas consultas.
+      await page.evaluate(() => {
+        window.dispatchEvent(new CustomEvent('winton:incoming-payment-confirmed'));
+        window.dispatchEvent(new CustomEvent('winton:outgoing-payment-settled'));
+        window.dispatchEvent(new Event('focus'));
+      });
+      await page.waitForTimeout(250);
+      assert.equal(pendingCalls, 2, 'Los eventos deben respetar 429 Retry-After sin emitir consultas extra');
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log('PASS: check 19 (eventos de liquidación disparan consulta y respetan 429 Retry-After)');
+    }
   } finally {
     await browser.close();
   }

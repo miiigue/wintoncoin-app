@@ -86,6 +86,7 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
   const activeModalRef = useRef(null);
   activeModalRef.current = activeModal;
   const closeButtonRef = useRef(null);
+  const emittedConfirmedIdsRef = useRef(new Set());
 
   // Mover el foco al botón de cierre explícito al abrir el modal para accesibilidad por teclado.
   useEffect(() => {
@@ -231,10 +232,18 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
             delay = 2000;
             setItems(data);
             applyStreamItems.current?.(data);
-            const ids = data.filter(item => item.stage === 'confirmed').map(item => item.id).join(',');
+            const confirmedIds = data.filter(item => item.stage === 'confirmed').map(item => item.id);
+            const ids = confirmedIds.join(',');
             if (ids && previous !== ids) {
               update.current?.();
-              window.dispatchEvent(new CustomEvent('winton:incoming-payment-confirmed'));
+              const hasNewConfirmed = confirmedIds.some(id => !emittedConfirmedIdsRef.current.has(id));
+              if (hasNewConfirmed) {
+                for (const id of confirmedIds) emittedConfirmedIdsRef.current.add(id);
+                while (emittedConfirmedIdsRef.current.size > 512) {
+                  emittedConfirmedIdsRef.current.delete(emittedConfirmedIdsRef.current.keys().next().value);
+                }
+                window.dispatchEvent(new CustomEvent('winton:incoming-payment-confirmed'));
+              }
             }
             previous = ids;
           }
@@ -265,14 +274,20 @@ export default function IncomingPayments({ onChange, testStreamUrl }) {
 
   function handleExplicitClose() {
     if (!activeModal) return;
-    if (activeModal.stage !== 'recheck') {
-      safeStorageSet(dismissedKey(activeModal.id, activeModal.stage), '1');
+    const closedId = activeModal.id;
+    const closedStage = activeModal.stage;
+    if (closedStage !== 'recheck') {
+      safeStorageSet(dismissedKey(closedId, closedStage), '1');
     }
     if (queue.length > 0 && !isSignatureModalActive()) {
       setActiveModal(queue[0]);
       setQueue(prev => prev.slice(1));
     } else {
       setActiveModal(null);
+    }
+    if (closedStage === 'confirmed' && !emittedConfirmedIdsRef.current.has(closedId)) {
+      emittedConfirmedIdsRef.current.add(closedId);
+      window.dispatchEvent(new CustomEvent('winton:incoming-payment-confirmed'));
     }
   }
 

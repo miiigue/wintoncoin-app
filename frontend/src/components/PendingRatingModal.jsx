@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getApiUrl } from '../modules/config.js';
 import styles from './PendingRatingModal.module.css';
 
-const POLL_INTERVAL_MS = 60000;
+const POLL_INTERVAL_MS = 15000;
+const FAST_POLL_INTERVAL_MS = 4000;
+const PENDING_WATCH_KEY = 'winton-pending-payment-watch';
+const PENDING_WATCH_TTL_MS = 10 * 60 * 1000;
 const GET_TIMEOUT_MS = 15000;
 const POST_TIMEOUT_MS = 15000;
 const RATE_LIMIT_FALLBACK_MS = 60000;
@@ -27,6 +30,17 @@ function safeLocalStorageGet(key) {
   } catch {
     return null;
   }
+}
+
+function isOutgoingPaymentWatchActive() {
+  const raw = safeLocalStorageGet(PENDING_WATCH_KEY);
+  if (!raw) return false;
+  const ts = Number(raw);
+  if (!Number.isFinite(ts) || ts <= 0 || Date.now() - ts > PENDING_WATCH_TTL_MS) {
+    try { window.localStorage?.removeItem?.(PENDING_WATCH_KEY); } catch { /* noop */ }
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -333,6 +347,9 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
       );
 
       if (!unmountedRef.current) {
+        if (normalized.length > 0) {
+          try { window.localStorage?.removeItem?.(PENDING_WATCH_KEY); } catch { /* noop */ }
+        }
         setQueue((prev) => {
           const normalizedPairs = new Set(normalized.map((item) => item.pairKey));
           // Conservar SIEMPRE el par activo y su borrador aunque no venga en la página devuelta
@@ -423,35 +440,51 @@ export default function PendingRatingModal({ onRated, requestTimeoutMs, initialI
     }
   }, [getTimeoutMs]);
 
-  // Polling al montar, al volver a primer plano (visibilitychange/focus) y cada 60s visible.
+  // Polling reactivo: inmediato ante eventos de pago confirmado, cada 4 s con pago en vuelo y cada 15 s en reposo.
   useEffect(() => {
     if (standalone || typeof window === 'undefined' || !safeLocalStorageGet('token')) return undefined;
 
     fetchPendingRatings();
 
-    const intervalId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchPendingRatings();
-    }, POLL_INTERVAL_MS);
+    let timerId = null;
+    const scheduleNext = () => {
+      if (timerId) window.clearTimeout(timerId);
+      const delay = isOutgoingPaymentWatchActive() ? FAST_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+      timerId = window.setTimeout(() => {
+        if (typeof document === 'undefined' || !document.hidden) {
+          fetchPendingRatings();
+        }
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
 
+    const triggerRespectingBackoff = () => {
+      // Respeta siempre Retry-After (429) ante eventos, foco o cambios de pestaña.
+      fetchPendingRatings();
+      scheduleNext();
+    };
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        fetchPendingRatings();
+        triggerRespectingBackoff();
       }
-    };
-    const handleFocus = () => {
-      fetchPendingRatings();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('focus', triggerRespectingBackoff);
+    window.addEventListener('winton:incoming-payment-confirmed', triggerRespectingBackoff);
+    window.addEventListener('winton:outgoing-payment-settled', triggerRespectingBackoff);
+    window.addEventListener('winton:outgoing-payment-started', scheduleNext);
 
     return () => {
-      window.clearInterval(intervalId);
+      if (timerId) window.clearTimeout(timerId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('focus', triggerRespectingBackoff);
+      window.removeEventListener('winton:incoming-payment-confirmed', triggerRespectingBackoff);
+      window.removeEventListener('winton:outgoing-payment-settled', triggerRespectingBackoff);
+      window.removeEventListener('winton:outgoing-payment-started', scheduleNext);
     };
-  }, [fetchPendingRatings]);
+  }, [fetchPendingRatings, standalone]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();

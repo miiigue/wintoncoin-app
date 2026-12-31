@@ -54,6 +54,30 @@ function Wallet() {
   const [activeOperationId, setActiveOperationId] = useState(() => (
     typeof window !== 'undefined' ? window.sessionStorage?.getItem('winton-operation-id') : null
   ));
+  const [addressCopied, setAddressCopied] = useState(false);
+
+  const handleCopyWalletAddress = async () => {
+    const raw = connectedWallet || '';
+    if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(raw);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = raw;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (!copied) return;
+      }
+      setAddressCopied(true);
+      window.setTimeout(() => setAddressCopied(false), 2000);
+    } catch { /* noop */ }
+  };
 
   useEffect(() => {
     const syncActiveOperation = (event) => {
@@ -285,18 +309,48 @@ function Wallet() {
           <Link to="/dashboard" className={styles.backLink}><span aria-hidden="true">←</span> Volver al panel</Link>
           <span className={styles.navTitle}>Mi billetera</span>
         </nav>
+        {/* Destino del portal para el aviso compacto "Pago recibido" debajo de "Volver al panel". */}
+        <div id="incoming-payment-banner-slot" style={{ display: 'contents' }} />
         {/* Identidad y estado de sincronización en una única tarjeta. */}
         <header className={styles.userHeader}>
-          <div className={styles.userInfo}>
-            <h2 className={styles.userName}>@{username}</h2>
-            <div className={styles.userStatus} role="status" style={{color: onChainState ? '#34d399' : '#fbbf24'}}>
-              <span className={styles.statusDot} aria-hidden="true" />
-              <span>{onChainState ? 'Saldos actualizados' : accountAvailability==='pending' ? 'Crea o reanuda tu billetera para continuar.' : accountAvailability==='session' ? 'Tu sesión venció. Inicia sesión para continuar.' : syncError ? 'No pudimos actualizar los saldos. Reintentaremos automáticamente.' : 'Consultando tus saldos…'}</span>
+          <div className={styles.userInfo} style={{ width: '100%' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px 12px', marginBottom: '6px' }}>
+              <h2 className={styles.userName} style={{ margin: 0 }}>@{username}</h2>
+              <div className={styles.userStatus} role="status" style={{ color: onChainState ? '#34d399' : '#fbbf24', margin: 0 }}>
+                <span className={styles.statusDot} aria-hidden="true" />
+                <span>{onChainState ? 'Saldos actualizados' : accountAvailability==='pending' ? 'Crea o reanuda tu billetera para continuar.' : accountAvailability==='session' ? 'Tu sesión venció. Inicia sesión para continuar.' : syncError ? 'No pudimos actualizar los saldos. Reintentaremos automáticamente.' : 'Consultando tus saldos…'}</span>
+              </div>
             </div>
             {accountAvailability !== 'pending' && (
-              <div className={styles.smartAccountTag}>
-                <span>Dirección de tu billetera:</span>
-                <code>{displayAddress}</code>
+              <div className={styles.smartAccountTag} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                  <span style={{ display: 'block', marginBottom: '4px' }}>Dirección de tu billetera:</span>
+                  <code style={{ wordBreak: 'break-all', fontSize: '0.78rem', color: '#e2e8f0' }}>{displayAddress}</code>
+                </div>
+                {/^0x[0-9a-fA-F]{40}$/.test(connectedWallet || '') && (
+                  <button
+                    type="button"
+                    onClick={handleCopyWalletAddress}
+                    aria-label="Copiar dirección de billetera"
+                    style={{
+                      width: 'auto',
+                      minHeight: '44px',
+                      padding: '0 14px',
+                      borderRadius: '10px',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                      background: addressCopied ? 'rgba(16, 185, 129, 0.18)' : 'rgba(56, 189, 248, 0.12)',
+                      color: addressCopied ? '#6ee7b7' : '#bae6fd',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      flex: '0 0 auto',
+                      touchAction: 'manipulation'
+                    }}
+                  >
+                    {addressCopied ? '✓ Copiado' : 'Copiar'}
+                  </button>
+                )}
               </div>
             )}
           </div>
