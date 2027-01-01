@@ -139,12 +139,16 @@ function Wallet() {
 
     if(!isSetupMode)syncOnChain();
     if (isSetupMode) return undefined;
-    const onIncomingConfirmed = () => { void syncOnChain(); };
-    window.addEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
-    window.addEventListener('winton:rating-submitted', onIncomingConfirmed);
+    const onLiveUpdate = () => { void syncOnChain(); };
+    window.addEventListener('winton:incoming-payment-confirmed', onLiveUpdate);
+    window.addEventListener('winton:outgoing-payment-settled', onLiveUpdate);
+    window.addEventListener('winton:rating-submitted', onLiveUpdate);
+    window.addEventListener('focus', onLiveUpdate);
     return () => {
-      window.removeEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
-      window.removeEventListener('winton:rating-submitted', onIncomingConfirmed);
+      window.removeEventListener('winton:incoming-payment-confirmed', onLiveUpdate);
+      window.removeEventListener('winton:outgoing-payment-settled', onLiveUpdate);
+      window.removeEventListener('winton:rating-submitted', onLiveUpdate);
+      window.removeEventListener('focus', onLiveUpdate);
     };
   }, []);
 
@@ -324,47 +328,60 @@ function Wallet() {
               </div>
             </div>
             {accountAvailability !== 'pending' && (
-              <div className={styles.smartAccountTag} style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                  <span>Dirección de tu billetera:</span>
+              <div className={styles.smartAccountTag} style={{ display: 'flex', flexDirection: 'column', gap: '4px', width: '100%' }}>
+                <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>Dirección de tu billetera:</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%' }}>
+                  <code
+                    style={{
+                      display: 'block',
+                      flex: '1 1 auto',
+                      minWidth: 0,
+                      fontSize: 'clamp(0.49rem, 2.38vw, 0.78rem)',
+                      letterSpacing: '-0.025em',
+                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                      color: '#e2e8f0',
+                      overflowWrap: 'anywhere'
+                    }}
+                  >
+                    {displayAddress}
+                  </code>
                   {/^0x[0-9a-fA-F]{40}$/.test(connectedWallet || '') && (
                     <button
                       type="button"
                       onClick={handleCopyWalletAddress}
-                      aria-label="Copiar dirección de billetera"
+                      aria-label={addressCopied ? 'Dirección copiada' : 'Copiar dirección de billetera'}
+                      title={addressCopied ? 'Copiado' : 'Copiar dirección'}
                       style={{
-                        width: 'auto',
+                        width: '44px',
+                        height: '44px',
+                        minWidth: '44px',
                         minHeight: '44px',
-                        padding: '0 12px',
+                        padding: 0,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         borderRadius: '10px',
-                        border: '1px solid rgba(56, 189, 248, 0.35)',
+                        border: addressCopied ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid rgba(56, 189, 248, 0.35)',
                         background: addressCopied ? 'rgba(16, 185, 129, 0.18)' : 'rgba(56, 189, 248, 0.12)',
                         color: addressCopied ? '#6ee7b7' : '#bae6fd',
-                        fontSize: '0.8rem',
-                        fontWeight: 600,
                         cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                        flex: '0 0 auto',
+                        flex: '0 0 44px',
                         touchAction: 'manipulation'
                       }}
                     >
-                      {addressCopied ? '✓ Copiado' : 'Copiar'}
+                      {addressCopied ? (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                      )}
                     </button>
                   )}
                 </div>
-                <code
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    fontSize: 'clamp(0.58rem, 2.75vw, 0.8rem)',
-                    letterSpacing: '-0.02em',
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                    color: '#e2e8f0',
-                    overflowWrap: 'anywhere'
-                  }}
-                >
-                  {displayAddress}
-                </code>
               </div>
             )}
           </div>

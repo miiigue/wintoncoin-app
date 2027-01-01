@@ -42,8 +42,9 @@ export default function WalletTabs({
   onTabChange,
   isPreLaunch = false,
   boosterBalance = '0',
-  liquidBlue = '0.0000',
-  parkingBlue = '0.0000',
+  totalBlue = null,
+  liquidBlue = null,
+  parkingBlue = null,
   redCommitment = '0.0000',
   availableRedCapacity = '0.0000',
   walletAddress = '',
@@ -113,6 +114,10 @@ export default function WalletTabs({
 
   const unlockCountdownStr = formatCountdown(nextUnlockAt);
   const dueCountdownStr = formatCountdown(nextDueAt);
+  const hasAmount = (v) => v !== null && v !== undefined && String(v).trim() !== '' && Number.isFinite(Number(v));
+  const hasTotalBlue = hasAmount(totalBlue);
+  const hasLiquidBlue = hasAmount(liquidBlue);
+  const hasParkingBlue = hasAmount(parkingBlue);
 
   return (
     <div className="wallet-tabs-container">
@@ -228,16 +233,16 @@ export default function WalletTabs({
                       className="info-text-clickable"
                       role="button"
                       tabIndex={0}
-                      aria-label="Información sobre Liquidez"
+                      aria-label="Información sobre Saldo total BLUE"
                       data-tooltip-id="tooltip-disponibles"
                       onClick={(e) => toggleTooltip('tooltip-disponibles', e)}
                       onKeyDown={(e) => handleTooltipKeyDown('tooltip-disponibles', e)}
                     >
-                      LIQUIDEZ
+                      SALDO TOTAL BLUE
                     </span>
                   </span>
 
-                  {/* Tooltip Explicativo BLUE */}
+                  {/* Tooltip Explicativo Saldo Total BLUE (con restricciones reales de disponibilidad) */}
                   <div
                     id="tooltip-disponibles"
                     className={`info-tooltip ${activeTooltip === 'tooltip-disponibles' ? 'show' : ''}`}
@@ -246,46 +251,59 @@ export default function WalletTabs({
                     onClick={(e) => e.stopPropagation()}
                   >
                     <p>
-                      Tu saldo disponible en BLUE para usar en la app, cambiar o cubrir tus compromisos RED. No garantiza precio, liquidez ni redención en dinero.
+                      Suma de tus BLUE disponibles para vender en el Exchange y tus BLUE en espera. Los BLUE en espera solo sirven para cubrir compromisos RED y se habilitan para vender al cumplirse su plazo. No garantiza precio, liquidez ni redención en dinero.
                     </p>
                   </div>
 
-                  <div className="balance-item" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                    <TokenIcon token="BLUE" size={34} withGlow={true} />
-                    <span id="saldoBlue" className="balance-amount blue-amount">
-                      {renderBalanceWithDecimals(liquidBlue)}
+                  <div
+                    className="balance-item"
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '36px minmax(0, 1fr) 36px',
+                      alignItems: 'center',
+                      width: '100%',
+                      gap: '0.5rem'
+                    }}
+                  >
+                    <TokenIcon token="BLUE" size={36} withGlow={true} />
+                    <span
+                      id="saldoBlue"
+                      className="balance-amount blue-amount"
+                      style={{ textAlign: 'center' }}
+                      aria-label={hasTotalBlue ? `${totalBlue} BLUE` : 'Saldo total BLUE no disponible'}
+                    >
+                      {hasTotalBlue ? renderBalanceWithDecimals(totalBlue) : '—'}
                     </span>
+                    <span aria-hidden="true" />
                   </div>
 
-                  {parseFloat(parkingBlue) > 0 && (
-                    <div id="available-countdown-container" className="countdown-container" style={{ display: 'block', position: 'relative' }}>
-                      <p
-                        id="available-countdown-text"
-                        className="countdown-text info-text-clickable"
-                        role="button"
-                        tabIndex={0}
-                        aria-label="Información sobre próxima liberación"
-                        data-tooltip-id="tooltip-proxima-liberacion"
-                        onClick={(e) => toggleTooltip('tooltip-proxima-liberacion', e)}
-                        onKeyDown={(e) => handleTooltipKeyDown('tooltip-proxima-liberacion', e)}
-                      >
-                        ⏳ En espera: {renderBalanceWithDecimals(parkingBlue)} BLUE {unlockCountdownStr ? `(${unlockCountdownStr})` : ''}
-                      </p>
-
-                      {/* Tooltip Explicativo BLUE en espera */}
-                      <div
-                        id="tooltip-proxima-liberacion"
-                        className={`info-tooltip ${activeTooltip === 'tooltip-proxima-liberacion' ? 'show' : ''}`}
-                        role="tooltip"
-                        aria-hidden={activeTooltip !== 'tooltip-proxima-liberacion'}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <p>
-                          Tiempo restante para que tus BLUE en espera estén disponibles para vender. Mientras tanto, puedes usarlos para cubrir compromisos RED.
-                        </p>
-                      </div>
-                    </div>
-                  )}
+                  <div
+                    id="blue-balance-breakdown"
+                    style={{
+                      marginTop: '6px',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'center',
+                      gap: '4px 10px',
+                      fontSize: '0.78rem',
+                      lineHeight: 1.35,
+                      color: '#cbd5e1'
+                    }}
+                  >
+                    <span>
+                      Disponible para vender:{' '}
+                      <strong style={{ color: '#34d399' }}>
+                        {hasLiquidBlue ? renderBalanceWithDecimals(liquidBlue) : 'No disponible'}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>
+                    <span>
+                      En espera:{' '}
+                      <strong style={{ color: '#38bdf8' }}>
+                        {hasParkingBlue ? renderBalanceWithDecimals(parkingBlue) : 'No disponible'}
+                      </strong>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -329,19 +347,22 @@ export default function WalletTabs({
                     </p>
                   </div>
 
-                  <div className="balance-item">
-                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                      <TokenIcon token="RED" size={34} withGlow={true} />
-                      <span id="saldoRed" className="balance-amount red-amount">
+                  <div className="balance-item" style={{ width: '100%' }}>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '36px minmax(0, 1fr) 36px',
+                        alignItems: 'center',
+                        width: '100%',
+                        gap: '0.5rem'
+                      }}
+                    >
+                      <TokenIcon token="RED" size={36} withGlow={true} />
+                      <span id="saldoRed" className="balance-amount red-amount" style={{ textAlign: 'center' }}>
                         {renderBalanceWithDecimals(redCommitment)}
                       </span>
+                      <span aria-hidden="true" />
                     </div>
-                    {/* Solo mostrar DISPONIBLE si el monto es estrictamente mayor a cero */}
-                    {parseFloat(availableRedCapacity) > 0 && (
-                      <div style={{ marginTop: '5px', fontSize: '0.85rem', color: '#ef4444', fontWeight: 600, letterSpacing: '0.5px' }}>
-                        DISPONIBLE: <span id="saldoRedDisponible">{renderBalanceWithDecimals(availableRedCapacity)}</span>
-                      </div>
-                    )}
                   </div>
 
                   {nextDueAt && parseFloat(redCommitment) > 0 && dueCountdownStr && (

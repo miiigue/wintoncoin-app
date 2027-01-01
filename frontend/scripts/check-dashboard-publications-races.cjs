@@ -90,7 +90,9 @@ const { chromium } = require('playwright');
         }
         if (url.includes('/api/humanitarian/causes/approved')) return jsonRes({ success: true, causes: [] });
         if (url.includes('/api/platform-settings')) return jsonRes({ pre_launch_mode_enabled: false });
-        if (url.includes('/api/me/balance')) return jsonRes({ username: 'alice', blue_balance: 0, red_balance: 0 });
+        if (url.includes('/api/me/balance')) {
+          return jsonRes(window.__balancePayload || { username: 'alice', blue_balance: 10, escrow_blue_balance: 90, red_balance: 0 });
+        }
         if (url.includes('/api/me/booster-profile')) return jsonRes({ total_booster_blue: 0 });
         if (url.includes('/api/me/notifications')) return jsonRes([]);
         if (url.includes('/api/legal/status')) return jsonRes({ requires_terms_acceptance: false });
@@ -137,8 +139,64 @@ const { chromium } = require('playwright');
     await page.getByRole('button', { name: /Cargar más/ }).click();
     const lastCall = await page.evaluate(() => window.__calls[window.__calls.length - 1]);
     assert.deepEqual(lastCall, { cat: 'all', offset: 2 }, 'Ocultar en vuelo en Venta no debe restar offset de Todas');
+    // 5. CODEX-378: Prioridad de solicitudes explícitas (append/initial) frente a refresco silencioso (focus/eventos).
+    // Disparar focus y eventos mientras all_more está en vuelo NO debe cancelar append ni bloquear el botón.
+    await page.evaluate(() => {
+      window.__callsBeforeSilent = window.__calls.length;
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new CustomEvent('winton:incoming-payment-confirmed'));
+      window.dispatchEvent(new CustomEvent('winton:outgoing-payment-settled'));
+    });
+    await page.waitForTimeout(80);
+    const callsDuringAppend = await page.evaluate(() => window.__calls.length - window.__callsBeforeSilent);
+    assert.equal(callsDuringAppend, 0, 'Refresco silencioso no debe dispararse mientras append está en curso');
+
+    // Resolver all_more con la fila 3 (simulando página siguiente) y verificar que no se pierda ni quede atascado en more.
+    await page.evaluate(() => {
+      window.__deferred.all_more.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({
+          publications: [{
+            id: 3, title: 'All-3-Appended', description: 'Desc 3', blue_cost: '10',
+            created_at: '2026-12-30T11:00:00Z', category: 'request', is_sell_post: false,
+            available_slots: 1, total_slots: 1, author_username: 'bob',
+            author_average_rating: 5, author_ratings_count: 1, participants: []
+          }],
+          total: 3, hasMore: false, limit: 200, offset: 2
+        })
+      });
+    });
+    await page.getByText('All-3-Appended').waitFor();
+
+    // 6. CODEX-378: Saldo Total BLUE + desglose Disponible/En espera (10 + 90 = 100, cero y datos ausentes).
+    const blueText100 = await page.locator('#saldoBlue').innerText();
+    const breakdown100 = await page.locator('#blue-balance-breakdown').innerText();
+    assert(blueText100.includes('100,0000'), `Se esperaba 100,0000 en Saldo Total BLUE, obtenido: ${blueText100}`);
+    assert(breakdown100.includes('Disponible para vender:') && breakdown100.includes('10,0000'), `Desglose disponible incorrecto: ${breakdown100}`);
+    assert(breakdown100.includes('En espera:') && breakdown100.includes('90,0000'), `Desglose en espera incorrecto: ${breakdown100}`);
+    assert(await page.getByText('SALDO TOTAL BLUE').isVisible(), 'Debe mostrar título SALDO TOTAL BLUE');
+
+    // Caso cero (0 + 0):
+    await page.evaluate(() => {
+      window.__balancePayload = { username: 'alice', blue_balance: 0, escrow_blue_balance: 0, red_balance: 0 };
+      window.dispatchEvent(new CustomEvent('winton:rating-submitted'));
+    });
+    await page.waitForFunction(() => document.getElementById('saldoBlue')?.textContent?.includes('0,0000'));
+    const breakdownZero = await page.locator('#blue-balance-breakdown').innerText();
+    assert(breakdownZero.includes('0,0000'), `Desglose cero incorrecto: ${breakdownZero}`);
+
+    // Caso datos ausentes (null/undefined -> — y No disponible, nunca 0 falso):
+    await page.evaluate(() => {
+      window.__balancePayload = { username: 'alice', blue_balance: null, escrow_blue_balance: null, red_balance: 0 };
+      window.dispatchEvent(new CustomEvent('winton:rating-submitted'));
+    });
+    await page.waitForFunction(() => document.getElementById('saldoBlue')?.textContent?.trim() === '—');
+    const breakdownMissing = await page.locator('#blue-balance-breakdown').innerText();
+    assert(breakdownMissing.includes('No disponible'), `Datos ausentes deben mostrar No disponible: ${breakdownMissing}`);
+
     assert.deepEqual(pageErrors, []);
-    console.log('PASS: Dashboard loadMode único, descarte de error tardío, paginación de Venta y hide en vuelo verificados.');
+    console.log('PASS: Dashboard loadMode único, prioridad explícita sobre silent, Saldo Total BLUE (10+90, 0, ausente) y hide en vuelo verificados.');
   } finally {
     await browser.close();
     server.close();

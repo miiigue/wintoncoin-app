@@ -126,12 +126,28 @@ export default function Exchange() {
     }
 
     syncData();
-    const timer = setInterval(syncData, 5000);
-    const onRatingSubmitted = () => { void syncData(); };
-    window.addEventListener('winton:rating-submitted', onRatingSubmitted);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncData();
+      }
+    }, 5000);
+    const onLiveUpdate = () => {
+      if (document.visibilityState === 'visible') {
+        void syncData();
+      }
+    };
+    document.addEventListener('visibilitychange', onLiveUpdate);
+    window.addEventListener('focus', onLiveUpdate);
+    window.addEventListener('winton:incoming-payment-confirmed', onLiveUpdate);
+    window.addEventListener('winton:outgoing-payment-settled', onLiveUpdate);
+    window.addEventListener('winton:rating-submitted', onLiveUpdate);
     return () => {
       clearInterval(timer);
-      window.removeEventListener('winton:rating-submitted', onRatingSubmitted);
+      document.removeEventListener('visibilitychange', onLiveUpdate);
+      window.removeEventListener('focus', onLiveUpdate);
+      window.removeEventListener('winton:incoming-payment-confirmed', onLiveUpdate);
+      window.removeEventListener('winton:outgoing-payment-settled', onLiveUpdate);
+      window.removeEventListener('winton:rating-submitted', onLiveUpdate);
     };
   }, []);
 

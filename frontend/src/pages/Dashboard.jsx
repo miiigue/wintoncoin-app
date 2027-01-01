@@ -43,6 +43,33 @@ function readHiddenCauseIds(user) {
 
 const PUBLICATIONS_PAGE_SIZE = 200;
 
+/**
+ * Suma dos importes decimales con precisión exacta de 6 decimales (BigInt).
+ * Devuelve null si alguno de los dos valores falta o es inválido (fail-closed, sin inventar 0).
+ */
+function sumSixDecimalAmounts(a, b) {
+  if (a === null || a === undefined || b === null || b === undefined) return null;
+  const toMicro = (val) => {
+    const raw = String(val).trim().replace(',', '.');
+    if (!raw || !/^-?\d+(?:\.\d+)?$/.test(raw)) return null;
+    const negative = raw.startsWith('-');
+    const clean = negative ? raw.slice(1) : raw;
+    const [whole, frac = ''] = clean.split('.');
+    const padded = (frac + '000000').slice(0, 6);
+    const units = BigInt(whole || '0') * 1000000n + BigInt(padded);
+    return negative ? -units : units;
+  };
+  const ua = toMicro(a);
+  const ub = toMicro(b);
+  if (ua === null || ub === null) return null;
+  const total = ua + ub;
+  const sign = total < 0n ? '-' : '';
+  const abs = total < 0n ? -total : total;
+  const whole = abs / 1000000n;
+  const frac = String(abs % 1000000n).padStart(6, '0');
+  return `${sign}${whole}.${frac}`;
+}
+
 export default function Dashboard() {
   const navigate = useNavigate();
 
@@ -54,8 +81,9 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState(() => localStorage.getItem('walletActiveTab') || 'billetera');
   const [platformSettings, setPlatformSettings] = useState(null);
   const [boosterBalance, setBoosterBalance] = useState('0');
-  const [liquidBlue, setLiquidBlue] = useState('0.0000');
-  const [parkingBlue, setParkingBlue] = useState('0.0000');
+  const [totalBlue, setTotalBlue] = useState(null);
+  const [liquidBlue, setLiquidBlue] = useState(null);
+  const [parkingBlue, setParkingBlue] = useState(null);
   const [redCommitment, setRedCommitment] = useState('0.0000');
   const [availableRedCapacity, setAvailableRedCapacity] = useState('0.0000');
   const [walletAddress, setWalletAddress] = useState('');
@@ -79,6 +107,8 @@ export default function Dashboard() {
   const publicationsQueryRef = useRef({ filter: 'all', sort: 'recent', search: '' });
   const publicationsOffsetRef = useRef(0);
   const publicationsRequestSeqRef = useRef(0);
+  const explicitPublicationsInFlightRef = useRef(false);
+  const silentPublicationsInFlightRef = useRef(false);
 
   // Notificaciones
   const [notifications, setNotifications] = useState([]);
@@ -136,16 +166,21 @@ export default function Dashboard() {
         if (data.username) setUsername(data.username);
         if (data.web3_wallet_address) setWalletAddress(data.web3_wallet_address);
 
-        // Mapeo preciso de saldos FinTech
-        const blueLiq = data.blue_balance ?? data.balance_blue ?? 0;
-        const blueEscrow = data.escrow_blue_balance ?? data.escrow_balance_blue ?? 0;
+        // Mapeo preciso de saldos FinTech (fail-closed: nunca convertir datos ausentes en 0 falso):
+        // Saldo total BLUE = disponible para vender + en espera, manteniendo ambos desglosados.
+        const blueLiqRaw = data.blue_balance ?? data.balance_blue;
+        const blueEscrowRaw = data.escrow_blue_balance ?? data.escrow_balance_blue;
+        const hasBlueLiq = blueLiqRaw !== null && blueLiqRaw !== undefined && String(blueLiqRaw).trim() !== '' && Number.isFinite(Number(blueLiqRaw));
+        const hasBlueEscrow = blueEscrowRaw !== null && blueEscrowRaw !== undefined && String(blueEscrowRaw).trim() !== '' && Number.isFinite(Number(blueEscrowRaw));
+        const computedTotalBlue = sumSixDecimalAmounts(blueLiqRaw, blueEscrowRaw);
         const redBal = data.red_balance ?? data.balance_red ?? 0;
         const limit = parseFloat(data.credit_limit || 0);
         const redDebt = parseFloat(redBal || 0);
         const availRed = data.available_capacity ?? Math.max(0, limit - redDebt);
 
-        setLiquidBlue(displayAmount(blueLiq));
-        setParkingBlue(displayAmount(blueEscrow));
+        setTotalBlue(computedTotalBlue !== null ? displayAmount(computedTotalBlue) : null);
+        setLiquidBlue(hasBlueLiq ? displayAmount(blueLiqRaw) : null);
+        setParkingBlue(hasBlueEscrow ? displayAmount(blueEscrowRaw) : null);
         setRedCommitment(displayAmount(redBal));
         setAvailableRedCapacity(displayAmount(availRed));
 
@@ -209,20 +244,36 @@ export default function Dashboard() {
     } catch (_) {}
   }, []);
 
-  // 5. Consulta de Publicaciones Activas y Causas Solidarias (paginación real + anti-carrera + errores explícitos)
+  // 5. Consulta de Publicaciones Activas y Causas Solidarias (paginación real + prioridad a cargas explícitas)
   const fetchPublications = useCallback(async (filterMode = 'all', options = {}) => {
     const append = options.append === true;
+    const silent = options.silent === true && !append;
+    // Prioridad absoluta a cargas explícitas (initial/more): un refresco silencioso jamás
+    // incrementa la secuencia ni cancela o deja atascada una solicitud del usuario.
+    if (silent && (
+      explicitPublicationsInFlightRef.current
+      || silentPublicationsInFlightRef.current
+      || publicationsOffsetRef.current > PUBLICATIONS_PAGE_SIZE
+    )) {
+      return;
+    }
+
     const nextSort = options.sort || publicationsQueryRef.current.sort || 'recent';
     const nextSearch = typeof options.search === 'string' ? options.search : publicationsQueryRef.current.search;
     const normalizedFilter = filterMode || 'all';
     const nextOffset = append ? publicationsOffsetRef.current : 0;
     const reqSeq = ++publicationsRequestSeqRef.current;
 
-    publicationsQueryRef.current = { filter: normalizedFilter, sort: nextSort, search: nextSearch };
+    if (silent) {
+      silentPublicationsInFlightRef.current = true;
+    } else {
+      explicitPublicationsInFlightRef.current = true;
+      publicationsQueryRef.current = { filter: normalizedFilter, sort: nextSort, search: nextSearch };
+    }
 
     if (append) {
       setPublicationsLoadMode('more');
-    } else {
+    } else if (!silent) {
       setPublicationsLoadMode('initial');
       setPublicationsError(null);
       publicationsOffsetRef.current = 0;
@@ -271,6 +322,7 @@ export default function Dashboard() {
       }
 
       if (!pubRes.ok) {
+        if (silent) return;
         if (!append) setPublications([]);
         setHasMorePublications(false);
         setPublicationsError({
@@ -286,6 +338,7 @@ export default function Dashboard() {
       // Validar forma estricta de respuesta 200 (nunca aceptar JSON incompleto como lista vacía).
       const hasValidShape = Array.isArray(data) || (Boolean(data) && typeof data === 'object' && Array.isArray(data.publications));
       if (!hasValidShape) {
+        if (silent) return;
         if (!append) setPublications([]);
         setHasMorePublications(false);
         setPublicationsError({
@@ -356,6 +409,7 @@ export default function Dashboard() {
       }
     } catch (err) {
       if (reqSeq !== publicationsRequestSeqRef.current) return;
+      if (silent) return;
       console.error('[Dashboard] Error al consultar publicaciones:', err);
       if (!append) setPublications([]);
       setHasMorePublications(false);
@@ -364,7 +418,10 @@ export default function Dashboard() {
         message: 'No pudimos conectar para cargar las publicaciones. Revisa tu conexión e intenta de nuevo.'
       });
     } finally {
-      if (reqSeq === publicationsRequestSeqRef.current) {
+      if (silent) {
+        silentPublicationsInFlightRef.current = false;
+      } else if (reqSeq === publicationsRequestSeqRef.current) {
+        explicitPublicationsInFlightRef.current = false;
         setPublicationsLoadMode('idle');
       }
     }
@@ -555,15 +612,23 @@ export default function Dashboard() {
     checkLegalCompliance();
     fetchAppConfigAndStatus();
 
-    const onIncomingConfirmed = () => { void fetchUserBalances(); };
-    window.addEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
-    window.addEventListener('winton:rating-submitted', onIncomingConfirmed);
+    const refreshLiveData = () => {
+      void fetchUserBalances();
+      void fetchNotifications();
+      const q = publicationsQueryRef.current;
+      void fetchPublications(q.filter, { sort: q.sort, search: q.search, silent: true });
+    };
+    window.addEventListener('winton:incoming-payment-confirmed', refreshLiveData);
+    window.addEventListener('winton:outgoing-payment-settled', refreshLiveData);
+    window.addEventListener('winton:rating-submitted', refreshLiveData);
 
-    // 3. Page Visibility API: sondeo inteligente de batería y datos móviles
+    // 3. Page Visibility API: sondeo inteligente de saldos, publicaciones y notificaciones sin recargar
     const startPolling = () => {
       if (!pollingIntervalRef.current) {
         pollingIntervalRef.current = setInterval(() => {
-          fetchUserBalances();
+          if (document.visibilityState === 'visible') {
+            refreshLiveData();
+          }
         }, 15000);
       }
     };
@@ -577,23 +642,31 @@ export default function Dashboard() {
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        fetchUserBalances();
-        fetchNotifications();
+        refreshLiveData();
         startPolling();
       } else {
         stopPolling();
       }
     };
 
+    const handleWindowFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshLiveData();
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
     startPolling();
 
     return () => {
       publicationsRequestSeqRef.current += 1;
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('winton:incoming-payment-confirmed', onIncomingConfirmed);
-      window.removeEventListener('winton:rating-submitted', onIncomingConfirmed);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('winton:incoming-payment-confirmed', refreshLiveData);
+      window.removeEventListener('winton:outgoing-payment-settled', refreshLiveData);
+      window.removeEventListener('winton:rating-submitted', refreshLiveData);
     };
   }, [fetchUserBalances, fetchSosCase, fetchPublications, fetchNotifications, checkLegalCompliance, fetchAppConfigAndStatus, username]);
 
@@ -690,6 +763,7 @@ export default function Dashboard() {
           onTabChange={handleTabChange}
           isPreLaunch={isPreLaunch}
           boosterBalance={boosterBalance}
+          totalBlue={totalBlue}
           liquidBlue={liquidBlue}
           parkingBlue={parkingBlue}
           redCommitment={redCommitment}

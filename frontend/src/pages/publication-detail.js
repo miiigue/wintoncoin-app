@@ -1962,15 +1962,37 @@ Puedes ver los detalles aquí:`;
         if (filesToUpload.length === 0) return;
 
         isUploadingEvidence = true;
+        // Inyectar animación CSS del spinner una sola vez para indicar carga sobre cada foto de evidencia.
+        if (!document.getElementById('winton-evidence-spinner-style')) {
+            const styleEl = document.createElement('style');
+            styleEl.id = 'winton-evidence-spinner-style';
+            styleEl.textContent = '@keyframes wintonEvidenceSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}';
+            document.head.appendChild(styleEl);
+        }
         try {
             for (const file of filesToUpload) {
                 const item = document.createElement('div');
                 item.className = 'media-preview-item';
+                item.style.position = 'relative';
 
                 const img = document.createElement('img');
                 const previewObjectUrl = URL.createObjectURL(file);
                 activePreviewObjectUrls.push(previewObjectUrl);
                 img.src = previewObjectUrl;
+
+                // Overlay visible con spinner encima de la foto mientras se sube al servidor.
+                const loadingOverlay = document.createElement('div');
+                loadingOverlay.className = 'evidence-upload-overlay';
+                loadingOverlay.setAttribute('role', 'status');
+                loadingOverlay.setAttribute('aria-label', 'Subiendo imagen');
+                loadingOverlay.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:rgba(2,6,23,0.68);border-radius:inherit;color:#f8fafc;font-size:0.72rem;font-weight:600;z-index:2;pointer-events:none;';
+                const spinner = document.createElement('span');
+                spinner.setAttribute('aria-hidden', 'true');
+                spinner.style.cssText = 'width:24px;height:24px;border:3px solid rgba(255,255,255,0.28);border-top-color:#38bdf8;border-radius:50%;animation:wintonEvidenceSpin 0.8s linear infinite;';
+                const loadingLabel = document.createElement('span');
+                loadingLabel.textContent = 'Subiendo…';
+                loadingOverlay.appendChild(spinner);
+                loadingOverlay.appendChild(loadingLabel);
 
                 const progress = document.createElement('div');
                 progress.className = 'upload-progress';
@@ -1983,6 +2005,7 @@ Puedes ver los detalles aquí:`;
                 removeBtn.style.display = 'none';
 
                 item.appendChild(img);
+                item.appendChild(loadingOverlay);
                 item.appendChild(progress);
                 item.appendChild(removeBtn);
                 elements.evidencePreviewContainer.appendChild(item);
@@ -2006,6 +2029,10 @@ Puedes ver los detalles aquí:`;
                                 uploadedEvidenceUrls.push(uploadedUrl);
                             }
 
+                            loadingOverlay.textContent = '✓';
+                            loadingOverlay.style.background = 'rgba(16,185,129,0.55)';
+                            loadingOverlay.style.fontSize = '1.25rem';
+                            setTimeout(() => { loadingOverlay.remove(); }, 550);
                             progress.style.width = '100%';
                             setTimeout(() => { progress.style.display = 'none'; }, 500);
                             img.classList.add('loaded');
