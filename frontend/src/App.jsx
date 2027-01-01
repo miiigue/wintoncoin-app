@@ -2,6 +2,7 @@ import React from 'react';
 import OperationAuthorization from './components/OperationAuthorization.jsx';
 import IncomingPayments from './components/IncomingPayments.jsx';
 import PendingRatingModal from './components/PendingRatingModal.jsx';
+import PendingTaskConfirmationModal from './components/PendingTaskConfirmationModal.jsx';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import MainLayout from './layouts/MainLayout';
 import Home from './pages/Home.jsx';
@@ -52,6 +53,7 @@ function GlobalIncomingPayments() {
     <>
       <IncomingPayments />
       <PendingRatingModal />
+      <PendingTaskConfirmationModal />
     </>
   );
 }
