@@ -85,7 +85,8 @@ export default function Dashboard() {
   const [liquidBlue, setLiquidBlue] = useState(null);
   const [parkingBlue, setParkingBlue] = useState(null);
   const [redCommitment, setRedCommitment] = useState('0.0000');
-  const [availableRedCapacity, setAvailableRedCapacity] = useState('0.0000');
+  const [availableRedCapacity, setAvailableRedCapacity] = useState(null);
+  const [reservedInTasks, setReservedInTasks] = useState(null);
   const [walletAddress, setWalletAddress] = useState('');
 
   // Timers de Cuentas Regresivas FinTech
@@ -174,15 +175,17 @@ export default function Dashboard() {
         const hasBlueEscrow = blueEscrowRaw !== null && blueEscrowRaw !== undefined && String(blueEscrowRaw).trim() !== '' && Number.isFinite(Number(blueEscrowRaw));
         const computedTotalBlue = sumSixDecimalAmounts(blueLiqRaw, blueEscrowRaw);
         const redBal = data.red_balance ?? data.balance_red ?? 0;
-        const limit = parseFloat(data.credit_limit || 0);
-        const redDebt = parseFloat(redBal || 0);
-        const availRed = data.available_capacity ?? Math.max(0, limit - redDebt);
+        const hasAvailCap = data.available_capacity !== null && data.available_capacity !== undefined && String(data.available_capacity).trim() !== '' && Number.isFinite(Number(data.available_capacity)) && Number(data.available_capacity) >= 0;
+        const availRed = hasAvailCap ? Number(data.available_capacity) : null;
+        const rawTasksReserved = data.reserved_in_tasks ?? data.tasks_reserved;
+        const hasTasksReserved = rawTasksReserved !== null && rawTasksReserved !== undefined && String(rawTasksReserved).trim() !== '' && Number.isFinite(Number(rawTasksReserved)) && Number(rawTasksReserved) >= 0;
 
         setTotalBlue(computedTotalBlue !== null ? displayAmount(computedTotalBlue) : null);
         setLiquidBlue(hasBlueLiq ? displayAmount(blueLiqRaw) : null);
         setParkingBlue(hasBlueEscrow ? displayAmount(blueEscrowRaw) : null);
         setRedCommitment(displayAmount(redBal));
-        setAvailableRedCapacity(displayAmount(availRed));
+        setAvailableRedCapacity(availRed !== null ? displayAmount(availRed) : null);
+        setReservedInTasks(hasTasksReserved ? displayAmount(rawTasksReserved) : null);
 
         // Timers de cuenta regresiva
         setNextUnlockAt(data.next_unlock_at || null);
@@ -768,6 +771,7 @@ export default function Dashboard() {
           parkingBlue={parkingBlue}
           redCommitment={redCommitment}
           availableRedCapacity={availableRedCapacity}
+          reservedInTasks={reservedInTasks}
           walletAddress={walletAddress}
           sosCase={sosCase}
           nextUnlockAt={nextUnlockAt}

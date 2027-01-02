@@ -46,7 +46,8 @@ export default function WalletTabs({
   liquidBlue = null,
   parkingBlue = null,
   redCommitment = '0.0000',
-  availableRedCapacity = '0.0000',
+  availableRedCapacity = null,
+  reservedInTasks = null,
   walletAddress = '',
   sosCase = null,
   nextUnlockAt = null,
@@ -233,16 +234,16 @@ export default function WalletTabs({
                       className="info-text-clickable"
                       role="button"
                       tabIndex={0}
-                      aria-label="Información sobre Saldo total BLUE"
+                      aria-label="Información sobre Balance BLUE"
                       data-tooltip-id="tooltip-disponibles"
                       onClick={(e) => toggleTooltip('tooltip-disponibles', e)}
                       onKeyDown={(e) => handleTooltipKeyDown('tooltip-disponibles', e)}
                     >
-                      SALDO TOTAL BLUE
+                      BALANCE BLUE
                     </span>
                   </span>
 
-                  {/* Tooltip Explicativo Saldo Total BLUE (con restricciones reales de disponibilidad) */}
+                  {/* Tooltip Explicativo Balance BLUE (con restricciones reales de disponibilidad) */}
                   <div
                     id="tooltip-disponibles"
                     className={`info-tooltip ${activeTooltip === 'tooltip-disponibles' ? 'show' : ''}`}
@@ -259,18 +260,27 @@ export default function WalletTabs({
                     className="balance-item"
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: '36px minmax(0, 1fr) 36px',
+                      gridTemplateColumns: '42px minmax(0, 1fr) 42px',
                       alignItems: 'center',
                       width: '100%',
+                      paddingInline: 'clamp(14px, 6vw, 28px)',
+                      boxSizing: 'border-box',
                       gap: '0.5rem'
                     }}
                   >
-                    <TokenIcon token="BLUE" size={36} withGlow={true} />
+                    <TokenIcon token="BLUE" size={42} withGlow={false} />
                     <span
                       id="saldoBlue"
                       className="balance-amount blue-amount"
-                      style={{ textAlign: 'center' }}
-                      aria-label={hasTotalBlue ? `${totalBlue} BLUE` : 'Saldo total BLUE no disponible'}
+                      style={{
+                        textAlign: 'center',
+                        fontSize: 'clamp(1.85rem, 8.5vw, 2.75rem)',
+                        fontWeight: 800,
+                        fontVariantNumeric: 'tabular-nums',
+                        letterSpacing: '-0.02em',
+                        textShadow: '0 2px 0 rgba(2, 6, 23, 0.58), 0 4px 10px rgba(2, 6, 23, 0.38)'
+                      }}
+                      aria-label={hasTotalBlue ? `${totalBlue} BLUE` : 'Balance BLUE no disponible'}
                     >
                       {hasTotalBlue ? renderBalanceWithDecimals(totalBlue) : '—'}
                     </span>
@@ -351,18 +361,63 @@ export default function WalletTabs({
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: '36px minmax(0, 1fr) 36px',
+                        gridTemplateColumns: '42px minmax(0, 1fr) 42px',
                         alignItems: 'center',
                         width: '100%',
+                        paddingInline: 'clamp(14px, 6vw, 28px)',
+                        boxSizing: 'border-box',
                         gap: '0.5rem'
                       }}
                     >
-                      <TokenIcon token="RED" size={36} withGlow={true} />
-                      <span id="saldoRed" className="balance-amount red-amount" style={{ textAlign: 'center' }}>
+                      <TokenIcon token="RED" size={42} withGlow={false} />
+                      <span
+                        id="saldoRed"
+                        className="balance-amount red-amount"
+                        style={{
+                          textAlign: 'center',
+                          fontSize: 'clamp(1.85rem, 8.5vw, 2.75rem)',
+                          fontWeight: 800,
+                          fontVariantNumeric: 'tabular-nums',
+                          letterSpacing: '-0.02em',
+                          textShadow: '0 2px 0 rgba(2, 6, 23, 0.58), 0 4px 10px rgba(2, 6, 23, 0.38)'
+                        }}
+                      >
                         {renderBalanceWithDecimals(redCommitment)}
                       </span>
                       <span aria-hidden="true" />
                     </div>
+                  </div>
+
+                  <div
+                    id="red-commitment-breakdown"
+                    style={{
+                      marginTop: '6px',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'center',
+                      gap: '4px 10px',
+                      fontSize: '0.78rem',
+                      lineHeight: 1.35,
+                      color: '#cbd5e1'
+                    }}
+                  >
+                    <span>
+                      Capacidad disponible:{' '}
+                      <strong style={{ color: '#34d399' }}>
+                        {availableRedCapacity != null && Number.isFinite(Number(availableRedCapacity))
+                          ? renderBalanceWithDecimals(availableRedCapacity)
+                          : 'No disponible'}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>
+                    <span>
+                      Reservado en tareas:{' '}
+                      <strong style={{ color: '#fbbf24' }}>
+                        {reservedInTasks != null && Number.isFinite(Number(reservedInTasks))
+                          ? renderBalanceWithDecimals(reservedInTasks)
+                          : 'No disponible'}
+                      </strong>
+                    </span>
                   </div>
 
                   {nextDueAt && parseFloat(redCommitment) > 0 && dueCountdownStr && (

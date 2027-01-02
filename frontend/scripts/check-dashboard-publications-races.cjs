@@ -91,7 +91,16 @@ const { chromium } = require('playwright');
         if (url.includes('/api/humanitarian/causes/approved')) return jsonRes({ success: true, causes: [] });
         if (url.includes('/api/platform-settings')) return jsonRes({ pre_launch_mode_enabled: false });
         if (url.includes('/api/me/balance')) {
-          return jsonRes(window.__balancePayload || { username: 'alice', blue_balance: 10, escrow_blue_balance: 90, red_balance: 0 });
+          return jsonRes(window.__balancePayload || {
+            username: 'alice',
+            blue_balance: 10,
+            escrow_blue_balance: 90,
+            red_balance: 45.55,
+            credit_limit: 100,
+            onchain_available_capacity: 54.45,
+            available_capacity: 41.95,
+            reserved_in_tasks: 12.5
+          });
         }
         if (url.includes('/api/me/booster-profile')) return jsonRes({ total_booster_blue: 0 });
         if (url.includes('/api/me/notifications')) return jsonRes([]);
@@ -169,31 +178,58 @@ const { chromium } = require('playwright');
     });
     await page.getByText('All-3-Appended').waitFor();
 
-    // 6. CODEX-378: Saldo Total BLUE + desglose Disponible/En espera (10 + 90 = 100, cero y datos ausentes).
+    // 6. Balance BLUE + desglose Disponible/En espera (10 + 90 = 100, cero y datos ausentes) y desglose RED (Capacidad disponible / Reservado en tareas).
     const blueText100 = await page.locator('#saldoBlue').innerText();
     const breakdown100 = await page.locator('#blue-balance-breakdown').innerText();
-    assert(blueText100.includes('100,0000'), `Se esperaba 100,0000 en Saldo Total BLUE, obtenido: ${blueText100}`);
+    const redBreakdown = await page.locator('#red-commitment-breakdown').innerText();
+    assert(blueText100.includes('100,0000'), `Se esperaba 100,0000 en Balance BLUE, obtenido: ${blueText100}`);
     assert(breakdown100.includes('Disponible para vender:') && breakdown100.includes('10,0000'), `Desglose disponible incorrecto: ${breakdown100}`);
     assert(breakdown100.includes('En espera:') && breakdown100.includes('90,0000'), `Desglose en espera incorrecto: ${breakdown100}`);
-    assert(await page.getByText('SALDO TOTAL BLUE').isVisible(), 'Debe mostrar título SALDO TOTAL BLUE');
+    assert(await page.getByText('BALANCE BLUE').isVisible(), 'Debe mostrar título BALANCE BLUE');
+    assert(redBreakdown.includes('Capacidad disponible:') && redBreakdown.includes('41,9500'), `Capacidad disponible neta RED incorrecta: ${redBreakdown}`);
+    assert(redBreakdown.includes('Reservado en tareas:') && redBreakdown.includes('12,5000'), `Reservado en tareas RED incorrecto: ${redBreakdown}`);
 
-    // Caso cero (0 + 0):
+    // Caso cero (0 + 0 y capacidad neta 0):
     await page.evaluate(() => {
-      window.__balancePayload = { username: 'alice', blue_balance: 0, escrow_blue_balance: 0, red_balance: 0 };
+      window.__balancePayload = { username: 'alice', blue_balance: 0, escrow_blue_balance: 0, red_balance: 0, available_capacity: 0, reserved_in_tasks: 0 };
       window.dispatchEvent(new CustomEvent('winton:rating-submitted'));
     });
     await page.waitForFunction(() => document.getElementById('saldoBlue')?.textContent?.includes('0,0000'));
     const breakdownZero = await page.locator('#blue-balance-breakdown').innerText();
+    const redBreakdownZero = await page.locator('#red-commitment-breakdown').innerText();
     assert(breakdownZero.includes('0,0000'), `Desglose cero incorrecto: ${breakdownZero}`);
+    assert(redBreakdownZero.includes('Capacidad disponible:') && redBreakdownZero.includes('0,0000'), `Capacidad RED cero debe respetarse: ${redBreakdownZero}`);
+    assert(redBreakdownZero.includes('Reservado en tareas:') && redBreakdownZero.includes('0,0000'), `Reserva RED cero debe respetarse: ${redBreakdownZero}`);
 
-    // Caso datos ausentes (null/undefined -> — y No disponible, nunca 0 falso):
+    // Caso CODEX-385: available_capacity ausente (aun con credit_limit=100 y onchain_available_capacity=54.45 -> No disponible, nunca 54,4500):
     await page.evaluate(() => {
-      window.__balancePayload = { username: 'alice', blue_balance: null, escrow_blue_balance: null, red_balance: 0 };
+      window.__balancePayload = {
+        username: 'alice',
+        blue_balance: 10,
+        escrow_blue_balance: 90,
+        red_balance: 45.55,
+        credit_limit: 100,
+        onchain_available_capacity: 54.45,
+        reserved_in_tasks: 12.5
+      };
+      window.dispatchEvent(new CustomEvent('winton:rating-submitted'));
+    });
+    await page.waitForFunction(() => document.getElementById('red-commitment-breakdown')?.textContent?.includes('No disponible'));
+    const redMissingCap = await page.locator('#red-commitment-breakdown').innerText();
+    assert(!redMissingCap.includes('54,4500'), `No debe estimar capacidad por credit_limit - red_balance: ${redMissingCap}`);
+    assert(redMissingCap.includes('Capacidad disponible: No disponible'), `Falta de available_capacity debe mostrar No disponible: ${redMissingCap}`);
+    assert(redMissingCap.includes('Reservado en tareas:') && redMissingCap.includes('12,5000'), `Reserva válida debe conservarse: ${redMissingCap}`);
+
+    // Caso datos ausentes / null (null/undefined -> — y No disponible, nunca 0 falso):
+    await page.evaluate(() => {
+      window.__balancePayload = { username: 'alice', blue_balance: null, escrow_blue_balance: null, red_balance: 0, available_capacity: null, reserved_in_tasks: null };
       window.dispatchEvent(new CustomEvent('winton:rating-submitted'));
     });
     await page.waitForFunction(() => document.getElementById('saldoBlue')?.textContent?.trim() === '—');
     const breakdownMissing = await page.locator('#blue-balance-breakdown').innerText();
+    const redMissingNull = await page.locator('#red-commitment-breakdown').innerText();
     assert(breakdownMissing.includes('No disponible'), `Datos ausentes deben mostrar No disponible: ${breakdownMissing}`);
+    assert(redMissingNull.includes('Capacidad disponible: No disponible') && redMissingNull.includes('Reservado en tareas: No disponible'), `Campos null RED deben mostrar No disponible: ${redMissingNull}`);
 
     assert.deepEqual(pageErrors, []);
     console.log('PASS: Dashboard loadMode único, prioridad explícita sobre silent, Saldo Total BLUE (10+90, 0, ausente) y hide en vuelo verificados.');

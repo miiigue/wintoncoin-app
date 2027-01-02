@@ -234,10 +234,10 @@ function WalletBlueDetail() {
           <span className={styles.navTitle}>Mis tokens BLUE</span>
         </nav>
 
-        {/* HERO CARD AZUL: SALDO TOTAL BLUE CON CONCILIACIÓN 1:1 */}
-        <section className={styles.heroCard} aria-label="Resumen de saldo total BLUE">
+        {/* HERO CARD AZUL: BALANCE BLUE CON DESGLOSE VERIFICADO */}
+        <section className={styles.heroCard} aria-label="Resumen de Balance BLUE">
           <div className={styles.heroHeader}>
-            <span className={styles.heroLabel}>Saldo total BLUE</span>
+            <span className={styles.heroLabel}>Balance BLUE</span>
             {data?.hasWallet && data?.reconciledExact && (
               <span className={styles.reconcilePill} title="Desglose individual verificado en la cadena">
                 ✓ Desglose verificado

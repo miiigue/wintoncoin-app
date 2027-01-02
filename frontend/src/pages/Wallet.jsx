@@ -320,16 +320,63 @@ function Wallet() {
         {/* Identidad y estado de sincronización en una única tarjeta. */}
         <header className={styles.userHeader}>
           <div className={styles.userInfo} style={{ width: '100%' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px 12px', marginBottom: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px 12px', marginBottom: '8px' }}>
               <h2 className={styles.userName} style={{ margin: 0 }}>@{username}</h2>
               <div className={styles.userStatus} role="status" style={{ color: onChainState ? '#34d399' : '#fbbf24', margin: 0 }}>
                 <span className={styles.statusDot} aria-hidden="true" />
                 <span>{onChainState ? 'Saldos actualizados' : accountAvailability==='pending' ? 'Crea o reanuda tu billetera para continuar.' : accountAvailability==='session' ? 'Tu sesión venció. Inicia sesión para continuar.' : syncError ? 'No pudimos actualizar los saldos. Reintentaremos automáticamente.' : 'Consultando tus saldos…'}</span>
               </div>
             </div>
+            {/* Estado de compromiso y Nivel reubicados de forma ordenada en la tarjeta de perfil */}
             {accountAvailability !== 'pending' && (
-              <div className={styles.smartAccountTag} style={{ display: 'flex', flexDirection: 'column', gap: '4px', width: '100%' }}>
-                <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>Dirección de tu billetera:</span>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    padding: '0.2rem 0.6rem',
+                    borderRadius: '999px',
+                    background: 'rgba(148, 163, 184, 0.14)',
+                    color: '#e2e8f0',
+                    border: '1px solid rgba(148, 163, 184, 0.28)'
+                  }}
+                >
+                  {onChainState ? `Nivel ${onChainState.userLevel}` : 'Consultando...'}
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    padding: '0.2rem 0.6rem',
+                    borderRadius: '999px',
+                    background: !onChainState
+                      ? 'rgba(148, 163, 184, 0.14)'
+                      : (onChainState.isDelinquent ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.16)'),
+                    color: !onChainState ? '#94a3b8' : (onChainState.isDelinquent ? '#fca5a5' : '#34d399'),
+                    border: `1px solid ${!onChainState ? 'rgba(148, 163, 184, 0.28)' : (onChainState.isDelinquent ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)')}`
+                  }}
+                  title="Estado del compromiso"
+                >
+                  {!onChainState ? 'Estado pendiente' :
+                    onChainState.settlementState==='covered_fifo' ? 'Cubierto · En proceso' :
+                    onChainState.settlementState==='awaiting_burn' ? 'Cubierto · Aplicando saldo' :
+                    onChainState.isDelinquent ? '⚠️ Vencido' : '● Al día'}
+                </span>
+              </div>
+            )}
+            {accountAvailability !== 'pending' && (
+              <div
+                className={styles.smartAccountTag}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  textAlign: 'left',
+                  gap: '4px',
+                  width: '100%'
+                }}
+              >
+                <span style={{ fontSize: '0.78rem', color: '#94a3b8', textAlign: 'left', width: '100%' }}>Dirección de tu billetera:</span>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%' }}>
                   <code
                     style={{
@@ -453,14 +500,14 @@ function Wallet() {
           </div>
         )}
 
-        {/* HERO CARD: SALDO TOTAL BLUE (clickeable a detalle /wallet/blue) */}
+        {/* HERO CARD: BALANCE BLUE (clickeable a detalle /wallet/blue) */}
         <Link
           to="/wallet/blue"
           className={`${styles.heroCard} ${styles.heroCardInteractive}`}
-          aria-label="Saldo total BLUE. Toca para ver el detalle de tus BLUE adquiridos y en espera"
+          aria-label="Balance BLUE. Toca para ver el detalle de tus BLUE adquiridos y en espera"
         >
           <div className={styles.heroHeader}>
-            <span className={styles.heroLabel}>Saldo total BLUE</span>
+            <span className={styles.heroLabel}>Balance BLUE</span>
             <span className={styles.heroDetailHint} aria-hidden="true">Ver detalle ›</span>
           </div>
           <div className={styles.mainBalance}>
@@ -618,25 +665,15 @@ function Wallet() {
           </div>
           <div className={styles.balanceSubrow}>
             <div>
-              <span className={styles.subItemLabel}>Estado</span>
-              <span
-                className={styles.subItemValue}
-                style={{
-                  fontSize: '0.92rem',
-                  color: !onChainState ? '#94a3b8' : (onChainState.isDelinquent ? '#fca5a5' : '#34d399')
-                }}
-                title="Estado del compromiso"
-              >
-                {!onChainState ? 'Estado pendiente' :
-                  onChainState.settlementState==='covered_fifo' ? 'Cubierto · En proceso' :
-                  onChainState.settlementState==='awaiting_burn' ? 'Cubierto · Aplicando saldo' :
-                  onChainState.isDelinquent ? '⚠️ Vencido' : '● Al día'}
+              <span className={styles.subItemLabel}>Capacidad disponible</span>
+              <span className={`${styles.subItemValue} ${styles.unlockedColor}`}>
+                {fmt(displayAvailableCapacity)} RED
               </span>
             </div>
             <div>
-              <span className={styles.subItemLabel}>Nivel</span>
-              <span className={styles.subItemValue} style={{ fontSize: '0.95rem', color: '#e2e8f0' }}>
-                {onChainState ? `Nivel ${onChainState.userLevel}` : 'Consultando...'}
+              <span className={styles.subItemLabel}>Reservado en tareas</span>
+              <span className={styles.subItemValue} style={{ color: '#fbbf24' }}>
+                {fmt(displayTasksReserved)} RED
               </span>
             </div>
           </div>

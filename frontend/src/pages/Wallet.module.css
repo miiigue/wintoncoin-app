@@ -71,7 +71,8 @@
   font-size: 0.75rem;
   color: #94a3b8;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  text-align: left;
   gap: 0.4rem;
 }
 
@@ -279,11 +280,13 @@
 }
 
 .mainBalance {
-  font-size: 2.85rem;
+  font-size: clamp(1.85rem, 8.5vw, 2.75rem);
   font-weight: 800;
   color: #ffffff;
   margin: 0.4rem 0 1.25rem 0;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 0 rgba(2, 6, 23, 0.58), 0 4px 10px rgba(2, 6, 23, 0.38);
   display: flex;
   align-items: center;
   justify-content: center;
