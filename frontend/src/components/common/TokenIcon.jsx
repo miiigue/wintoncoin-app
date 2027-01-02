@@ -29,31 +29,25 @@ export default function TokenIcon({
   const isRed = String(token).toUpperCase() === 'RED';
   const defaultAlt = isRed ? 'Compromiso RED' : 'Activo BLUE';
 
-  // Selección inteligente del asset existente en public/assets/icons según tamaño (mínimo 48x48; 32x32 no existe como icon)
-  let iconSrc = '/assets/icons/icon-64x64.png';
+  // Selección Retina (2x-3x) del asset en public/assets/icons para máxima nitidez en móviles.
+  // Versión `?v=2` invalida caché PNG de 30 días tras normalizar ambos iconos al 100% del lienzo.
+  const ICON_VERSION = 'v=2';
+  let iconSrc = `/assets/icons/icon-128x128.png?${ICON_VERSION}`;
   if (isRed) {
-    if (size <= 48) {
-      iconSrc = '/assets/icons/red-icon-48x48.png';
-    } else if (size <= 64) {
-      iconSrc = '/assets/icons/red-icon-64x64.png';
+    if (size <= 64) {
+      iconSrc = `/assets/icons/red-icon-128x128.png?${ICON_VERSION}`;
     } else if (size <= 128) {
-      iconSrc = '/assets/icons/red-icon-128x128.png';
-    } else if (size <= 256) {
-      iconSrc = '/assets/icons/red-icon-192x192.png';
+      iconSrc = `/assets/icons/red-icon-192x192.png?${ICON_VERSION}`;
     } else {
-      iconSrc = '/assets/icons/red-logo-high-res.png';
+      iconSrc = `/assets/icons/red-logo-high-res.png?${ICON_VERSION}`;
     }
   } else {
-    if (size <= 48) {
-      iconSrc = '/assets/icons/icon-48x48.png';
-    } else if (size <= 64) {
-      iconSrc = '/assets/icons/icon-64x64.png';
+    if (size <= 64) {
+      iconSrc = `/assets/icons/icon-128x128.png?${ICON_VERSION}`;
     } else if (size <= 128) {
-      iconSrc = '/assets/icons/icon-128x128.png';
-    } else if (size <= 256) {
-      iconSrc = '/assets/icons/icon-192x192.png';
+      iconSrc = `/assets/icons/icon-192x192.png?${ICON_VERSION}`;
     } else {
-      iconSrc = '/assets/icons/logo-high-res.png';
+      iconSrc = `/assets/icons/logo-high-res.png?${ICON_VERSION}`;
     }
   }
 
