@@ -2,41 +2,44 @@
 
 /**
  * ============================================================================
- * [WINTONCOIN] - SERVICIO DE POSICIONES DETALLADAS BLUE Y RED (V6 On-Chain First)
+ * [WINTONCOIN] - SERVICIO DE POSICIONES UNIFICADAS BLUE Y RED (V6 On-Chain First)
  * ============================================================================
- * Entrega el desglose auditable de:
- *  1. Compromisos RED activos del usuario (`getRedCommitmentsForUser`),
- *     descubiertos por cuenta vía `CommitmentCreated(account = wallet)`,
- *     verificados al mismo bloque canónico y ordenados por próximo vencimiento.
- *  2. Posiciones BLUE del usuario (`getBluePositionsForUser`): saldo disponible,
- *     lotes en espera (parking) ordenados por fecha de liberación, plazo estricto
- *     e historial auditable de cobros BLUE liquidados.
+ * Entrega el desglose auditable unificado de:
+ *  1. Compromisos RED (`getRedCommitmentsForUser`): lista única de operaciones
+ *     con estado verificado on-chain (`overdue`, `pending`, `partial`,
+ *     `fulfilled`, `historical_unlinked`), prórrogas (`CommitmentExtended`)
+ *     con recargo separado del original, y conciliación 1:1 en `BigInt`.
+ *  2. Posiciones BLUE (`getBluePositionsForUser`): lista única con estado
+ *     verificado (`parking`, `partial`, `term_locked`, `released`, `used`,
+ *     `historical_unlinked`) sin inventar `parkingIndex` para `TermCredited`
+ *     y sin inferir gasto por limpieza de parking (`cleanParking`).
  *
- * Estándares FinTech / SOC 2 / Zero-Trust:
- *  - Identidad obtenida exclusivamente desde `req.user.userId` (JWT verificado).
- *  - Todas las lecturas on-chain se anclan a un mismo `blockHash` con
- *    `requireCanonical: true` y verificación anti-reorg posterior.
- *  - Conciliación individual exacta en `BigInt` (6 decimales). Sin billetera o
- *    sin lectura completa en cadena, `reconciledExact` siempre es `false`.
- *  - Errores de historial SQL se informan con `historyStatus: 'unavailable'`
- *    sin confundirlos con ausencia de movimientos ni ocultar saldos on-chain.
+ * Estándares FinTech / SOC 2 / Zero-Trust (CODEX-389):
+ *  - Autenticación estricta previa (`req.user.userId`) antes de tocar caché.
+ *  - Caché LRU acotada + Single-Flight indexada por
+ *    (chainId, fingerprint, wallet, asset, blockHash, projectionVersion, filter, offset, limit).
+ *    Nunca reutiliza entre bloques distintos por igualdad de saldos o ledgerVersion.
+ *  - Invalidación entre instancias vía `projection_version` en PostgreSQL y
+ *    expiración corta (`30s`). Fail-closed (HTTP 503) ante error RPC.
  *  - Consultas PostgreSQL 100% parametrizadas (`$1`, `$2`, ...).
  * ============================================================================
  */
 
-const { Contract, Interface, ethers, formatUnits, getAddress, zeroPadValue } = require('ethers');
+const { Contract, ethers, formatUnits, getAddress } = require('ethers');
 const chainDeployment = require('./chainDeployment');
 const v6ChainBridge = require('./v6ChainBridge');
 const v6ReleasePin = require('./v6ReleasePin');
+const projection = require('./walletPositionsProjection');
 
 const MAX_ACCOUNT_RED_LOTS = 200;
 const MAX_SCAN_BLUE_PARKING_LOTS = 200;
+const MAX_EXTRA_PARKING_LOOKUPS = 50;
 const MAX_HISTORY_ROWS = 100;
-const MAX_LOG_WINDOWS = 12;
-const LOG_WINDOW_BLOCKS = 250000;
 const CHUNK_SIZE = 25;
 const DEFAULT_PAGE_LIMIT = 50;
 const MAX_PAGE_LIMIT = 100;
+const DEFAULT_CACHE_TTL_MS = 30 * 1000;
+const DEFAULT_MAX_CACHE_ENTRIES = 200;
 
 const RED_ERC20_ABI = [
   'function balanceOf(address) view returns (uint256)'
@@ -48,11 +51,9 @@ const COMMITMENT_LEDGER_ABI = [
   'function firstLotId(address) view returns (uint256)',
   'function nextLotId() view returns (uint256)',
   'function lot(address,uint256) view returns (uint256 dueAt, uint256 amount, uint256 fee, uint256 margin, bool active)',
-  'event CommitmentCreated(address indexed account, uint256 indexed lotId, uint256 amount, uint256 dueAt, uint256 fee, uint256 margin)'
+  'event CommitmentCreated(address indexed account, uint256 indexed lotId, uint256 amount, uint256 dueAt, uint256 fee, uint256 margin)',
+  'event CommitmentExtended(address indexed account, uint256 indexed lotId, uint256 newDueAt, uint256 addedFee, uint256 addedMargin)'
 ];
-
-const COMMITMENT_LEDGER_IFACE = new Interface(COMMITMENT_LEDGER_ABI);
-const COMMITMENT_CREATED_TOPIC = COMMITMENT_LEDGER_IFACE.getEvent('CommitmentCreated').topicHash;
 
 const BLUE_TOKEN_V6_ABI = [
   'function balanceOf(address) view returns (uint256)',
@@ -67,6 +68,82 @@ const BLUE_TOKEN_V6_ABI = [
 function createHttpError(status, message) {
   return Object.assign(new Error(message), { status });
 }
+
+/**
+ * Caché LRU acotada con TTL corto + agrupación de solicitudes en vuelo (Single-Flight).
+ * Permite crear instancias aisladas para pruebas multi-instancia (CODEX-389).
+ */
+function createPositionsCache({ ttlMs = DEFAULT_CACHE_TTL_MS, maxEntries = DEFAULT_MAX_CACHE_ENTRIES } = {}) {
+  const store = new Map();
+  const inFlight = new Map();
+
+  function get(key, nowMs = Date.now()) {
+    const entry = store.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= nowMs) {
+      store.delete(key);
+      return null;
+    }
+    // Refrescar posición LRU
+    store.delete(key);
+    store.set(key, entry);
+    return entry.value;
+  }
+
+  function set(key, value, nowMs = Date.now()) {
+    if (store.has(key)) store.delete(key);
+    store.set(key, { value, expiresAt: nowMs + ttlMs });
+    while (store.size > maxEntries) {
+      const oldestKey = store.keys().next().value;
+      store.delete(oldestKey);
+    }
+  }
+
+  function invalidateWallet(wallet) {
+    const target = projection.normalizeAddr(wallet);
+    if (!target) return;
+    for (const key of store.keys()) {
+      if (key.includes(`"${target}"`)) store.delete(key);
+    }
+  }
+
+  function clear() {
+    store.clear();
+    inFlight.clear();
+  }
+
+  async function runSingleFlight(key, loader) {
+    const cached = get(key);
+    if (cached) return { value: cached, cacheHit: true };
+    if (inFlight.has(key)) {
+      const value = await inFlight.get(key);
+      return { value, cacheHit: true };
+    }
+    const promise = Promise.resolve()
+      .then(loader)
+      .then((result) => {
+        set(key, result);
+        return result;
+      })
+      .finally(() => {
+        inFlight.delete(key);
+      });
+    inFlight.set(key, promise);
+    const value = await promise;
+    return { value, cacheHit: false };
+  }
+
+  return {
+    get,
+    set,
+    invalidateWallet,
+    clear,
+    runSingleFlight,
+    size: () => store.size
+  };
+}
+
+const defaultCache = createPositionsCache();
 
 function normalizePagination(options = {}) {
   const rawOffset = options.offset ?? 0;
@@ -87,7 +164,13 @@ function normalizePagination(options = {}) {
     }
     atBlock = parsedBlock;
   }
-  return { offset, limit, atBlock };
+  const rawFilter = options.filter !== undefined && options.filter !== null
+    ? String(options.filter).trim().toLowerCase()
+    : 'all';
+  if (rawFilter !== 'all' && rawFilter !== 'active') {
+    throw createHttpError(400, 'Parámetro filter inválido.');
+  }
+  return { offset, limit, atBlock, filter: rawFilter };
 }
 
 function resolveLedgerStartBlock(config, headBlockNumber) {
@@ -99,10 +182,9 @@ function resolveLedgerStartBlock(config, headBlockNumber) {
     .map(Number)
     .filter((n) => Number.isInteger(n) && n >= 0 && n <= headBlockNumber);
   if (pinnedBlocks.length > 0) {
-    // Margen conservador de 500 bloques antes del router para cubrir el despliegue del ledger.
     return Math.max(0, Math.min(...pinnedBlocks) - 500);
   }
-  return Math.max(0, headBlockNumber - LOG_WINDOW_BLOCKS * MAX_LOG_WINDOWS);
+  return Math.max(0, headBlockNumber - projection.INITIAL_LOG_WINDOW_BLOCKS * 20);
 }
 
 /**
@@ -169,74 +251,7 @@ async function verifyBlockStillCanonical(provider, block) {
 }
 
 /**
- * Descubre los lotId pertenecientes exclusivamente a `wallet` mediante ventanas
- * acotadas de `CommitmentCreated(account = wallet)` hasta `block.number`.
- * Nunca lee IDs de otras cuentas ni asume montos a partir de logs (cada lotId
- * se verifica después contra `CommitmentLedger.lot` en el mismo `blockHash`).
- */
-async function discoverAccountRedLotIds({ provider, ledgerAddress, wallet, startBlock, endBlock, firstLotId }) {
-  const seen = new Set();
-  const orderedIds = [];
-  const addId = (raw) => {
-    const id = BigInt(raw);
-    if (id <= 0n) return;
-    const key = id.toString();
-    if (seen.has(key) || orderedIds.length >= MAX_ACCOUNT_RED_LOTS) return;
-    seen.add(key);
-    orderedIds.push(id);
-  };
-
-  if (BigInt(firstLotId) > 0n) {
-    addId(firstLotId);
-  }
-
-  if (typeof provider.getLogs !== 'function') {
-    return { lotIds: orderedIds, discoveryComplete: false };
-  }
-
-  const accountTopic = zeroPadValue(wallet, 32);
-  let cursorTo = endBlock;
-  let windowsUsed = 0;
-  let complete = true;
-
-  while (cursorTo >= startBlock && windowsUsed < MAX_LOG_WINDOWS && orderedIds.length < MAX_ACCOUNT_RED_LOTS) {
-    const cursorFrom = Math.max(startBlock, cursorTo - LOG_WINDOW_BLOCKS + 1);
-    windowsUsed += 1;
-    try {
-      const logs = await provider.getLogs({
-        address: ledgerAddress,
-        topics: [COMMITMENT_CREATED_TOPIC, accountTopic],
-        fromBlock: cursorFrom,
-        toBlock: cursorTo
-      });
-      for (const log of logs || []) {
-        try {
-          const parsed = COMMITMENT_LEDGER_IFACE.parseLog(log);
-          if (parsed?.name === 'CommitmentCreated' && parsed.args?.lotId != null) {
-            addId(parsed.args.lotId);
-          }
-        } catch {
-          // Ignorar logs no parseables sin contaminar IDs válidos.
-        }
-      }
-    } catch {
-      complete = false;
-      break;
-    }
-    if (cursorFrom <= startBlock) break;
-    cursorTo = cursorFrom - 1;
-  }
-
-  if (cursorTo > startBlock && windowsUsed >= MAX_LOG_WINDOWS) {
-    complete = false;
-  }
-
-  return { lotIds: orderedIds, discoveryComplete: complete };
-}
-
-/**
- * Consulta historial auditable de operaciones liquidadas en PostgreSQL donde el
- * usuario participó como pagador/comprador (compromisos RED) o receptor/vendedor (BLUE).
+ * Consulta historial auditable de operaciones liquidadas en PostgreSQL.
  */
 async function fetchAuditablePaymentHistory(pool, { userId, config, role }) {
   const chainId = String(config.chainId);
@@ -245,7 +260,6 @@ async function fetchAuditablePaymentHistory(pool, { userId, config, role }) {
 
   const isPayer = role === 'payer';
 
-  // Consulta 100% parametrizada que une pagos de marketplace y ventas liquidadas.
   const sql = `
     SELECT
       o.id::text AS operation_id,
@@ -331,11 +345,74 @@ async function fetchAuditablePaymentHistory(pool, { userId, config, role }) {
   });
 }
 
+function buildCacheKey({ userId, chainId, fingerprint, wallet, asset, blockHash, projectionVersion, filter, offset, limit }) {
+  return JSON.stringify([
+    Number(userId),
+    String(chainId),
+    String(fingerprint || ''),
+    projection.normalizeAddr(wallet),
+    asset,
+    String(blockHash || '').toLowerCase(),
+    Number(projectionVersion || 1),
+    filter,
+    offset,
+    limit
+  ]);
+}
+
+function sortRedUnifiedItems(items) {
+  const rank = { overdue: 0, partial: 1, pending: 1, fulfilled: 2, historical_unlinked: 3 };
+  return items.sort((a, b) => {
+    const ra = rank[a.status] ?? 9;
+    const rb = rank[b.status] ?? 9;
+    if (ra !== rb) return ra - rb;
+    if (ra <= 1) {
+      const da = Number(a.dueAtEpochSec ?? Number.MAX_SAFE_INTEGER);
+      const db = Number(b.dueAtEpochSec ?? Number.MAX_SAFE_INTEGER);
+      if (da !== db) return da - db;
+    } else {
+      const ta = Date.parse(a.settledAt || '') || 0;
+      const tb = Date.parse(b.settledAt || '') || 0;
+      if (ta !== tb) return tb - ta;
+    }
+    return String(a.itemKey).localeCompare(String(b.itemKey));
+  });
+}
+
+function sortBlueUnifiedItems(items) {
+  const rank = {
+    parking: 0,
+    partial: 0,
+    term_parking: 0,
+    term_locked: 1,
+    term_partial: 1,
+    pending_verification: 2,
+    released: 3,
+    used: 4,
+    historical_unlinked: 5
+  };
+  return items.sort((a, b) => {
+    const ra = rank[a.status] ?? 9;
+    const rb = rank[b.status] ?? 9;
+    if (ra !== rb) return ra - rb;
+    if (ra <= 2) {
+      const da = Number(a.releaseAtEpochSec ?? Number.MAX_SAFE_INTEGER);
+      const db = Number(b.releaseAtEpochSec ?? Number.MAX_SAFE_INTEGER);
+      if (da !== db) return da - db;
+    } else {
+      const ta = Date.parse(a.settledAt || '') || 0;
+      const tb = Date.parse(b.settledAt || '') || 0;
+      if (ta !== tb) return tb - ta;
+    }
+    return String(a.itemKey).localeCompare(String(b.itemKey));
+  });
+}
+
 /**
- * Obtiene todos los compromisos RED activos del usuario autenticado (On-Chain First).
+ * Obtiene el detalle unificado de compromisos RED del usuario autenticado (On-Chain First).
  */
 async function getRedCommitmentsForUser(pool, user, deps = {}) {
-  const { offset, limit, atBlock } = normalizePagination(deps.pagination);
+  const { offset, limit, atBlock, filter } = normalizePagination(deps.pagination);
   const { userId, wallet } = await resolveAuthenticatedWallet(pool, user);
   if (!wallet) {
     return {
@@ -343,11 +420,16 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
       wallet: null,
       blockNumber: null,
       blockHash: null,
+      projectionVersion: 1,
       totalRed: null,
       maturedRed: null,
       activeRed: null,
       reconciledExact: false,
       unenumeratedRed: '0.0',
+      activeCount: 0,
+      totalItemsCount: 0,
+      filter,
+      items: [],
       lots: [],
       pagination: { offset, limit, total: 0, hasMore: false, nextOffset: null },
       historyStatus: 'ok',
@@ -358,137 +440,433 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
 
   const config = deps.config || v6ChainBridge.activeV6Config();
   const provider = deps.provider || chainDeployment.provider();
+  const cache = deps.cache || defaultCache;
+  const logger = deps.logger || console;
   if (!config) {
     throw createHttpError(503, 'El detalle de compromisos RED solo está disponible en la suite V6.');
   }
 
   const { block, runner } = await createCanonicalBlockRunner(provider, config, atBlock);
-  const c = config.contracts;
-  const redContract = new Contract(c.RedTokenV6, RED_ERC20_ABI, runner);
-  const ledgerContract = new Contract(c.CommitmentLedger, COMMITMENT_LEDGER_ABI, runner);
-
-  const [redBalance, outstanding, matured, firstLotId] = await Promise.all([
-    redContract.balanceOf(wallet),
-    ledgerContract.outstanding(wallet),
-    ledgerContract.matured(wallet),
-    ledgerContract.firstLotId(wallet)
-  ]);
-
-  const redUnits = BigInt(redBalance);
-  const outstandingUnits = BigInt(outstanding);
-  const maturedUnits = BigInt(matured);
-
-  // Invariante contable individual: RedTokenV6.balanceOf == CommitmentLedger.outstanding
-  if (redUnits !== outstandingUnits || maturedUnits > outstandingUnits) {
-    throw createHttpError(503, 'No se pudo conciliar tu compromiso RED en la cadena. Intenta nuevamente.');
-  }
-
-  const activeLots = [];
-  let sumLotsUnits = 0n;
-
-  if (outstandingUnits > 0n) {
-    const startBlock = resolveLedgerStartBlock(config, block.number);
-    const { lotIds } = await discoverAccountRedLotIds({
-      provider,
-      ledgerAddress: c.CommitmentLedger,
-      wallet,
-      startBlock,
-      endBlock: block.number,
-      firstLotId
-    });
-
-    for (let i = 0; i < lotIds.length; i += CHUNK_SIZE) {
-      const slice = lotIds.slice(i, i + CHUNK_SIZE);
-      const results = await Promise.all(
-        slice.map(async (lotId) => {
-          const data = await ledgerContract.lot(wallet, lotId);
-          return { lotId, data };
-        })
-      );
-      for (const { lotId, data } of results) {
-        if (!data.active) continue;
-        const amountUnits = BigInt(data.amount);
-        if (amountUnits <= 0n) continue;
-        const dueAtSec = Number(data.dueAt);
-        sumLotsUnits += amountUnits;
-        activeLots.push({
-          id: lotId.toString(),
-          remainingAmount: formatUnits(amountUnits, 6),
-          remainingUnits: amountUnits.toString(),
-          feeAmount: formatUnits(BigInt(data.fee || 0n), 6),
-          marginAmount: formatUnits(BigInt(data.margin || 0n), 6),
-          dueAt: new Date(dueAtSec * 1000).toISOString(),
-          dueAtEpochSec: dueAtSec,
-          isOverdue: dueAtSec <= block.timestamp,
-          status: dueAtSec <= block.timestamp ? 'overdue' : 'active'
-        });
-      }
-      if (sumLotsUnits === outstandingUnits) break;
-    }
-  }
-
-  await verifyBlockStillCanonical(provider, block);
-
-  // Ordenar estrictamente por vencimiento más próximo (y desempate estable por ID de lote).
-  activeLots.sort((a, b) => {
-    if (a.dueAtEpochSec !== b.dueAtEpochSec) return a.dueAtEpochSec - b.dueAtEpochSec;
-    return Number(BigInt(a.id) - BigInt(b.id));
+  const initialCursor = await projection.readSyncCursor(pool, {
+    chainId: config.chainId,
+    fingerprint: config.fingerprint || '',
+    wallet,
+    asset: 'RED'
   });
 
-  if (sumLotsUnits > outstandingUnits) {
-    throw createHttpError(503, 'Inconsistencia en la suma de lotes RED. Intenta nuevamente.');
-  }
-
-  const unenumeratedUnits = outstandingUnits - sumLotsUnits;
-  const reconciledExact = unenumeratedUnits === 0n;
-  const activeNotMaturedUnits = outstandingUnits - maturedUnits;
-  const pagedLots = activeLots.slice(offset, offset + limit);
-  const hasMore = offset + limit < activeLots.length;
-
-  let history = [];
-  let historyStatus = 'ok';
-  let historyError = null;
-  try {
-    const rawHistory = await fetchAuditablePaymentHistory(pool, { userId, config, role: 'payer' });
-    // Para compromisos RED mostramos únicamente operaciones con evidencia confirmada de redAmount > 0.
-    history = rawHistory.filter((item) => item.amountUnits !== null && BigInt(item.amountUnits) > 0n);
-  } catch (err) {
-    historyStatus = 'unavailable';
-    historyError = 'No pudimos cargar tu historial reciente. Tus compromisos en cadena siguen verificados.';
-    console.error('[walletPositionsService] error al leer historial RED:', err.message);
-  }
-
-  return {
-    hasWallet: true,
+  const cacheKey = buildCacheKey({
+    userId,
+    chainId: config.chainId,
+    fingerprint: config.fingerprint || '',
     wallet,
-    chainId: String(config.chainId),
-    blockNumber: block.number,
+    asset: 'RED',
     blockHash: block.hash,
-    blockTimestamp: block.timestamp,
-    totalRed: formatUnits(outstandingUnits, 6),
-    maturedRed: formatUnits(maturedUnits, 6),
-    activeRed: formatUnits(activeNotMaturedUnits, 6),
-    reconciledExact,
-    unenumeratedRed: formatUnits(unenumeratedUnits, 6),
-    lots: pagedLots,
-    pagination: {
-      offset,
-      limit,
-      total: activeLots.length,
-      hasMore,
-      nextOffset: hasMore ? offset + limit : null
-    },
-    historyStatus,
-    historyError,
-    history
-  };
+    projectionVersion: initialCursor.projectionVersion,
+    filter,
+    offset,
+    limit
+  });
+
+  const { value } = await cache.runSingleFlight(cacheKey, async () => {
+    const c = config.contracts;
+    const redContract = new Contract(c.RedTokenV6, RED_ERC20_ABI, runner);
+    const ledgerContract = new Contract(c.CommitmentLedger, COMMITMENT_LEDGER_ABI, runner);
+
+    const [redBalance, outstanding, matured, firstLotId] = await Promise.all([
+      redContract.balanceOf(wallet),
+      ledgerContract.outstanding(wallet),
+      ledgerContract.matured(wallet),
+      ledgerContract.firstLotId(wallet)
+    ]);
+
+    const redUnits = BigInt(redBalance);
+    const outstandingUnits = BigInt(outstanding);
+    const maturedUnits = BigInt(matured);
+
+    if (redUnits !== outstandingUnits || maturedUnits > outstandingUnits) {
+      throw createHttpError(503, 'No se pudo conciliar tu compromiso RED en la cadena. Intenta nuevamente.');
+    }
+
+    // 1. Leer historial SQL auditable
+    let history = [];
+    let historyStatus = 'ok';
+    let historyError = null;
+    try {
+      const rawHistory = await fetchAuditablePaymentHistory(pool, { userId, config, role: 'payer' });
+      history = rawHistory.filter((item) => item.amountUnits !== null && BigInt(item.amountUnits) > 0n);
+    } catch (err) {
+      historyStatus = 'unavailable';
+      historyError = 'No pudimos cargar tu historial reciente. Tus compromisos en cadena siguen verificados.';
+      if (logger && typeof logger.error === 'function') {
+        logger.error('[walletPositionsService] error al leer historial RED:', err.message);
+      }
+    }
+
+    // 2. Cargar proyección SQL existente y reconciliar bloques recientes contra reorganizaciones
+    let projState = await projection.loadProjectedLinks(pool, {
+      chainId: config.chainId,
+      fingerprint: config.fingerprint || '',
+      wallet,
+      assetTypes: ['RED_LOT']
+    });
+    let projectedRows = projState.rows;
+    let projectionVersion = initialCursor.projectionVersion;
+
+    if (projState.available && projectedRows.length > 0) {
+      const reorged = await projection.reconcileRecentProjectionBlocks(pool, provider, {
+        chainId: config.chainId,
+        fingerprint: config.fingerprint || '',
+        wallet,
+        asset: 'RED',
+        links: projectedRows,
+        headBlockNumber: block.number
+      });
+      if (reorged) {
+        projState = await projection.loadProjectedLinks(pool, {
+          chainId: config.chainId,
+          fingerprint: config.fingerprint || '',
+          wallet,
+          assetTypes: ['RED_LOT']
+        });
+        projectedRows = projState.rows;
+      }
+    }
+
+    // 3. Indexar recibos confirmados faltantes de historial en lote acotado (evita getLogs innecesario)
+    const linkedTxSet = new Set(projectedRows.map((r) => String(r.tx_hash || '').toLowerCase()));
+    const unlinkedHistoryOps = history.filter((h) => h.txHash && !linkedTxSet.has(String(h.txHash).toLowerCase()));
+    let transientEvents = [];
+    let transientExtensions = [];
+
+    if (unlinkedHistoryOps.length > 0) {
+      const indexed = await projection.indexReceiptsForOperations(pool, provider, {
+        config,
+        wallet,
+        asset: 'RED',
+        operations: unlinkedHistoryOps
+      });
+      transientEvents.push(...indexed.events);
+      transientExtensions.push(...indexed.extensions);
+      if (projState.available && (indexed.events.length > 0 || indexed.extensions.length > 0)) {
+        projState = await projection.loadProjectedLinks(pool, {
+          chainId: config.chainId,
+          fingerprint: config.fingerprint || '',
+          wallet,
+          assetTypes: ['RED_LOT']
+        });
+        projectedRows = projState.rows;
+      }
+    }
+
+    // 4. Construir mapa de metadatos de lote conocidos (proyección SQL + transitorios en memoria)
+    const linkByLotId = new Map();
+    const linksByTxHash = new Map();
+    const registerLink = (row) => {
+      const lotId = String(row.lot_id ?? row.lotId ?? '');
+      if (!lotId) return;
+      const normalized = {
+        lotId,
+        operationId: row.operation_id ?? row.operationId ?? null,
+        txHash: String(row.tx_hash ?? row.txHash ?? '').toLowerCase(),
+        logIndex: Number(row.log_index ?? row.logIndex ?? 0),
+        blockNumber: Number(row.block_number ?? row.blockNumber ?? 0),
+        blockHash: String(row.block_hash ?? row.blockHash ?? '').toLowerCase(),
+        originalUnits: BigInt(row.original_units ?? row.originalUnits ?? '0'),
+        addedFeeUnits: BigInt(row.added_fee_units ?? row.addedFeeUnits ?? '0'),
+        addedMarginUnits: BigInt(row.added_margin_units ?? row.addedMarginUnits ?? '0'),
+        dueOrReleaseAt: Number(row.due_or_release_at ?? row.dueOrReleaseAt ?? 0)
+      };
+      linkByLotId.set(lotId, normalized);
+      if (normalized.txHash) {
+        const list = linksByTxHash.get(normalized.txHash) || [];
+        if (!list.some((x) => x.lotId === lotId && x.logIndex === normalized.logIndex)) {
+          list.push(normalized);
+          linksByTxHash.set(normalized.txHash, list);
+        }
+      }
+    };
+
+    for (const r of projectedRows) registerLink(r);
+    if (!projState.available) {
+      for (const r of transientEvents) registerLink(r);
+      for (const ext of transientExtensions) {
+        const existing = linkByLotId.get(String(ext.lotId));
+        if (existing) {
+          existing.addedFeeUnits += BigInt(ext.addedFeeUnits || '0');
+          existing.addedMarginUnits += BigInt(ext.addedMarginUnits || '0');
+          existing.dueOrReleaseAt = ext.newDueAt;
+        }
+      }
+    }
+
+    // 5. Reunir lotIds candidatos (firstLotId + proyectados) y consultar estado on-chain en bloque canónico
+    const candidateLotIds = new Set();
+    if (BigInt(firstLotId) > 0n) candidateLotIds.add(BigInt(firstLotId).toString());
+    for (const lotId of linkByLotId.keys()) candidateLotIds.add(lotId);
+
+    const onChainLotState = new Map();
+    const fetchLotStates = async (idsToQuery) => {
+      const pending = idsToQuery.filter((id) => !onChainLotState.has(id)).slice(0, MAX_ACCOUNT_RED_LOTS);
+      for (let i = 0; i < pending.length; i += CHUNK_SIZE) {
+        const slice = pending.slice(i, i + CHUNK_SIZE);
+        const results = await Promise.all(
+          slice.map(async (lotId) => {
+            const data = await ledgerContract.lot(wallet, BigInt(lotId));
+            return { lotId, data };
+          })
+        );
+        for (const { lotId, data } of results) {
+          onChainLotState.set(lotId, {
+            active: Boolean(data.active),
+            amountUnits: BigInt(data.amount || 0n),
+            dueAtSec: Number(data.dueAt || 0),
+            feeUnits: BigInt(data.fee || 0n),
+            marginUnits: BigInt(data.margin || 0n)
+          });
+        }
+      }
+    };
+
+    await fetchLotStates(Array.from(candidateLotIds));
+
+    const computeActiveSum = () => {
+      let sum = 0n;
+      for (const st of onChainLotState.values()) {
+        if (st.active && st.amountUnits > 0n) sum += st.amountUnits;
+      }
+      return sum;
+    };
+
+    let sumLotsUnits = computeActiveSum();
+
+    // 6. Si aún faltan lotes RED para conciliar `outstandingUnits` (caso 42 RED), reanudar backfill persistente por evento
+    if (outstandingUnits > sumLotsUnits) {
+      const deployStart = resolveLedgerStartBlock(config, block.number);
+      const accountTopic = projection.buildAccountTopic(wallet);
+      const createdRes = await projection.scanAndPersistEventRange(pool, provider, {
+        config,
+        wallet,
+        asset: 'RED',
+        eventName: 'CommitmentCreated',
+        contractAddress: c.CommitmentLedger,
+        topics: [projection.TOPIC_COMMITMENT_CREATED, accountTopic],
+        deployStartBlock: deployStart,
+        headBlockNumber: block.number,
+        headBlockHash: block.hash,
+        logger
+      });
+      const extendedRes = await projection.scanAndPersistEventRange(pool, provider, {
+        config,
+        wallet,
+        asset: 'RED',
+        eventName: 'CommitmentExtended',
+        contractAddress: c.CommitmentLedger,
+        topics: [projection.TOPIC_COMMITMENT_EXTENDED, accountTopic],
+        deployStartBlock: deployStart,
+        headBlockNumber: block.number,
+        headBlockHash: block.hash,
+        logger
+      });
+
+      if (projState.available) {
+        const refreshedCursor = await projection.readSyncCursor(pool, {
+          chainId: config.chainId,
+          fingerprint: config.fingerprint || '',
+          wallet,
+          asset: 'RED',
+          eventName: 'ALL'
+        });
+        projectionVersion = refreshedCursor.projectionVersion;
+        projState = await projection.loadProjectedLinks(pool, {
+          chainId: config.chainId,
+          fingerprint: config.fingerprint || '',
+          wallet,
+          assetTypes: ['RED_LOT']
+        });
+        for (const r of projState.rows) registerLink(r);
+      } else {
+        for (const ev of createdRes.parsed.createdRed) registerLink(ev);
+        for (const ext of extendedRes.parsed.extendedRed) {
+          const existing = linkByLotId.get(String(ext.lotId));
+          if (existing) {
+            existing.addedFeeUnits += BigInt(ext.addedFeeUnits || '0');
+            existing.addedMarginUnits += BigInt(ext.addedMarginUnits || '0');
+            existing.dueOrReleaseAt = ext.newDueAt;
+          }
+        }
+      }
+
+      const newlyFoundIds = createdRes.parsed.createdRed.map((e) => e.lotId);
+      await fetchLotStates(newlyFoundIds);
+      sumLotsUnits = computeActiveSum();
+    }
+
+    await verifyBlockStillCanonical(provider, block);
+
+    if (sumLotsUnits > outstandingUnits) {
+      throw createHttpError(503, 'Inconsistencia en la suma de lotes RED. Intenta nuevamente.');
+    }
+
+    const unenumeratedUnits = outstandingUnits - sumLotsUnits;
+    const reconciledExact = unenumeratedUnits === 0n;
+    const activeNotMaturedUnits = outstandingUnits - maturedUnits;
+
+    // 7. Construir lista unificada `items` (1 entrada por lote vinculado + no vinculados + lotes sin SQL)
+    const historyByOpId = new Map();
+    const historyByTxHash = new Map();
+    for (const h of history) {
+      if (h.operationId) historyByOpId.set(String(h.operationId), h);
+      if (h.txHash) historyByTxHash.set(String(h.txHash).toLowerCase(), h);
+    }
+
+    const unifiedItems = [];
+    const activeLots = [];
+    const matchedHistoryKeys = new Set();
+
+    for (const [lotId, st] of onChainLotState.entries()) {
+      const link = linkByLotId.get(lotId) || null;
+      const op =
+        (link?.operationId ? historyByOpId.get(String(link.operationId)) : null) ||
+        (link?.txHash ? historyByTxHash.get(link.txHash) : null) ||
+        null;
+
+      if (op) matchedHistoryKeys.add(op.operationId || op.txHash);
+
+      const originalUnits = link?.originalUnits && link.originalUnits > 0n
+        ? link.originalUnits
+        : (op?.amountUnits ? BigInt(op.amountUnits) : st.amountUnits);
+      const addedFeeUnits = link?.addedFeeUnits || 0n;
+      const expectedTotalUnits = originalUnits + addedFeeUnits;
+      const dueAtSec = st.active ? st.dueAtSec : (link?.dueOrReleaseAt || 0);
+      const isOverdue = st.active && dueAtSec > 0 && dueAtSec <= block.timestamp;
+
+      let status;
+      if (!st.active || st.amountUnits === 0n) {
+        // Solo se marca `fulfilled` (Cumplido) cuando existe vínculo confirmado al lote y on-chain active === false.
+        if (!link) continue;
+        status = 'fulfilled';
+      } else if (isOverdue) {
+        status = 'overdue';
+      } else if (expectedTotalUnits > 0n && st.amountUnits < expectedTotalUnits) {
+        status = 'partial';
+      } else {
+        status = 'pending';
+      }
+
+      if (st.active && st.amountUnits > 0n) {
+        activeLots.push({
+          id: lotId,
+          remainingAmount: formatUnits(st.amountUnits, 6),
+          remainingUnits: st.amountUnits.toString(),
+          feeAmount: formatUnits(st.feeUnits, 6),
+          marginAmount: formatUnits(st.marginUnits, 6),
+          dueAt: dueAtSec > 0 ? new Date(dueAtSec * 1000).toISOString() : null,
+          dueAtEpochSec: dueAtSec,
+          isOverdue,
+          status: isOverdue ? 'overdue' : 'active'
+        });
+      }
+
+      unifiedItems.push({
+        itemKey: `red-lot-${lotId}-${link?.logIndex ?? 0}`,
+        lotId,
+        operationId: op?.operationId || link?.operationId || null,
+        reference: op?.reference || (link?.txHash ? link.txHash.slice(2, 10) : null),
+        concept: op?.concept || `Compromiso registrado #${lotId}`,
+        counterpartyUsername: op?.counterpartyUsername || null,
+        status,
+        isActive: st.active && st.amountUnits > 0n,
+        isOverdue,
+        originalAmount: formatUnits(originalUnits, 6),
+        addedFeeAmount: formatUnits(addedFeeUnits, 6),
+        hasExtension: addedFeeUnits > 0n,
+        remainingAmount: formatUnits(st.active ? st.amountUnits : 0n, 6),
+        remainingUnits: (st.active ? st.amountUnits : 0n).toString(),
+        dueAt: dueAtSec > 0 ? new Date(dueAtSec * 1000).toISOString() : null,
+        dueAtEpochSec: dueAtSec || null,
+        settledAt: op?.settledAt || null,
+        txHash: op?.txHash || link?.txHash || null
+      });
+    }
+
+    // Operaciones históricas confirmadas sin vínculo a lote aún: NUNCA se infiere `fulfilled` (Cumplido).
+    for (const h of history) {
+      const key = h.operationId || h.txHash;
+      if (matchedHistoryKeys.has(key)) continue;
+      unifiedItems.push({
+        itemKey: `red-hist-${h.operationId}`,
+        lotId: null,
+        operationId: h.operationId,
+        reference: h.reference,
+        concept: h.concept,
+        counterpartyUsername: h.counterpartyUsername,
+        status: 'historical_unlinked',
+        isActive: false,
+        isOverdue: false,
+        originalAmount: h.amount,
+        addedFeeAmount: '0.0',
+        hasExtension: false,
+        remainingAmount: null,
+        remainingUnits: null,
+        dueAt: null,
+        dueAtEpochSec: null,
+        settledAt: h.settledAt,
+        txHash: h.txHash
+      });
+    }
+
+    activeLots.sort((a, b) => {
+      if (a.dueAtEpochSec !== b.dueAtEpochSec) return a.dueAtEpochSec - b.dueAtEpochSec;
+      return Number(BigInt(a.id) - BigInt(b.id));
+    });
+    sortRedUnifiedItems(unifiedItems);
+
+    const activeItemsCount = unifiedItems.filter((i) => i.isActive).length;
+    const filteredItems = filter === 'active'
+      ? unifiedItems.filter((i) => i.isActive)
+      : unifiedItems;
+    const pagedItems = filteredItems.slice(offset, offset + limit);
+    const hasMore = offset + limit < filteredItems.length;
+
+    return {
+      hasWallet: true,
+      wallet,
+      chainId: String(config.chainId),
+      blockNumber: block.number,
+      blockHash: block.hash,
+      blockTimestamp: block.timestamp,
+      projectionVersion,
+      totalRed: formatUnits(outstandingUnits, 6),
+      maturedRed: formatUnits(maturedUnits, 6),
+      activeRed: formatUnits(activeNotMaturedUnits, 6),
+      reconciledExact,
+      unenumeratedRed: formatUnits(unenumeratedUnits, 6),
+      activeCount: activeItemsCount,
+      totalItemsCount: unifiedItems.length,
+      filter,
+      items: pagedItems,
+      lots: activeLots.slice(offset, offset + limit),
+      pagination: {
+        offset,
+        limit,
+        total: filteredItems.length,
+        hasMore,
+        nextOffset: hasMore ? offset + limit : null
+      },
+      historyStatus,
+      historyError,
+      history
+    };
+  });
+
+  return value;
 }
 
 /**
- * Obtiene el desglose completo de BLUE (disponible + parking + plazo estricto) e historial auditable.
+ * Obtiene el detalle unificado de BLUE (disponible + parking + plazo estricto + historial).
  */
 async function getBluePositionsForUser(pool, user, deps = {}) {
-  const { offset, limit, atBlock } = normalizePagination(deps.pagination);
+  const { offset, limit, atBlock, filter } = normalizePagination(deps.pagination);
   const { userId, wallet } = await resolveAuthenticatedWallet(pool, user);
   if (!wallet) {
     return {
@@ -496,6 +874,7 @@ async function getBluePositionsForUser(pool, user, deps = {}) {
       wallet: null,
       blockNumber: null,
       blockHash: null,
+      projectionVersion: 1,
       totalBlue: null,
       availableBlue: null,
       lockedBlue: null,
@@ -503,6 +882,10 @@ async function getBluePositionsForUser(pool, user, deps = {}) {
       strictLockedBlue: null,
       reconciledExact: false,
       unenumeratedParkingBlue: '0.0',
+      activeCount: 0,
+      totalItemsCount: 0,
+      filter,
+      items: [],
       parkingLots: [],
       pagination: { offset, limit, total: 0, hasMore: false, nextOffset: null },
       historyStatus: 'ok',
@@ -513,138 +896,498 @@ async function getBluePositionsForUser(pool, user, deps = {}) {
 
   const config = deps.config || v6ChainBridge.activeV6Config();
   const provider = deps.provider || chainDeployment.provider();
+  const cache = deps.cache || defaultCache;
+  const logger = deps.logger || console;
   if (!config) {
     throw createHttpError(503, 'El detalle de saldos BLUE solo está disponible en la suite V6.');
   }
 
   const { block, runner } = await createCanonicalBlockRunner(provider, config, atBlock);
-  const c = config.contracts;
-  const blueContract = new Contract(c.BlueTokenV6, BLUE_TOKEN_V6_ABI, runner);
-
-  const [totalBal, availableBal, lockedBal, strictBal, lotsCount, headIdx] = await Promise.all([
-    blueContract.balanceOf(wallet),
-    blueContract.availableBalanceOf(wallet),
-    blueContract.lockedBalanceOf(wallet),
-    c.SaleTermsV61 ? blueContract.strictLockedBalanceOf(wallet) : 0n,
-    blueContract.parkingLotsCount(wallet),
-    blueContract.parkingHead(wallet)
-  ]);
-
-  const totalUnits = BigInt(totalBal);
-  const availableUnits = BigInt(availableBal);
-  const lockedUnits = BigInt(lockedBal);
-  const strictUnits = BigInt(strictBal);
-
-  // Invariante contable individual
-  if (strictUnits > lockedUnits || lockedUnits > totalUnits || availableUnits + lockedUnits !== totalUnits) {
-    throw createHttpError(503, 'No se pudo conciliar tu saldo BLUE en la cadena. Intenta nuevamente.');
-  }
-
-  const ordinaryParkingUnits = lockedUnits - strictUnits;
-  const parkingLots = [];
-  let sumParkingLockedUnits = 0n;
-
-  const head = BigInt(headIdx);
-  const count = BigInt(lotsCount);
-  if (count > head && totalUnits > 0n) {
-    const scanEnd = count - head > BigInt(MAX_SCAN_BLUE_PARKING_LOTS)
-      ? head + BigInt(MAX_SCAN_BLUE_PARKING_LOTS)
-      : count;
-
-    const indices = [];
-    for (let idx = head; idx < scanEnd; idx += 1n) {
-      indices.push(idx);
-    }
-
-    for (let i = 0; i < indices.length; i += CHUNK_SIZE) {
-      const slice = indices.slice(i, i + CHUNK_SIZE);
-      const results = await Promise.all(
-        slice.map(async (index) => {
-          const lot = await blueContract.parkingLots(wallet, index);
-          return { index, lot };
-        })
-      );
-      for (const { index, lot } of results) {
-        const remainingUnits = BigInt(lot.remaining);
-        if (remainingUnits <= 0n) continue;
-        const releaseAtSec = Number(lot.releaseAt);
-        const isReleased = releaseAtSec <= block.timestamp;
-        if (!isReleased) {
-          sumParkingLockedUnits += remainingUnits;
-        }
-        parkingLots.push({
-          index: index.toString(),
-          amount: formatUnits(remainingUnits, 6),
-          amountUnits: remainingUnits.toString(),
-          releaseAt: new Date(releaseAtSec * 1000).toISOString(),
-          releaseAtEpochSec: releaseAtSec,
-          isReleased,
-          status: isReleased ? 'available' : 'parking'
-        });
-      }
-    }
-  }
-
-  await verifyBlockStillCanonical(provider, block);
-
-  // Ordenar lotes en espera por fecha de liberación más próxima primero.
-  parkingLots.sort((a, b) => {
-    if (a.releaseAtEpochSec !== b.releaseAtEpochSec) return a.releaseAtEpochSec - b.releaseAtEpochSec;
-    return Number(BigInt(a.index) - BigInt(b.index));
+  const initialCursor = await projection.readSyncCursor(pool, {
+    chainId: config.chainId,
+    fingerprint: config.fingerprint || '',
+    wallet,
+    asset: 'BLUE'
   });
 
-  const activeParkingLots = parkingLots.filter((lot) => !lot.isReleased);
-  const unenumeratedParkingUnits = ordinaryParkingUnits >= sumParkingLockedUnits
-    ? ordinaryParkingUnits - sumParkingLockedUnits
-    : 0n;
-  const reconciledExact =
-    availableUnits + lockedUnits === totalUnits &&
-    sumParkingLockedUnits === ordinaryParkingUnits;
-  const pagedParkingLots = activeParkingLots.slice(offset, offset + limit);
-  const hasMore = offset + limit < activeParkingLots.length;
-
-  let history = [];
-  let historyStatus = 'ok';
-  let historyError = null;
-  try {
-    history = await fetchAuditablePaymentHistory(pool, { userId, config, role: 'payee' });
-  } catch (err) {
-    historyStatus = 'unavailable';
-    historyError = 'No pudimos cargar tu historial reciente. Tus saldos en cadena siguen verificados.';
-    console.error('[walletPositionsService] error al leer historial BLUE:', err.message);
-  }
-
-  return {
-    hasWallet: true,
+  const cacheKey = buildCacheKey({
+    userId,
+    chainId: config.chainId,
+    fingerprint: config.fingerprint || '',
     wallet,
-    chainId: String(config.chainId),
-    blockNumber: block.number,
+    asset: 'BLUE',
     blockHash: block.hash,
-    blockTimestamp: block.timestamp,
-    totalBlue: formatUnits(totalUnits, 6),
-    availableBlue: formatUnits(availableUnits, 6),
-    lockedBlue: formatUnits(lockedUnits, 6),
-    ordinaryParkingBlue: formatUnits(ordinaryParkingUnits, 6),
-    strictLockedBlue: formatUnits(strictUnits, 6),
-    reconciledExact,
-    unenumeratedParkingBlue: formatUnits(unenumeratedParkingUnits, 6),
-    parkingLots: pagedParkingLots,
-    pagination: {
-      offset,
-      limit,
-      total: activeParkingLots.length,
-      hasMore,
-      nextOffset: hasMore ? offset + limit : null
-    },
-    historyStatus,
-    historyError,
-    history
-  };
+    projectionVersion: initialCursor.projectionVersion,
+    filter,
+    offset,
+    limit
+  });
+
+  const { value } = await cache.runSingleFlight(cacheKey, async () => {
+    const c = config.contracts;
+    const blueContract = new Contract(c.BlueTokenV6, BLUE_TOKEN_V6_ABI, runner);
+
+    const [totalBal, availableBal, lockedBal, strictBal, lotsCount, headIdx] = await Promise.all([
+      blueContract.balanceOf(wallet),
+      blueContract.availableBalanceOf(wallet),
+      blueContract.lockedBalanceOf(wallet),
+      c.SaleTermsV61 ? blueContract.strictLockedBalanceOf(wallet) : 0n,
+      blueContract.parkingLotsCount(wallet),
+      blueContract.parkingHead(wallet)
+    ]);
+
+    const totalUnits = BigInt(totalBal);
+    const availableUnits = BigInt(availableBal);
+    const lockedUnits = BigInt(lockedBal);
+    const strictUnits = BigInt(strictBal);
+
+    if (strictUnits > lockedUnits || lockedUnits > totalUnits || availableUnits + lockedUnits !== totalUnits) {
+      throw createHttpError(503, 'No se pudo conciliar tu saldo BLUE en la cadena. Intenta nuevamente.');
+    }
+
+    const ordinaryParkingUnits = lockedUnits - strictUnits;
+    const parkingLots = [];
+    const parkingByIndex = new Map();
+    let sumParkingLockedUnits = 0n;
+
+    const head = BigInt(headIdx);
+    const count = BigInt(lotsCount);
+    if (count > head && totalUnits > 0n) {
+      const scanEnd = count - head > BigInt(MAX_SCAN_BLUE_PARKING_LOTS)
+        ? head + BigInt(MAX_SCAN_BLUE_PARKING_LOTS)
+        : count;
+
+      const indices = [];
+      for (let idx = head; idx < scanEnd; idx += 1n) {
+        indices.push(idx);
+      }
+
+      for (let i = 0; i < indices.length; i += CHUNK_SIZE) {
+        const slice = indices.slice(i, i + CHUNK_SIZE);
+        const results = await Promise.all(
+          slice.map(async (index) => {
+            const lot = await blueContract.parkingLots(wallet, index);
+            return { index, lot };
+          })
+        );
+        for (const { index, lot } of results) {
+          const remainingUnits = BigInt(lot.remaining);
+          const releaseAtSec = Number(lot.releaseAt);
+          const isReleased = releaseAtSec > 0 && releaseAtSec <= block.timestamp;
+          parkingByIndex.set(index.toString(), { remainingUnits, releaseAtSec, isReleased });
+          if (remainingUnits <= 0n) continue;
+          if (!isReleased) {
+            sumParkingLockedUnits += remainingUnits;
+          }
+          parkingLots.push({
+            index: index.toString(),
+            amount: formatUnits(remainingUnits, 6),
+            amountUnits: remainingUnits.toString(),
+            releaseAt: new Date(releaseAtSec * 1000).toISOString(),
+            releaseAtEpochSec: releaseAtSec,
+            isReleased,
+            status: isReleased ? 'available' : 'parking'
+          });
+        }
+      }
+    }
+
+    await verifyBlockStillCanonical(provider, block);
+
+    // 1. Historial SQL auditable de cobros BLUE
+    let history = [];
+    let historyStatus = 'ok';
+    let historyError = null;
+    try {
+      history = await fetchAuditablePaymentHistory(pool, { userId, config, role: 'payee' });
+    } catch (err) {
+      historyStatus = 'unavailable';
+      historyError = 'No pudimos cargar tu historial reciente. Tus saldos en cadena siguen verificados.';
+      if (logger && typeof logger.error === 'function') {
+        logger.error('[walletPositionsService] error al leer historial BLUE:', err.message);
+      }
+    }
+
+    // 2. Proyección SQL de ParkingCreated / TermCredited + reconciliación anti-reorg
+    let projState = await projection.loadProjectedLinks(pool, {
+      chainId: config.chainId,
+      fingerprint: config.fingerprint || '',
+      wallet,
+      assetTypes: ['BLUE_PARKING', 'BLUE_TERM']
+    });
+    let projectedRows = projState.rows;
+    let projectionVersion = initialCursor.projectionVersion;
+
+    if (projState.available && projectedRows.length > 0) {
+      const reorged = await projection.reconcileRecentProjectionBlocks(pool, provider, {
+        chainId: config.chainId,
+        fingerprint: config.fingerprint || '',
+        wallet,
+        asset: 'BLUE',
+        links: projectedRows,
+        headBlockNumber: block.number
+      });
+      if (reorged) {
+        projState = await projection.loadProjectedLinks(pool, {
+          chainId: config.chainId,
+          fingerprint: config.fingerprint || '',
+          wallet,
+          assetTypes: ['BLUE_PARKING', 'BLUE_TERM']
+        });
+        projectedRows = projState.rows;
+      }
+    }
+
+    const linkedTxSet = new Set(projectedRows.map((r) => String(r.tx_hash || '').toLowerCase()));
+    const unlinkedHistoryOps = history.filter((h) => h.txHash && !linkedTxSet.has(String(h.txHash).toLowerCase()));
+    let transientEvents = [];
+
+    if (unlinkedHistoryOps.length > 0) {
+      const indexed = await projection.indexReceiptsForOperations(pool, provider, {
+        config,
+        wallet,
+        asset: 'BLUE',
+        operations: unlinkedHistoryOps
+      });
+      transientEvents.push(...indexed.events);
+      if (projState.available && indexed.events.length > 0) {
+        projState = await projection.loadProjectedLinks(pool, {
+          chainId: config.chainId,
+          fingerprint: config.fingerprint || '',
+          wallet,
+          assetTypes: ['BLUE_PARKING', 'BLUE_TERM']
+        });
+        projectedRows = projState.rows;
+      }
+    }
+
+    const parkingLinksByIndex = new Map();
+    const termLinks = [];
+    const registerBlueLink = (row) => {
+      const assetType = row.asset_type ?? row.assetType;
+      const normalized = {
+        assetType,
+        lotId: row.lot_id ?? row.lotId ?? null,
+        operationId: row.operation_id ?? row.operationId ?? null,
+        txHash: String(row.tx_hash ?? row.txHash ?? '').toLowerCase(),
+        logIndex: Number(row.log_index ?? row.logIndex ?? 0),
+        blockNumber: Number(row.block_number ?? row.blockNumber ?? 0),
+        originalUnits: BigInt(row.original_units ?? row.originalUnits ?? '0'),
+        releaseAtSec: Number(row.due_or_release_at ?? row.dueOrReleaseAt ?? 0),
+        parkingAtSec: row.parking_at ?? row.parkingAt ?? null
+      };
+      if (assetType === 'BLUE_PARKING' && normalized.lotId != null) {
+        parkingLinksByIndex.set(String(normalized.lotId), normalized);
+      } else if (assetType === 'BLUE_TERM') {
+        termLinks.push(normalized);
+      }
+    };
+    for (const r of projectedRows) registerBlueLink(r);
+    if (!projState.available) {
+      for (const r of transientEvents) registerBlueLink(r);
+    }
+
+    // 3. Construir lista unificada `items`
+    const historyByOpId = new Map();
+    const historyByTxHash = new Map();
+    for (const h of history) {
+      if (h.operationId) historyByOpId.set(String(h.operationId), h);
+      if (h.txHash) historyByTxHash.set(String(h.txHash).toLowerCase(), h);
+    }
+
+    const unifiedItems = [];
+    const matchedHistoryKeys = new Set();
+    const handledParkingIndices = new Set();
+
+    // 3a. Verificar explícitamente índices de parking vinculados que hayan quedado fuera de los primeros 200 escaneados
+    //     (CODEX-390 #2: nunca convertir ausencia de lectura en remaining = 0 ni Usado falso).
+    const missingParkingIndices = [];
+    for (const [idxStr, link] of parkingLinksByIndex.entries()) {
+      const idxBig = BigInt(idxStr);
+      const alreadyReleased = link.releaseAtSec > 0 && link.releaseAtSec <= block.timestamp;
+      if (!parkingByIndex.has(idxStr) && !alreadyReleased && idxBig >= head && idxBig < count) {
+        missingParkingIndices.push(idxStr);
+      }
+    }
+    const extraToRead = missingParkingIndices.slice(0, MAX_EXTRA_PARKING_LOOKUPS);
+    for (let i = 0; i < extraToRead.length; i += CHUNK_SIZE) {
+      const slice = extraToRead.slice(i, i + CHUNK_SIZE);
+      const results = await Promise.all(
+        slice.map(async (idxStr) => {
+          const lot = await blueContract.parkingLots(wallet, BigInt(idxStr));
+          return { idxStr, lot };
+        })
+      );
+      for (const { idxStr, lot } of results) {
+        const remainingUnits = BigInt(lot.remaining);
+        const releaseAtSec = Number(lot.releaseAt);
+        const isReleased = releaseAtSec > 0 && releaseAtSec <= block.timestamp;
+        parkingByIndex.set(idxStr, { remainingUnits, releaseAtSec, isReleased });
+        if (remainingUnits > 0n && !isReleased) {
+          sumParkingLockedUnits += remainingUnits;
+        }
+      }
+    }
+
+    let hasUnverifiedBlueItem = false;
+
+    // 3b. Lotes de parking vinculados en proyección
+    for (const [idxStr, link] of parkingLinksByIndex.entries()) {
+      handledParkingIndices.add(idxStr);
+      const op =
+        (link.operationId ? historyByOpId.get(String(link.operationId)) : null) ||
+        (link.txHash ? historyByTxHash.get(link.txHash) : null) ||
+        null;
+      if (op) matchedHistoryKeys.add(op.operationId || op.txHash);
+
+      const idxBig = BigInt(idxStr);
+      const onChain = parkingByIndex.get(idxStr) || null;
+      const releaseAtSec = onChain?.releaseAtSec || link.releaseAtSec || 0;
+      const isReleased = releaseAtSec > 0 && releaseAtSec <= block.timestamp;
+
+      // Si el índice está dentro de [head, count) pero no pudo leerse on-chain por límite de escaneo,
+      // marcarlo explícitamente como `pending_verification` (NUNCA 0 ni Usado falso).
+      const unreadWithinActiveRange = !onChain && !isReleased && idxBig >= head && idxBig < count;
+      const remainingUnits = onChain ? onChain.remainingUnits : 0n;
+
+      let status;
+      let isActive = false;
+      let exposedRemainingAmount = '0.0';
+      let exposedRemainingUnits = '0';
+
+      if (unreadWithinActiveRange) {
+        status = 'pending_verification';
+        isActive = false;
+        exposedRemainingAmount = null;
+        exposedRemainingUnits = null;
+        hasUnverifiedBlueItem = true;
+      } else if (isReleased) {
+        status = 'released';
+      } else if (remainingUnits === 0n) {
+        // Consumo atribuible probado: releaseAt está en el futuro y el índice ya fue consumido (idx < head o remaining === 0).
+        status = 'used';
+      } else if (link.originalUnits > 0n && remainingUnits < link.originalUnits) {
+        status = 'partial';
+        isActive = true;
+        exposedRemainingAmount = formatUnits(remainingUnits, 6);
+        exposedRemainingUnits = remainingUnits.toString();
+      } else {
+        status = 'parking';
+        isActive = true;
+        exposedRemainingAmount = formatUnits(remainingUnits, 6);
+        exposedRemainingUnits = remainingUnits.toString();
+      }
+
+      unifiedItems.push({
+        itemKey: `blue-parking-${idxStr}-${link.logIndex}`,
+        assetType: 'BLUE_PARKING',
+        lotIndex: idxStr,
+        operationId: op?.operationId || link.operationId || null,
+        reference: op?.reference || (link.txHash ? link.txHash.slice(2, 10) : null),
+        concept: op?.concept || `Cobro en espera #${Number(idxStr) + 1}`,
+        counterpartyUsername: op?.counterpartyUsername || null,
+        status,
+        isActive,
+        originalAmount: formatUnits(link.originalUnits > 0n ? link.originalUnits : remainingUnits, 6),
+        remainingAmount: exposedRemainingAmount,
+        remainingUnits: exposedRemainingUnits,
+        releaseAt: releaseAtSec > 0 ? new Date(releaseAtSec * 1000).toISOString() : null,
+        releaseAtEpochSec: releaseAtSec || null,
+        settledAt: op?.settledAt || null,
+        txHash: op?.txHash || link.txHash || null
+      });
+    }
+
+    // 3c. Lotes de parking activos on-chain sin vínculo SQL (conciliación 1:1 transparente)
+    for (const lot of parkingLots) {
+      if (lot.isReleased || handledParkingIndices.has(lot.index)) continue;
+      unifiedItems.push({
+        itemKey: `blue-parking-unlinked-${lot.index}`,
+        assetType: 'BLUE_PARKING',
+        lotIndex: lot.index,
+        operationId: null,
+        reference: null,
+        concept: `BLUE en espera #${Number(lot.index) + 1}`,
+        counterpartyUsername: null,
+        status: 'parking',
+        isActive: true,
+        originalAmount: lot.amount,
+        remainingAmount: lot.amount,
+        remainingUnits: lot.amountUnits,
+        releaseAt: lot.releaseAt,
+        releaseAtEpochSec: lot.releaseAtEpochSec,
+        settledAt: null,
+        txHash: null
+      });
+    }
+
+    // 3d. Ventas a plazo (TermCredited) — 3 etapas reales (strict < parkingAt, espera ordinaria [parkingAt, releaseAt),
+    //     liberado >= releaseAt). Nunca inventa parkingIndex (lotIndex: null) ni sobre-atribuye consumo parcial (CODEX-390 #3).
+    const strictStageLinks = termLinks.filter((link) => {
+      const pAt = link.parkingAtSec != null ? Number(link.parkingAtSec) : null;
+      const rAt = Number(link.releaseAtSec || 0);
+      if (pAt !== null && pAt > 0) return block.timestamp < pAt;
+      return rAt > block.timestamp;
+    });
+    const sumStrictTermOriginals = strictStageLinks.reduce((acc, l) => acc + l.originalUnits, 0n);
+    const strictTermsExactMatch = strictUnits > 0n && sumStrictTermOriginals === strictUnits;
+
+    for (const link of termLinks) {
+      const op =
+        (link.operationId ? historyByOpId.get(String(link.operationId)) : null) ||
+        (link.txHash ? historyByTxHash.get(link.txHash) : null) ||
+        null;
+      if (op) matchedHistoryKeys.add(op.operationId || op.txHash);
+
+      const pAt = link.parkingAtSec != null ? Number(link.parkingAtSec) : null;
+      const rAt = Number(link.releaseAtSec || 0);
+      const isReleased = rAt > 0 && rAt <= block.timestamp;
+      const isInStrictStage = pAt !== null && pAt > 0 ? block.timestamp < pAt : !isReleased;
+      const isInTermParkingStage = !isReleased && !isInStrictStage;
+
+      let status;
+      let isActive = false;
+      let remainingAmount = '0.0';
+      let remainingUnits = '0';
+
+      if (isReleased) {
+        status = 'released';
+      } else if (isInTermParkingStage) {
+        // Ya pasó parkingAt pero aún NO llega releaseAt: sigue en espera ordinaria (NO liberado).
+        // Sin saldo individual por término en el contrato, no sobre-atribuir importe individual ni emitir sello falso.
+        status = 'term_parking';
+        isActive = ordinaryParkingUnits > 0n;
+        remainingAmount = null;
+        remainingUnits = null;
+        if (ordinaryParkingUnits > 0n) hasUnverifiedBlueItem = true;
+      } else if (strictUnits === 0n) {
+        status = 'used';
+      } else if (strictTermsExactMatch) {
+        status = 'term_locked';
+        isActive = true;
+        remainingAmount = formatUnits(link.originalUnits, 6);
+        remainingUnits = link.originalUnits.toString();
+      } else {
+        // Consumo parcial o múltiples plazos cuya suma original difiere de strictUnits:
+        // NO atribuir el importe original completo a cada fila ni emitir sello de verificación.
+        status = 'term_partial';
+        isActive = true;
+        remainingAmount = null;
+        remainingUnits = null;
+        hasUnverifiedBlueItem = true;
+      }
+
+      unifiedItems.push({
+        itemKey: `blue-term-${link.txHash}-${link.logIndex}`,
+        assetType: 'BLUE_TERM',
+        lotIndex: null,
+        operationId: op?.operationId || link.operationId || null,
+        reference: op?.reference || (link.txHash ? link.txHash.slice(2, 10) : null),
+        concept: op?.concept || 'Venta a plazo',
+        counterpartyUsername: op?.counterpartyUsername || null,
+        status,
+        isActive,
+        originalAmount: formatUnits(link.originalUnits, 6),
+        remainingAmount,
+        remainingUnits,
+        parkingAt: pAt && pAt > 0 ? new Date(pAt * 1000).toISOString() : null,
+        releaseAt: rAt > 0 ? new Date(rAt * 1000).toISOString() : null,
+        releaseAtEpochSec: rAt || null,
+        settledAt: op?.settledAt || null,
+        txHash: op?.txHash || link.txHash || null
+      });
+    }
+
+    // 3d. Historial BLUE confirmado sin vínculo a lote aún
+    for (const h of history) {
+      const key = h.operationId || h.txHash;
+      if (matchedHistoryKeys.has(key)) continue;
+      unifiedItems.push({
+        itemKey: `blue-hist-${h.operationId}`,
+        assetType: 'BLUE_HISTORY',
+        lotIndex: null,
+        operationId: h.operationId,
+        reference: h.reference,
+        concept: h.concept,
+        counterpartyUsername: h.counterpartyUsername,
+        status: 'historical_unlinked',
+        isActive: false,
+        originalAmount: h.amount,
+        remainingAmount: null,
+        remainingUnits: null,
+        releaseAt: null,
+        releaseAtEpochSec: null,
+        settledAt: h.settledAt,
+        txHash: h.txHash
+      });
+    }
+
+    parkingLots.sort((a, b) => {
+      if (a.releaseAtEpochSec !== b.releaseAtEpochSec) return a.releaseAtEpochSec - b.releaseAtEpochSec;
+      return Number(BigInt(a.index) - BigInt(b.index));
+    });
+    sortBlueUnifiedItems(unifiedItems);
+
+    const activeParkingLots = parkingLots.filter((lot) => !lot.isReleased);
+    const unenumeratedParkingUnits = ordinaryParkingUnits >= sumParkingLockedUnits
+      ? ordinaryParkingUnits - sumParkingLockedUnits
+      : 0n;
+    const strictReconciled = strictUnits === 0n || strictTermsExactMatch;
+    const reconciledExact =
+      !hasUnverifiedBlueItem &&
+      strictReconciled &&
+      availableUnits + lockedUnits === totalUnits &&
+      sumParkingLockedUnits === ordinaryParkingUnits;
+
+    const activeItemsCount = unifiedItems.filter((i) => i.isActive).length;
+    const filteredItems = filter === 'active'
+      ? unifiedItems.filter((i) => i.isActive)
+      : unifiedItems;
+    const pagedItems = filteredItems.slice(offset, offset + limit);
+    const hasMore = offset + limit < filteredItems.length;
+
+    return {
+      hasWallet: true,
+      wallet,
+      chainId: String(config.chainId),
+      blockNumber: block.number,
+      blockHash: block.hash,
+      blockTimestamp: block.timestamp,
+      projectionVersion,
+      totalBlue: formatUnits(totalUnits, 6),
+      availableBlue: formatUnits(availableUnits, 6),
+      lockedBlue: formatUnits(lockedUnits, 6),
+      ordinaryParkingBlue: formatUnits(ordinaryParkingUnits, 6),
+      strictLockedBlue: formatUnits(strictUnits, 6),
+      reconciledExact,
+      unenumeratedParkingBlue: formatUnits(unenumeratedParkingUnits, 6),
+      activeCount: activeItemsCount,
+      totalItemsCount: unifiedItems.length,
+      filter,
+      items: pagedItems,
+      parkingLots: activeParkingLots.slice(offset, offset + limit),
+      pagination: {
+        offset,
+        limit,
+        total: filteredItems.length,
+        hasMore,
+        nextOffset: hasMore ? offset + limit : null
+      },
+      historyStatus,
+      historyError,
+      history
+    };
+  });
+
+  return value;
 }
 
 module.exports = {
   getRedCommitmentsForUser,
   getBluePositionsForUser,
+  createPositionsCache,
+  invalidateWalletCache: (wallet) => defaultCache.invalidateWallet(wallet),
+  clearPositionsCache: () => defaultCache.clear(),
   MAX_ACCOUNT_RED_LOTS,
   MAX_SCAN_BLUE_PARKING_LOTS
 };

@@ -1,11 +1,16 @@
 /**
  * ============================================================================
- * [WINTONCOIN] - DETALLE DE COMPROMISOS RED (WalletRedDetail.jsx)
+ * [WINTONCOIN] - DETALLE UNIFICADO DE COMPROMISOS RED (WalletRedDetail.jsx)
  * ============================================================================
- * Muestra todos los compromisos RED activos del usuario leídos on-chain
- * (CommitmentLedger V6), ordenados por vencimiento más próximo, con fecha
- * exacta, cuenta regresiva en vivo, conciliación 1:1 verificada e historial
- * auditable de operaciones liquidadas.
+ * Vista única unificada (estándar MercadoPago / NuBank / CODEX-389):
+ *  - Tarjeta superior roja con Compromiso RED actual = En plazo + Vencido.
+ *  - Una sola lista de movimientos con filtros `Todos` (por defecto, vencidos
+ *    y pendientes primero) y `Pendientes`.
+ *  - Estados claros: `Vencido`, `Pendiente`, `Resta XX.XXXX`, `Cumplido` y
+ *    `Confirmado` (nunca infiere `Cumplido` por ausencia).
+ *  - Sin repetir la palabra `RED` en cada monto de la lista y sin íconos `⏳`.
+ *  - Títulos largos truncados con `...` hacia la mitad de la tarjeta para que
+ *    el monto nunca salte de línea, con título completo accesible al expandir.
  * ============================================================================
  */
 
@@ -59,9 +64,52 @@ function formatDateTime(iso) {
   });
 }
 
+function getRedStatusMeta(item) {
+  if (item.status === 'overdue') {
+    return {
+      badgeClass: styles.statusOverdue,
+      badgeContent: <>Vencido · Resta {fmt(item.remainingAmount)}</>,
+      amountValue: item.remainingAmount,
+      amountMuted: false
+    };
+  }
+  if (item.status === 'partial') {
+    return {
+      badgeClass: styles.statusPartial,
+      badgeContent: <>Resta {fmt(item.remainingAmount)}</>,
+      amountValue: item.originalAmount,
+      amountMuted: true
+    };
+  }
+  if (item.status === 'pending') {
+    return {
+      badgeClass: styles.statusPending,
+      badgeContent: 'Pendiente',
+      amountValue: item.remainingAmount,
+      amountMuted: false
+    };
+  }
+  if (item.status === 'fulfilled') {
+    return {
+      badgeClass: styles.statusFulfilled,
+      badgeContent: 'Cumplido',
+      amountValue: item.originalAmount,
+      amountMuted: true
+    };
+  }
+  return {
+    badgeClass: styles.statusNeutral,
+    badgeContent: 'Confirmado',
+    amountValue: item.originalAmount,
+    amountMuted: true
+  };
+}
+
 function WalletRedDetail() {
   const [data, setData] = useState(null);
-  const [extraLots, setExtraLots] = useState([]);
+  const [extraItems, setExtraItems] = useState([]);
+  const [filter, setFilter] = useState('all');
+  const [expandedKey, setExpandedKey] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -69,7 +117,8 @@ function WalletRedDetail() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const requestSeqRef = useRef(0);
 
-  const loadCommitments = useCallback(async ({ silent = false } = {}) => {
+  const loadCommitments = useCallback(async ({ silent = false, targetFilter } = {}) => {
+    const activeFilter = targetFilter || filter;
     const token = localStorage.getItem('token');
     if (!token && !localStorage.getItem('username')) {
       const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
@@ -81,7 +130,8 @@ function WalletRedDetail() {
     setLoadMoreError(null);
     setLoadingMore(false);
     try {
-      const res = await fetch(`${getApiUrl()}/api/me/operations/red-commitments`, {
+      const params = new URLSearchParams({ filter: activeFilter });
+      const res = await fetch(`${getApiUrl()}/api/me/operations/red-commitments?${params.toString()}`, {
         credentials: 'include',
         cache: 'no-store',
         headers: token ? { Authorization: `Bearer ${token}` } : {}
@@ -90,7 +140,7 @@ function WalletRedDetail() {
       if (res.status === 401) {
         setError('Tu sesión venció. Inicia sesión nuevamente para ver tus compromisos RED.');
         setData(null);
-        setExtraLots([]);
+        setExtraItems([]);
         return;
       }
       const json = await res.json().catch(() => null);
@@ -101,7 +151,7 @@ function WalletRedDetail() {
         return;
       }
       setData(json);
-      setExtraLots([]);
+      setExtraItems([]);
       setError(null);
     } catch {
       if (seq !== requestSeqRef.current) return;
@@ -109,9 +159,15 @@ function WalletRedDetail() {
     } finally {
       if (!silent && seq === requestSeqRef.current) setLoading(false);
     }
-  }, []);
+  }, [filter]);
 
-  const loadMoreLots = useCallback(async () => {
+  const handleFilterChange = (nextFilter) => {
+    if (nextFilter === filter) return;
+    setExpandedKey(null);
+    setFilter(nextFilter);
+  };
+
+  const loadMoreItems = useCallback(async () => {
     const nextOffset = data?.pagination?.nextOffset;
     if (nextOffset == null || loadingMore) return;
     const token = localStorage.getItem('token');
@@ -123,7 +179,8 @@ function WalletRedDetail() {
     try {
       const params = new URLSearchParams({
         offset: String(nextOffset),
-        limit: String(limit)
+        limit: String(limit),
+        filter
       });
       if (baseBlock != null) params.set('atBlock', String(baseBlock));
       const res = await fetch(`${getApiUrl()}/api/me/operations/red-commitments?${params.toString()}`, {
@@ -133,48 +190,50 @@ function WalletRedDetail() {
       });
       if (seq !== requestSeqRef.current) return;
       if (res.status === 401) {
-        setLoadMoreError('Tu sesión venció. Inicia sesión nuevamente para cargar más compromisos.');
+        setLoadMoreError('Tu sesión venció. Inicia sesión nuevamente para cargar más movimientos.');
         return;
       }
       const json = await res.json().catch(() => null);
       if (seq !== requestSeqRef.current) return;
-      if (!res.ok || !json?.success || !Array.isArray(json.lots)) {
-        setLoadMoreError(json?.message || 'No pudimos cargar más compromisos en este momento.');
+      if (!res.ok || !json?.success || !Array.isArray(json.items)) {
+        setLoadMoreError(json?.message || 'No pudimos cargar más movimientos en este momento.');
         return;
       }
-      // Verificar identidad completa de la instantánea (blockHash, altura, cuenta, totales y conciliación).
+      // Verificar identidad completa de la instantánea (blockHash, altura, cuenta, proyección, filtro y totales).
       const snapshotMatches =
         Boolean(data?.blockHash && json.blockHash && json.blockHash === data.blockHash) &&
         json.blockNumber === data?.blockNumber &&
         json.wallet === data?.wallet &&
+        Number(json.projectionVersion ?? 1) === Number(data?.projectionVersion ?? 1) &&
+        (json.filter || 'all') === (data?.filter || 'all') &&
         Boolean(json.reconciledExact) === Boolean(data?.reconciledExact) &&
         json.totalRed === data?.totalRed &&
         json.maturedRed === data?.maturedRed &&
         json.unenumeratedRed === data?.unenumeratedRed;
       if (!snapshotMatches) {
-        setExtraLots([]);
+        setExtraItems([]);
         setData((prev) => (prev ? { ...prev, reconciledExact: false } : null));
         setLoadingMore(false);
-        void loadCommitments({ silent: true });
+        void loadCommitments({ silent: true, targetFilter: filter });
         return;
       }
-      setExtraLots((prev) => {
-        const seen = new Set([...(data?.lots || []), ...prev].map((l) => l.id));
-        return [...prev, ...json.lots.filter((l) => !seen.has(l.id))];
+      setExtraItems((prev) => {
+        const seen = new Set([...(data?.items || []), ...prev].map((i) => i.itemKey));
+        return [...prev, ...json.items.filter((i) => !seen.has(i.itemKey))];
       });
       setData((prev) => (prev ? { ...prev, pagination: json.pagination } : prev));
     } catch {
       if (seq !== requestSeqRef.current) return;
-      setLoadMoreError('Sin conexión para cargar más compromisos. Intenta nuevamente.');
+      setLoadMoreError('Sin conexión para cargar más movimientos. Intenta nuevamente.');
     } finally {
       if (seq === requestSeqRef.current) setLoadingMore(false);
     }
-  }, [data, loadingMore, loadCommitments]);
+  }, [data, filter, loadingMore, loadCommitments]);
 
   useEffect(() => {
-    void loadCommitments();
+    void loadCommitments({ targetFilter: filter });
     const onRefresh = () => {
-      if (document.visibilityState === 'visible') void loadCommitments({ silent: true });
+      if (document.visibilityState === 'visible') void loadCommitments({ silent: true, targetFilter: filter });
     };
     window.addEventListener('focus', onRefresh);
     document.addEventListener('visibilitychange', onRefresh);
@@ -186,13 +245,13 @@ function WalletRedDetail() {
       window.removeEventListener('winton:outgoing-payment-settled', onRefresh);
       window.removeEventListener('winton:incoming-payment-confirmed', onRefresh);
     };
-  }, [loadCommitments]);
+  }, [loadCommitments, filter]);
 
-  // Reloj en vivo para la cuenta regresiva (1s si hay vencimientos < 1h, si no 30s).
   useEffect(() => {
     const hasUrgent = Boolean(
-      data?.lots?.some((lot) => {
-        const ms = Date.parse(lot.dueAt);
+      data?.items?.some((item) => {
+        if (!item.isActive || !item.dueAt) return false;
+        const ms = Date.parse(item.dueAt);
         return Number.isFinite(ms) && Math.abs(ms - Date.now()) < 3600 * 1000;
       })
     );
@@ -201,11 +260,11 @@ function WalletRedDetail() {
       if (document.visibilityState === 'visible') setNowMs(Date.now());
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [data?.lots]);
+  }, [data?.items]);
 
-  const lots = [...(data?.lots || []), ...extraLots];
-  const history = data?.history || [];
-  const totalLotsCount = data?.pagination?.total ?? lots.length;
+  const items = [...(data?.items || []), ...extraItems];
+  const activeCount = data?.activeCount ?? items.filter((i) => i.isActive).length;
+  const totalItemsCount = data?.totalItemsCount ?? items.length;
 
   return (
     <div className={styles.walletContainer}>
@@ -217,7 +276,7 @@ function WalletRedDetail() {
           <span className={styles.navTitle}>Mis compromisos RED</span>
         </nav>
 
-        {/* HERO CARD ROJA/RUBÍ: COMPROMISO RED TOTAL */}
+        {/* HERO CARD ROJA/RUBÍ: COMPROMISO RED ACTUAL */}
         <section className={`${styles.heroCard} ${styles.heroCardRed}`} aria-label="Resumen de compromiso RED">
           <div className={styles.heroHeader}>
             <span className={styles.heroLabel} style={{ color: '#fecaca' }}>Compromiso RED actual</span>
@@ -258,7 +317,7 @@ function WalletRedDetail() {
             <button
               type="button"
               className={styles.btnSecondary}
-              onClick={() => void loadCommitments()}
+              onClick={() => void loadCommitments({ targetFilter: filter })}
               style={{ minHeight: '44px' }}
             >
               Reintentar
@@ -268,7 +327,7 @@ function WalletRedDetail() {
 
         {loading && !data && !error && (
           <div className={styles.emptyStateCard} role="status">
-            Consultando tus compromisos RED verificados en la cadena…
+            Consultando tus movimientos y compromisos…
           </div>
         )}
 
@@ -279,176 +338,225 @@ function WalletRedDetail() {
         )}
 
         {data?.hasWallet && (
-          <>
-            {/* LISTA DE COMPROMISOS RED ACTIVOS ORDENADOS POR VENCIMIENTO */}
-            <section className={styles.creditCard} aria-label="Compromisos RED activos por vencimiento">
-              <div className={styles.sectionTitle} style={{ flexWrap: 'wrap', gap: '4px 8px' }}>
-                <span>Compromisos activos ({totalLotsCount})</span>
-                <span style={{ fontSize: '0.76rem', color: '#94a3b8', fontWeight: 500 }}>
-                  Ordenados por próximo vencimiento
-                </span>
-              </div>
+          <section className={styles.creditCard} aria-label="Historial unificado de compromisos">
+            <div className={styles.sectionTitle} style={{ flexWrap: 'wrap', gap: '4px 8px' }}>
+              <span>Movimientos</span>
+              <span style={{ fontSize: '0.76rem', color: '#94a3b8', fontWeight: 500 }}>
+                Vencidos y pendientes primero
+              </span>
+            </div>
 
-              {!data.reconciledExact && Number(data.unenumeratedRed || 0) > 0 && (
-                <p
-                  role="status"
-                  style={{
-                    margin: '0 0 12px',
-                    padding: '10px 12px',
-                    borderRadius: '10px',
-                    background: 'rgba(245, 158, 11, 0.14)',
-                    border: '1px solid rgba(245, 158, 11, 0.35)',
-                    color: '#fde68a',
-                    fontSize: '0.82rem',
-                    lineHeight: 1.45
-                  }}
-                >
-                  Mostrando los compromisos más próximos. Quedan {fmt(data.unenumeratedRed)} RED adicionales dentro de tu total verificado.
+            <div className={styles.filterBar} role="tablist" aria-label="Filtrar compromisos">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'all'}
+                className={`${styles.filterPill} ${filter === 'all' ? styles.filterPillActiveRed : ''}`}
+                onClick={() => handleFilterChange('all')}
+              >
+                Todos ({totalItemsCount})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'active'}
+                className={`${styles.filterPill} ${filter === 'active' ? styles.filterPillActiveRed : ''}`}
+                onClick={() => handleFilterChange('active')}
+              >
+                Pendientes ({activeCount})
+              </button>
+            </div>
+
+            <p className={styles.listHelperNote}>
+              Solo los movimientos pendientes o con saldo restante suman a tu compromiso actual. Los cumplidos o anteriores son solo de consulta.
+            </p>
+
+            {!data.reconciledExact && Number(data.unenumeratedRed || 0) > 0 && (
+              <p
+                role="status"
+                style={{
+                  margin: '0 0 12px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  color: '#fde68a',
+                  fontSize: '0.82rem',
+                  lineHeight: 1.45
+                }}
+              >
+                Hay {fmt(data.unenumeratedRed)} adicionales pendientes de desglose dentro de tu compromiso actual.
+              </p>
+            )}
+
+            {data.historyStatus === 'unavailable' && (
+              <div className={styles.emptyStateCard} role="alert" style={{ marginBottom: '12px', borderColor: 'rgba(245, 158, 11, 0.4)' }}>
+                <p style={{ margin: '0 0 10px', color: '#fde68a' }}>
+                  {data.historyError || 'No pudimos cargar el historial completo. Tus compromisos vigentes siguen verificados.'}
                 </p>
-              )}
-
-              {lots.length === 0 ? (
-                <div className={styles.emptyStateCard}>
-                  No tienes compromisos RED pendientes en este momento.
-                </div>
-              ) : (
-                <div className={styles.detailList}>
-                  {lots.map((lot) => {
-                    const countdown = formatCountdown(lot.dueAt, nowMs);
-                    const isOverdue = Boolean(lot.isOverdue || countdown.overdue);
-                    return (
-                      <article
-                        key={lot.id}
-                        className={`${styles.detailCard} ${isOverdue ? styles.detailCardOverdue : ''}`}
-                      >
-                        <div className={styles.detailRowTop}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <TokenIcon token="RED" size={22} withGlow={false} />
-                            <strong style={{ fontSize: '1.1rem', color: '#f8fafc' }}>
-                              {fmt(lot.remainingAmount)} RED
-                            </strong>
-                          </div>
-                          <span
-                            className={`${styles.countdownBadge} ${isOverdue ? styles.countdownOverdue : ''}`}
-                          >
-                            {isOverdue ? '⚠️ ' : '⏳ '}
-                            {countdown.label}
-                          </span>
-                        </div>
-                        <div className={styles.detailRowBottom}>
-                          <span>Compromiso #{lot.id}</span>
-                          <span>Vence: {formatDateTime(lot.dueAt)}</span>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-              {loadMoreError && (
-                <div className={styles.emptyStateCard} role="alert" style={{ marginTop: '0.75rem', borderColor: 'rgba(248, 113, 113, 0.45)' }}>
-                  <p style={{ margin: '0 0 10px', color: '#fecaca' }}>{loadMoreError}</p>
-                  <button
-                    type="button"
-                    className={styles.btnSecondary}
-                    onClick={() => void loadMoreLots()}
-                    style={{ minHeight: '44px' }}
-                  >
-                    Reintentar carga
-                  </button>
-                </div>
-              )}
-              {data?.pagination?.hasMore && (
-                <div style={{ marginTop: '0.85rem', textAlign: 'center' }}>
-                  <button
-                    type="button"
-                    className={styles.btnSecondary}
-                    disabled={loadingMore}
-                    onClick={() => void loadMoreLots()}
-                    style={{ minHeight: '44px' }}
-                  >
-                    {loadingMore ? 'Cargando más…' : 'Ver más compromisos'}
-                  </button>
-                </div>
-              )}
-            </section>
-
-            {/* HISTORIAL AUDITABLE DE OPERACIONES CON COMPROMISO RED */}
-            <section className={styles.creditCard} aria-label="Historial auditable de compromisos RED">
-              <div className={styles.sectionTitle} style={{ flexWrap: 'wrap', gap: '4px 8px' }}>
-                <span>Historial de pagos con RED</span>
-                <span style={{ fontSize: '0.76rem', color: '#94a3b8', fontWeight: 500 }}>
-                  Registros confirmados
-                </span>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => void loadCommitments({ silent: true, targetFilter: filter })}
+                  style={{ minHeight: '44px' }}
+                >
+                  Reintentar historial
+                </button>
               </div>
+            )}
 
-              {data.historyStatus === 'unavailable' ? (
-                <div className={styles.emptyStateCard} role="alert" style={{ borderColor: 'rgba(245, 158, 11, 0.4)' }}>
-                  <p style={{ margin: '0 0 12px', color: '#fde68a' }}>
-                    {data.historyError || 'No pudimos cargar tu historial reciente. Tus compromisos en cadena siguen verificados.'}
-                  </p>
-                  <button
-                    type="button"
-                    className={styles.btnSecondary}
-                    onClick={() => void loadCommitments({ silent: true })}
-                    style={{ minHeight: '44px' }}
-                  >
-                    Reintentar historial
-                  </button>
-                </div>
-              ) : history.length === 0 ? (
-                <div className={styles.emptyStateCard}>
-                  Todavía no hay pagos confirmados recientes en tu historial.
-                </div>
-              ) : (
-                <div className={styles.detailList}>
-                  {history.map((item) => (
-                    <article key={item.operationId} className={styles.detailCard}>
-                      <div className={styles.detailRowTop}>
-                        <strong style={{ fontSize: '0.94rem', color: '#f8fafc' }}>{item.concept}</strong>
-                        {item.amount != null && (
-                          <span style={{ fontWeight: 700, color: '#fca5a5', fontSize: '0.94rem' }}>
-                            {fmt(item.amount)} RED
+            {items.length === 0 ? (
+              <div className={styles.emptyStateCard}>
+                {filter === 'active'
+                  ? 'No tienes compromisos pendientes en este momento.'
+                  : 'Todavía no tienes movimientos registrados.'}
+              </div>
+            ) : (
+              <div className={styles.detailList}>
+                {items.map((item) => {
+                  const meta = getRedStatusMeta(item);
+                  const isExpanded = expandedKey === item.itemKey;
+                  const countdown = item.isActive && item.dueAt ? formatCountdown(item.dueAt, nowMs) : null;
+                  const isOverdue = Boolean(item.isOverdue || countdown?.overdue);
+
+                  return (
+                    <article
+                      key={item.itemKey}
+                      className={`${styles.detailCard} ${isOverdue ? styles.detailCardOverdue : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className={styles.unifiedCardButton}
+                        aria-expanded={isExpanded}
+                        onClick={() => setExpandedKey(isExpanded ? null : item.itemKey)}
+                      >
+                        <div className={styles.unifiedItemRowTop}>
+                          <span className={styles.unifiedItemTitle} title={item.concept}>
+                            {item.concept}
                           </span>
-                        )}
-                      </div>
-                      <div className={styles.detailRowBottom}>
-                        <span>
-                          {item.counterpartyUsername ? `Para @${item.counterpartyUsername}` : 'Operación confirmada'}
-                          {item.reference ? (
-                            <>
-                              {' · '}
-                              <span style={{ whiteSpace: 'nowrap' }}>Ref. {item.reference}</span>
-                            </>
-                          ) : null}
-                        </span>
-                        <span>{formatDateTime(item.settledAt)}</span>
-                      </div>
-                      {/^0x[0-9a-fA-F]{64}$/.test(item.txHash || '') && (
-                        <div>
-                          <a
-                            href={`https://sepolia-optimism.etherscan.io/tx/${item.txHash}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              minHeight: '44px',
-                              color: '#7dd3fc',
-                              fontSize: '0.82rem',
-                              textDecoration: 'underline',
-                              touchAction: 'manipulation'
-                            }}
-                          >
-                            Ver comprobante ↗
-                          </a>
+                          {meta.amountValue != null && (
+                            <span
+                              className={`${styles.unifiedItemAmount} ${meta.amountMuted ? styles.unifiedItemAmountMuted : ''}`}
+                              style={!meta.amountMuted ? { color: '#fca5a5' } : undefined}
+                            >
+                              {fmt(meta.amountValue)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className={styles.unifiedBadgesRow}>
+                          <div className={styles.unifiedBadgesGroup}>
+                            <span className={`${styles.statusBadge} ${meta.badgeClass}`}>
+                              {meta.badgeContent}
+                            </span>
+                            {countdown && (
+                              <span className={`${styles.timePill} ${isOverdue ? styles.timePillOverdue : ''}`}>
+                                {countdown.label}
+                              </span>
+                            )}
+                          </div>
+                          <span style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
+                            {isExpanded ? 'Ocultar' : 'Ver más'}
+                          </span>
+                        </div>
+
+                        <div className={styles.detailRowBottom}>
+                          <span>
+                            {item.counterpartyUsername ? `Para @${item.counterpartyUsername}` : 'Compromiso'}
+                            {item.reference ? (
+                              <>
+                                {' · '}
+                                <span style={{ whiteSpace: 'nowrap' }}>Ref. {item.reference}</span>
+                              </>
+                            ) : null}
+                          </span>
+                          <span>{formatDateTime(item.settledAt || item.dueAt)}</span>
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className={styles.expandedDetailBox}>
+                          <div className={styles.expandedFullTitle}>{item.concept}</div>
+                          {item.originalAmount != null && (
+                            <div className={styles.expandedMetaRow}>
+                              <span>Monto original</span>
+                              <strong>{fmt(item.originalAmount)}</strong>
+                            </div>
+                          )}
+                          {item.hasExtension && (
+                            <div className={styles.expandedMetaRow}>
+                              <span>Recargo por prórroga</span>
+                              <strong>+{fmt(item.addedFeeAmount)}</strong>
+                            </div>
+                          )}
+                          {item.isActive && item.remainingAmount != null && (
+                            <div className={styles.expandedMetaRow}>
+                              <span>Saldo pendiente actual</span>
+                              <strong style={{ color: '#fca5a5' }}>{fmt(item.remainingAmount)}</strong>
+                            </div>
+                          )}
+                          {item.dueAt && (
+                            <div className={styles.expandedMetaRow}>
+                              <span>Fecha de vencimiento</span>
+                              <span>{formatDateTime(item.dueAt)}</span>
+                            </div>
+                          )}
+                          {/^0x[0-9a-fA-F]{64}$/.test(item.txHash || '') && (
+                            <div>
+                              <a
+                                href={`https://sepolia-optimism.etherscan.io/tx/${item.txHash}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  minHeight: '44px',
+                                  color: '#7dd3fc',
+                                  fontSize: '0.82rem',
+                                  textDecoration: 'underline',
+                                  touchAction: 'manipulation'
+                                }}
+                              >
+                                Ver comprobante ↗
+                              </a>
+                            </div>
+                          )}
                         </div>
                       )}
                     </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          </>
+                  );
+                })}
+              </div>
+            )}
+
+            {loadMoreError && (
+              <div className={styles.emptyStateCard} role="alert" style={{ marginTop: '0.75rem', borderColor: 'rgba(248, 113, 113, 0.45)' }}>
+                <p style={{ margin: '0 0 10px', color: '#fecaca' }}>{loadMoreError}</p>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => void loadMoreItems()}
+                  style={{ minHeight: '44px' }}
+                >
+                  Reintentar carga
+                </button>
+              </div>
+            )}
+
+            {data?.pagination?.hasMore && (
+              <div style={{ marginTop: '0.85rem', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  disabled={loadingMore}
+                  onClick={() => void loadMoreItems()}
+                  style={{ minHeight: '44px' }}
+                >
+                  {loadingMore ? 'Cargando más…' : 'Ver más movimientos'}
+                </button>
+              </div>
+            )}
+          </section>
         )}
       </div>
     </div>
