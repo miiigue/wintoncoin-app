@@ -79,5 +79,6 @@
 
     # Rutas SPA React: enrutar internamente a dashboard.html (preservando query string ?ref=...)
     RewriteRule ^kyc(\.html)?/?$ dashboard.html [L,QSA]
+    RewriteRule ^wallet/(red|blue)(\.html)?/?$ dashboard.html [L,QSA]
     RewriteRule ^(dashboard|wallet|exchange|register|login|forgot-password|recovery|flows|architecture|admin/flows|admin/web3|admin-web3)/?$ dashboard.html [L,QSA]
 </IfModule>

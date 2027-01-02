@@ -118,6 +118,141 @@
   pointer-events: none;
 }
 
+.heroCardRed {
+  background: linear-gradient(135deg, rgba(153, 27, 27, 0.38) 0%, rgba(15, 23, 42, 0.88) 100%);
+  border: 1px solid rgba(248, 113, 113, 0.34);
+}
+
+.heroCardRed::after {
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.24) 0%, transparent 70%);
+}
+
+.heroCardInteractive {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.heroCardInteractive:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.5);
+  border-color: rgba(125, 211, 252, 0.5);
+}
+
+.heroCardRed.heroCardInteractive:hover {
+  border-color: rgba(252, 165, 165, 0.58);
+}
+
+.heroCardInteractive:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 3px;
+}
+
+.heroDetailHint {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #bae6fd;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.heroCardRed .heroDetailHint {
+  color: #fecaca;
+}
+
+.detailList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.detailCard {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 16px;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.detailCardOverdue {
+  border-color: rgba(248, 113, 113, 0.48);
+  background: linear-gradient(135deg, rgba(127, 29, 29, 0.25) 0%, rgba(15, 23, 42, 0.84) 100%);
+}
+
+.detailRowTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.detailRowBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+}
+
+.countdownBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.countdownOverdue {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.countdownReady {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.reconcilePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+}
+
+.emptyStateCard {
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px dashed rgba(148, 163, 184, 0.28);
+  border-radius: 16px;
+  padding: 1.5rem 1.25rem;
+  text-align: center;
+  color: #cbd5e1;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
 .heroHeader {
   display: flex;
   justify-content: space-between;

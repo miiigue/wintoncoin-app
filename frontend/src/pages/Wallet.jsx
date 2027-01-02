@@ -453,10 +453,15 @@ function Wallet() {
           </div>
         )}
 
-        {/* HERO CARD: SALDO TOTAL BLUE */}
-        <div className={styles.heroCard}>
+        {/* HERO CARD: SALDO TOTAL BLUE (clickeable a detalle /wallet/blue) */}
+        <Link
+          to="/wallet/blue"
+          className={`${styles.heroCard} ${styles.heroCardInteractive}`}
+          aria-label="Saldo total BLUE. Toca para ver el detalle de tus BLUE adquiridos y en espera"
+        >
           <div className={styles.heroHeader}>
             <span className={styles.heroLabel}>Saldo total BLUE</span>
+            <span className={styles.heroDetailHint} aria-hidden="true">Ver detalle ›</span>
           </div>
           <div className={styles.mainBalance}>
             <TokenIcon
@@ -483,7 +488,7 @@ function Wallet() {
               </span>
             </div>
           </div>
-        </div>
+        </Link>
 
         <p className={styles.balanceNotice}>BLUE en espera: puedes usarlos para cubrir compromisos RED y venderlos cuando termine su plazo.</p>
         {/* ACCESOS DIRECTOS AL INTERCAMBIO */}
@@ -590,22 +595,35 @@ function Wallet() {
           <div className={styles.collateralActions}><button className={styles.btnSuccess} disabled={!isKycOk||loading||!(displayWalletUsdt>0)} onClick={()=>{setAmountInput('');setWithdrawDestination('');setModalType('transferUsdt');}}>Enviar USDT</button><Link to="/exchange.html?tab=buy" className={styles.btnSecondary}>Comprar BLUE</Link></div>
         </section>
 
-        {/* RESUMEN PRINCIPAL DE COMPROMISO RED */}
-        <div className={styles.creditCard}>
-          <div className={styles.sectionTitle} style={{ flexWrap: 'wrap', gap: '8px' }}>
-            <span>Compromiso RED</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        {/* HERO CARD: COMPROMISO RED ACTUAL (mismo diseño Hero Card en paleta roja/rubí, clickeable a /wallet/red) */}
+        <Link
+          to="/wallet/red"
+          className={`${styles.heroCard} ${styles.heroCardRed} ${styles.heroCardInteractive}`}
+          aria-label="Compromiso RED actual. Toca para ver todos tus compromisos RED y sus vencimientos"
+        >
+          <div className={styles.heroHeader}>
+            <span className={styles.heroLabel} style={{ color: '#fecaca' }}>Compromiso RED actual</span>
+            <span className={styles.heroDetailHint} aria-hidden="true">Ver detalle ›</span>
+          </div>
+          <div className={styles.mainBalance}>
+            <TokenIcon
+              token="RED"
+              size={42}
+              withGlow={true}
+              style={{ marginRight: '0.65rem' }}
+            />
+            <span>
+              {fmt(displayRedDebt)} <span style={{ fontSize: '1.4rem', color: '#fca5a5' }}>RED</span>
+            </span>
+          </div>
+          <div className={styles.balanceSubrow}>
+            <div>
+              <span className={styles.subItemLabel}>Estado</span>
               <span
+                className={styles.subItemValue}
                 style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  padding: '0.2rem 0.55rem',
-                  borderRadius: '999px',
-                  background: !onChainState
-                    ? 'rgba(148, 163, 184, 0.15)'
-                    : (onChainState.isDelinquent ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.16)'),
-                  color: !onChainState ? '#94a3b8' : (onChainState.isDelinquent ? '#f87171' : '#34d399'),
-                  border: `1px solid ${!onChainState ? 'rgba(148, 163, 184, 0.3)' : (onChainState.isDelinquent ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)')}`,
+                  fontSize: '0.92rem',
+                  color: !onChainState ? '#94a3b8' : (onChainState.isDelinquent ? '#fca5a5' : '#34d399')
                 }}
                 title="Estado del compromiso"
               >
@@ -614,12 +632,18 @@ function Wallet() {
                   onChainState.settlementState==='awaiting_burn' ? 'Cubierto · Aplicando saldo' :
                   onChainState.isDelinquent ? '⚠️ Vencido' : '● Al día'}
               </span>
-              <span style={{ fontSize: '0.8rem', color: '#38bdf8' }}>
+            </div>
+            <div>
+              <span className={styles.subItemLabel}>Nivel</span>
+              <span className={styles.subItemValue} style={{ fontSize: '0.95rem', color: '#e2e8f0' }}>
                 {onChainState ? `Nivel ${onChainState.userLevel}` : 'Consultando...'}
               </span>
             </div>
           </div>
-          {(() => {
+        </Link>
+
+        {/* AVISO DE COBERTURA Y VENCIMIENTO RED (conservado intacto fuera del enlace) */}
+        {(() => {
             // Helpers puros para mostrar desglose real sin convertir datos ausentes en '0' falso (CODEX-356).
             const hasAmount = v => v != null && String(v).trim() !== '' && Number.isFinite(Number(v));
             const formatPart = (v, unit) => hasAmount(v) ? `${v} ${unit}` : 'No disponible';
@@ -628,7 +652,7 @@ function Wallet() {
 
             if (state === 'awaiting_burn') {
               return (
-                <div role="status" style={{ fontSize: '0.9rem', lineHeight: 1.5, color: '#e2e8f0', marginBottom: '0.85rem' }}>
+                <div className={styles.creditCard} role="status" style={{ fontSize: '0.9rem', lineHeight: 1.5, color: '#e2e8f0' }}>
                   <p style={{ margin: 0 }}>
                     ¡Tranquilo! Tu compromiso vencido de {formatPart(onChainState.maturedRed, 'RED')} está cubierto con {formatPart(onChainState.coveredByBlue, 'BLUE')} elegibles. No genera mora y se aplicará automáticamente sin necesidad de intercambio.
                   </p>
@@ -641,7 +665,7 @@ function Wallet() {
               const hasBlueCoverage = hasBlueAmount && Number(onChainState.coveredByBlue) > 0;
               const needsMarginNotice = Boolean(onChainState.blockedByOverdue || onChainState.canBuyBeforeFifoMatch === false);
               return (
-                <div role="status" style={{ fontSize: '0.9rem', lineHeight: 1.5, color: '#e2e8f0', marginBottom: '0.85rem' }}>
+                <div className={styles.creditCard} role="status" style={{ fontSize: '0.9rem', lineHeight: 1.5, color: '#e2e8f0' }}>
                   <p style={{ margin: '0 0 0.5rem' }}>
                     ¡Tranquilo! Tu compromiso vencido de {formatPart(onChainState.maturedRed, 'RED')} está cubierto
                     {!hasBlueAmount
@@ -661,21 +685,13 @@ function Wallet() {
             }
 
             return (
-              <p role="status" style={{ fontSize: '0.88rem', lineHeight: 1.5, color: '#e2e8f0', margin: '0 0 0.85rem' }}>
-                Vencido {formatPart(onChainState.maturedRed, 'RED')} · Cubierto con BLUE {formatPart(onChainState.coveredByBlue, 'BLUE')} · Con reserva en intercambio {formatPart(onChainState.coveredByFifo, 'RED')} · Sin cubrir {formatPart(onChainState.uncoveredRed, 'RED')}. Ya tienes un saldo vencido sin cubrir. Para regularizarlo, usa BLUE elegibles o reserva USDT suficientes en el intercambio.
-              </p>
+              <div className={styles.creditCard} role="status" style={{ fontSize: '0.88rem', lineHeight: 1.5, color: '#e2e8f0' }}>
+                <p style={{ margin: 0 }}>
+                  Vencido {formatPart(onChainState.maturedRed, 'RED')} · Cubierto con BLUE {formatPart(onChainState.coveredByBlue, 'BLUE')} · Con reserva en intercambio {formatPart(onChainState.coveredByFifo, 'RED')} · Sin cubrir {formatPart(onChainState.uncoveredRed, 'RED')}. Ya tienes un saldo vencido sin cubrir. Para regularizarlo, usa BLUE elegibles o reserva USDT suficientes en el intercambio.
+                </p>
+              </div>
             );
           })()}
-          <div className={styles.creditBox}>
-            <div className={styles.creditBoxTitle} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <TokenIcon token="RED" size={18} withGlow={true} />
-              <span>Compromiso RED actual</span>
-            </div>
-            <div className={`${styles.creditBoxValue} ${styles.debtColor}`}>
-              {fmt(displayRedDebt)} RED
-            </div>
-          </div>
-        </div>
 
         {/* BLOQUES SECUNDARIOS Y DETALLADOS EN SECCIÓN PLEGABLE MOBILE-FIRST */}
         <details className={styles.moreDetails}>

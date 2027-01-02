@@ -81,6 +81,39 @@ router.get('/pending-task-confirmations',pendingTaskConfirmationsLimit,async(req
   return res.status(500).json({success:false,message:'No se pudieron cargar las tareas pendientes de confirmar.'});
  }
 });
+const walletPositionsLimit=rateLimit({windowMs:15*60*1000,limit:60,keyGenerator:req=>String(req.user.userId),standardHeaders:true,legacyHeaders:false});
+router.get('/red-commitments',walletPositionsLimit,async(req,res)=>{
+ try{
+  const pagination={};
+  if(req.query.offset!==undefined)pagination.offset=req.query.offset;
+  if(req.query.limit!==undefined)pagination.limit=req.query.limit;
+  if(req.query.atBlock!==undefined)pagination.atBlock=req.query.atBlock;
+  const data=await require('../services/walletPositionsService').getRedCommitmentsForUser(pool,req.user,{pagination});
+  return res.status(200).json({success:true,...data});
+ }catch(error){
+  if(error?.status===400||error?.status===401||error?.status===404||error?.status===503){
+   return res.status(error.status).json({success:false,message:error.message});
+  }
+  console.error('[red-commitments] error al consultar compromisos RED');
+  return res.status(503).json({success:false,message:'No pudimos verificar tus compromisos RED en este momento.'});
+ }
+});
+router.get('/blue-positions',walletPositionsLimit,async(req,res)=>{
+ try{
+  const pagination={};
+  if(req.query.offset!==undefined)pagination.offset=req.query.offset;
+  if(req.query.limit!==undefined)pagination.limit=req.query.limit;
+  if(req.query.atBlock!==undefined)pagination.atBlock=req.query.atBlock;
+  const data=await require('../services/walletPositionsService').getBluePositionsForUser(pool,req.user,{pagination});
+  return res.status(200).json({success:true,...data});
+ }catch(error){
+  if(error?.status===400||error?.status===401||error?.status===404||error?.status===503){
+   return res.status(error.status).json({success:false,message:error.message});
+  }
+  console.error('[blue-positions] error al consultar posiciones BLUE');
+  return res.status(503).json({success:false,message:'No pudimos verificar tu detalle de BLUE en este momento.'});
+ }
+});
 router.get('/sponsorship-quota',run(async req=>{
  const config=require('../services/marketplaceDeployment').configuration();
  const settingsRows=(await pool.query("SELECT setting_key,setting_value FROM app_settings WHERE setting_key IN ('gas_sponsor_enabled','gas_sponsor_daily_user_operations','gas_sponsor_daily_budget_wei','gas_sponsor_max_topup_wei')")).rows;
