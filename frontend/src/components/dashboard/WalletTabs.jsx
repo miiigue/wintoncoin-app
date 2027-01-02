@@ -1,40 +1,53 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import TokenIcon from '../common/TokenIcon.jsx';
+import FormattedAmount, { HERO_AMOUNT_STYLE } from '../common/FormattedAmount.jsx';
 
 /**
  * ============================================================================
  * [WINTONCOIN] - DASHBOARD: WalletTabs (React SPA 2026)
  * ============================================================================
- * Tarjeta interactiva de saldos y compromisos con paridad visual 100% legacy:
- * - Pestaña 1 (Impulsor): Saldo BLUE IOU acumulado por misiones y estado de caso SOS.
- * - Pestaña 2 (Billetera):
- *   * Tokens BLUE Líquidos (Activo disponible).
- *   * Tokens BLUE en Parking (Liberación programada con temporizador dinámico).
- *   * Compromiso RED asumido (Vigencia determinista a 30 días, amortización con BLUE).
- *   * Capacidad crediticia disponible.
- *   * Dirección de billetera Web3 con botón de copia rápida.
- * - Tooltips informativos regulatorios y de educación financiera (.info-tooltip)
- *   idénticos carácter por carácter a contract_interaction.html.
+ * Tarjeta interactiva de saldos y compromisos estandarizada con la Billetera:
+ * - Usa FormattedAmount y TokenBalanceRow compartidos para que BLUE y RED
+ *   tengan exactamente el mismo tamaño de moneda (42px), misma alineación
+ *   horizontal y el mismo molde tipográfico que Mi Billetera (DRY).
  * - Cumplimiento FinTech: Regla terminológica absoluta ("Compromiso RED").
  * ============================================================================
  */
-// Helper de formateo numérico con paridad visual bancaria y decimales reducidos en superíndice
-function renderBalanceWithDecimals(value) {
-  const num = Number(value) || 0;
-  const formattedString = num.toLocaleString('es-ES', {
-    minimumFractionDigits: 4,
-    maximumFractionDigits: 4,
-  });
-  const parts = formattedString.split(',');
-  if (parts.length === 2) {
-    return (
-      <>
-        {parts[0]},<span className="decimal-part">{parts[1]}</span>
-      </>
-    );
-  }
-  return formattedString;
+
+function TokenBalanceRow({ token, id, value, available, color, ariaLabel }) {
+  return (
+    <div
+      className="balance-item"
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '42px minmax(0, 1fr) 42px',
+        alignItems: 'center',
+        width: '100%',
+        padding: '0 clamp(14px, 6vw, 28px)',
+        boxSizing: 'border-box',
+        gap: '0.5rem'
+      }}
+    >
+      <TokenIcon token={token} size={42} withGlow={false} />
+      <span
+        id={id}
+        className={`balance-amount ${token === 'RED' ? 'red-amount' : 'blue-amount'}`}
+        style={{
+          ...HERO_AMOUNT_STYLE,
+          color,
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          marginTop: 0
+        }}
+        aria-label={ariaLabel}
+      >
+        {available ? <FormattedAmount value={value} /> : '—'}
+      </span>
+      <span aria-hidden="true" />
+    </div>
+  );
 }
 
 export default function WalletTabs({
@@ -154,7 +167,7 @@ export default function WalletTabs({
             <div className="booster-banner-body">
               <div id="boosterTotalBlue" className="booster-amount">
                 <span className="booster-total-value" style={{ display: 'block', textAlign: 'center' }}>
-                  {renderBalanceWithDecimals(boosterBalance)}
+                  <FormattedAmount value={boosterBalance} />
                 </span>
                 <span
                   className="booster-total-unit"
@@ -256,36 +269,14 @@ export default function WalletTabs({
                     </p>
                   </div>
 
-                  <div
-                    className="balance-item"
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '42px minmax(0, 1fr) 42px',
-                      alignItems: 'center',
-                      width: '100%',
-                      paddingInline: 'clamp(14px, 6vw, 28px)',
-                      boxSizing: 'border-box',
-                      gap: '0.5rem'
-                    }}
-                  >
-                    <TokenIcon token="BLUE" size={42} withGlow={false} />
-                    <span
-                      id="saldoBlue"
-                      className="balance-amount blue-amount"
-                      style={{
-                        textAlign: 'center',
-                        fontSize: 'clamp(1.85rem, 8.5vw, 2.75rem)',
-                        fontWeight: 800,
-                        fontVariantNumeric: 'tabular-nums',
-                        letterSpacing: '-0.02em',
-                        textShadow: '0 2px 0 rgba(2, 6, 23, 0.58), 0 4px 10px rgba(2, 6, 23, 0.38)'
-                      }}
-                      aria-label={hasTotalBlue ? `${totalBlue} BLUE` : 'Balance BLUE no disponible'}
-                    >
-                      {hasTotalBlue ? renderBalanceWithDecimals(totalBlue) : '—'}
-                    </span>
-                    <span aria-hidden="true" />
-                  </div>
+                  <TokenBalanceRow
+                    token="BLUE"
+                    id="saldoBlue"
+                    value={totalBlue}
+                    available={hasTotalBlue}
+                    color="#7dd3fc"
+                    ariaLabel={hasTotalBlue ? `${totalBlue} BLUE` : 'Balance BLUE no disponible'}
+                  />
 
                   <div
                     id="blue-balance-breakdown"
@@ -300,17 +291,17 @@ export default function WalletTabs({
                       color: '#cbd5e1'
                     }}
                   >
-                    <span>
+                    <span style={{ whiteSpace: 'nowrap' }}>
                       Disponible para vender:{' '}
                       <strong style={{ color: '#34d399' }}>
-                        {hasLiquidBlue ? renderBalanceWithDecimals(liquidBlue) : 'No disponible'}
+                        {hasLiquidBlue ? <FormattedAmount value={liquidBlue} /> : 'No disponible'}
                       </strong>
                     </span>
                     <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>
-                    <span>
+                    <span style={{ whiteSpace: 'nowrap' }}>
                       En espera:{' '}
                       <strong style={{ color: '#38bdf8' }}>
-                        {hasParkingBlue ? renderBalanceWithDecimals(parkingBlue) : 'No disponible'}
+                        {hasParkingBlue ? <FormattedAmount value={parkingBlue} /> : 'No disponible'}
                       </strong>
                     </span>
                   </div>
@@ -357,36 +348,14 @@ export default function WalletTabs({
                     </p>
                   </div>
 
-                  <div className="balance-item" style={{ width: '100%' }}>
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '42px minmax(0, 1fr) 42px',
-                        alignItems: 'center',
-                        width: '100%',
-                        paddingInline: 'clamp(14px, 6vw, 28px)',
-                        boxSizing: 'border-box',
-                        gap: '0.5rem'
-                      }}
-                    >
-                      <TokenIcon token="RED" size={42} withGlow={false} />
-                      <span
-                        id="saldoRed"
-                        className="balance-amount red-amount"
-                        style={{
-                          textAlign: 'center',
-                          fontSize: 'clamp(1.85rem, 8.5vw, 2.75rem)',
-                          fontWeight: 800,
-                          fontVariantNumeric: 'tabular-nums',
-                          letterSpacing: '-0.02em',
-                          textShadow: '0 2px 0 rgba(2, 6, 23, 0.58), 0 4px 10px rgba(2, 6, 23, 0.38)'
-                        }}
-                      >
-                        {renderBalanceWithDecimals(redCommitment)}
-                      </span>
-                      <span aria-hidden="true" />
-                    </div>
-                  </div>
+                  <TokenBalanceRow
+                    token="RED"
+                    id="saldoRed"
+                    value={redCommitment}
+                    available={redCommitment != null && Number.isFinite(Number(redCommitment))}
+                    color="#f87171"
+                    ariaLabel={redCommitment != null ? `${redCommitment} RED` : 'Compromiso RED no disponible'}
+                  />
 
                   <div
                     id="red-commitment-breakdown"
@@ -401,20 +370,20 @@ export default function WalletTabs({
                       color: '#cbd5e1'
                     }}
                   >
-                    <span>
+                    <span style={{ whiteSpace: 'nowrap' }}>
                       Capacidad disponible:{' '}
                       <strong style={{ color: '#34d399' }}>
                         {availableRedCapacity != null && Number.isFinite(Number(availableRedCapacity))
-                          ? renderBalanceWithDecimals(availableRedCapacity)
+                          ? <FormattedAmount value={availableRedCapacity} />
                           : 'No disponible'}
                       </strong>
                     </span>
                     <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>
-                    <span>
-                      Reservado en tareas:{' '}
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      Reservado:{' '}
                       <strong style={{ color: '#fbbf24' }}>
                         {reservedInTasks != null && Number.isFinite(Number(reservedInTasks))
-                          ? renderBalanceWithDecimals(reservedInTasks)
+                          ? <FormattedAmount value={reservedInTasks} />
                           : 'No disponible'}
                       </strong>
                     </span>

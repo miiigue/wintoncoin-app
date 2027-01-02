@@ -13,27 +13,10 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import styles from './Wallet.module.css';
 import TokenIcon from '../components/common/TokenIcon.jsx';
-import { displayAmount } from '../modules/financialUnits.js';
+import FormattedAmount from '../components/common/FormattedAmount.jsx';
 import { getApiUrl } from '../modules/config.js';
 
-const fmt = (value) => {
-  const pending = value == null || !Number.isFinite(Number(value));
-  if (pending) {
-    return (
-      <span className={styles.amount} aria-label="Saldo pendiente de confirmar" title="Saldo pendiente de confirmar">
-        —
-      </span>
-    );
-  }
-  const text = displayAmount(value);
-  const [whole, fraction] = text.split('.');
-  return (
-    <span className={styles.amount} aria-label={text}>
-      <span aria-hidden="true">{whole}.</span>
-      <sup aria-hidden="true" className={styles.amountDecimals}>{fraction}</sup>
-    </span>
-  );
-};
+const fmt = (value) => <FormattedAmount value={value} className={styles.amount} />;
 
 function formatCountdown(targetIso, nowMs) {
   const targetMs = Date.parse(targetIso);

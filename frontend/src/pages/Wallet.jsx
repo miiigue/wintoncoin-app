@@ -21,19 +21,10 @@ import WalletNotice from '../components/WalletNotice.jsx';
 import { displayAmount } from '../modules/financialUnits.js';
 import { getApiUrl } from '../modules/config.js';
 import TokenIcon from '../components/common/TokenIcon.jsx';
+import FormattedAmount from '../components/common/FormattedAmount.jsx';
 
-// A visual placeholder never becomes an available balance or enables actions.
-const fmt = value => {
-  const pending = value == null || !Number.isFinite(Number(value));
-  if (pending) {
-    return <span className={styles.amount} aria-label="Saldo pendiente de confirmar" title="Saldo pendiente de confirmar">—</span>;
-  }
-  const text = displayAmount(value);
-  const [whole, fraction] = text.split('.');
-  return <span className={styles.amount} aria-label={text}>
-    <span aria-hidden="true">{whole}.</span><sup aria-hidden="true" className={styles.amountDecimals}>{fraction}</sup>
-  </span>;
-};
+// Molde numérico único compartido (DRY) en Dashboard, Billetera y vistas de detalle.
+const fmt = (value) => <FormattedAmount value={value} className={styles.amount} />;
 
 function Wallet() {
   const [username, setUsername] = useState(() => localStorage.getItem('username') || 'Usuario');
@@ -671,7 +662,7 @@ function Wallet() {
               </span>
             </div>
             <div>
-              <span className={styles.subItemLabel}>Reservado en tareas</span>
+              <span className={styles.subItemLabel}>Reservado</span>
               <span className={styles.subItemValue} style={{ color: '#fbbf24' }}>
                 {fmt(displayTasksReserved)} RED
               </span>
