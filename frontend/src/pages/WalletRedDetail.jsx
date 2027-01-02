@@ -105,6 +105,19 @@ function getRedStatusMeta(item) {
   };
 }
 
+function buildClientSessionKey(token, username) {
+  const safeUser = String(username || '').trim().toLowerCase();
+  const safeTok = String(token || '');
+  // Huella no secreta para aislar ETag por sesión/cuenta sin almacenar el JWT completo.
+  let hash = 5381;
+  for (let i = 0; i < safeTok.length; i += 1) {
+    hash = ((hash << 5) + hash + safeTok.charCodeAt(i)) >>> 0;
+  }
+  return `${safeUser}:${hash.toString(16)}`;
+}
+
+const BACKFILL_POLL_DELAYS_MS = [3000, 4000, 5000, 6000, 6000, 6000, 6000, 6000, 6000, 6000];
+
 function WalletRedDetail() {
   const [data, setData] = useState(null);
   const [extraItems, setExtraItems] = useState([]);
@@ -114,48 +127,84 @@ function WalletRedDetail() {
   const [loadMoreError, setLoadMoreError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [backfillTimedOut, setBackfillTimedOut] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const requestSeqRef = useRef(0);
+  const etagByKeyRef = useRef(new Map());
+  const lastSessionKeyRef = useRef('');
+  const dataRef = useRef(null);
 
-  const loadCommitments = useCallback(async ({ silent = false, targetFilter } = {}) => {
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const loadCommitments = useCallback(async ({ silent = false, targetFilter, forceFresh = false } = {}) => {
     const activeFilter = targetFilter || filter;
     const token = localStorage.getItem('token');
-    if (!token && !localStorage.getItem('username')) {
+    const username = localStorage.getItem('username');
+    if (!token && !username) {
       const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
       window.location.replace(`/login?returnTo=${returnTo}`);
-      return;
+      return null;
     }
+    const sessionKey = buildClientSessionKey(token, username);
+    if (lastSessionKeyRef.current !== sessionKey) {
+      etagByKeyRef.current.clear();
+      lastSessionKeyRef.current = sessionKey;
+    }
+    const etagKey = `${sessionKey}|red|${activeFilter}`;
     const seq = ++requestSeqRef.current;
     if (!silent) setLoading(true);
     setLoadMoreError(null);
     setLoadingMore(false);
     try {
       const params = new URLSearchParams({ filter: activeFilter });
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const knownEtag = !forceFresh && silent && dataRef.current && (dataRef.current.filter || 'all') === activeFilter
+        ? etagByKeyRef.current.get(etagKey)
+        : null;
+      if (knownEtag) {
+        headers['If-None-Match'] = knownEtag;
+      }
       const res = await fetch(`${getApiUrl()}/api/me/operations/red-commitments?${params.toString()}`, {
         credentials: 'include',
         cache: 'no-store',
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
+        headers
       });
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return null;
+      if (res.status === 304) {
+        setError(null);
+        return dataRef.current;
+      }
       if (res.status === 401) {
+        etagByKeyRef.current.clear();
         setError('Tu sesión venció. Inicia sesión nuevamente para ver tus compromisos RED.');
         setData(null);
         setExtraItems([]);
-        return;
+        return null;
       }
       const json = await res.json().catch(() => null);
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return null;
       if (!res.ok || !json?.success) {
         setError(json?.message || 'No pudimos verificar tus compromisos RED en este momento.');
         if (!silent) setData(null);
-        return;
+        return null;
+      }
+      const responseEtag = res.headers?.get?.('ETag');
+      if (responseEtag && json.historyStatus !== 'unavailable') {
+        etagByKeyRef.current.set(etagKey, responseEtag);
+      } else {
+        etagByKeyRef.current.delete(etagKey);
       }
       setData(json);
       setExtraItems([]);
       setError(null);
+      if (!json.backfillInProgress) setBackfillTimedOut(false);
+      return json;
     } catch {
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return null;
       setError('Sin conexión para consultar tus compromisos RED. Intenta nuevamente.');
+      return null;
     } finally {
       if (!silent && seq === requestSeqRef.current) setLoading(false);
     }
@@ -261,6 +310,47 @@ function WalletRedDetail() {
     }, intervalMs);
     return () => window.clearInterval(timer);
   }, [data?.items]);
+
+  // Polling secuencial no solapable mientras el worker completa el desglose (CODEX-393).
+  useEffect(() => {
+    if (!data?.backfillInProgress) {
+      setBackfillTimedOut(false);
+      return undefined;
+    }
+    let cancelled = false;
+    let timer = null;
+    let attempt = 0;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (attempt >= BACKFILL_POLL_DELAYS_MS.length) {
+        setBackfillTimedOut(true);
+        return;
+      }
+      const delay = BACKFILL_POLL_DELAYS_MS[attempt];
+      timer = window.setTimeout(async () => {
+        if (cancelled) return;
+        if (document.visibilityState !== 'visible') {
+          scheduleNext();
+          return;
+        }
+        attempt += 1;
+        const latest = await loadCommitments({ silent: true, targetFilter: filter });
+        if (cancelled) return;
+        if (latest && !latest.backfillInProgress) {
+          setBackfillTimedOut(false);
+          return;
+        }
+        scheduleNext();
+      }, delay);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [data?.backfillInProgress, filter, loadCommitments]);
 
   const items = [...(data?.items || []), ...extraItems];
   const activeCount = data?.activeCount ?? items.filter((i) => i.isActive).length;
@@ -372,7 +462,7 @@ function WalletRedDetail() {
             </p>
 
             {!data.reconciledExact && Number(data.unenumeratedRed || 0) > 0 && (
-              <p
+              <div
                 role="status"
                 style={{
                   margin: '0 0 12px',
@@ -385,8 +475,25 @@ function WalletRedDetail() {
                   lineHeight: 1.45
                 }}
               >
-                Hay {fmt(data.unenumeratedRed)} adicionales pendientes de desglose dentro de tu compromiso actual.
-              </p>
+                <p style={{ margin: 0 }}>
+                  {data.backfillInProgress && !backfillTimedOut
+                    ? <>Estamos completando el detalle de {fmt(data.unenumeratedRed)} adicionales. Se actualizará automáticamente.</>
+                    : <>Hay {fmt(data.unenumeratedRed)} adicionales pendientes de desglose dentro de tu compromiso actual.</>}
+                </p>
+                {backfillTimedOut && (
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={() => {
+                      setBackfillTimedOut(false);
+                      void loadCommitments({ silent: false, targetFilter: filter, forceFresh: true });
+                    }}
+                    style={{ minHeight: '44px', marginTop: '10px' }}
+                  >
+                    Actualizar desglose
+                  </button>
+                )}
+              </div>
             )}
 
             {data.historyStatus === 'unavailable' && (
@@ -422,7 +529,8 @@ function WalletRedDetail() {
                   return (
                     <article
                       key={item.itemKey}
-                      className={`${styles.detailCard} ${isOverdue ? styles.detailCardOverdue : ''}`}
+                      data-active-balance={item.isActive ? 'true' : 'false'}
+                      className={`${styles.detailCard} ${isOverdue ? styles.detailCardOverdue : (item.isActive ? styles.detailCardActiveRed : '')}`}
                     >
                       <button
                         type="button"

@@ -82,6 +82,9 @@ router.get('/pending-task-confirmations',pendingTaskConfirmationsLimit,async(req
  }
 });
 const walletPositionsLimit=rateLimit({windowMs:15*60*1000,limit:60,keyGenerator:req=>String(req.user.userId),standardHeaders:true,legacyHeaders:false});
+function buildWalletPositionsEtag(asset,data){
+ return `W/"${asset}:${data.chainId||'0'}:${data.wallet||'none'}:${data.blockHash||'none'}:${data.projectionVersion||1}:${data.filter||'all'}:${data.pagination?.offset||0}:${data.pagination?.limit||50}:${data.totalItemsCount||0}:${data.reconciledExact?1:0}:${data.backfillInProgress?1:0}:${data.historyStatus||'ok'}"`;
+}
 router.get('/red-commitments',walletPositionsLimit,async(req,res)=>{
  try{
   const pagination={};
@@ -90,6 +93,14 @@ router.get('/red-commitments',walletPositionsLimit,async(req,res)=>{
   if(req.query.atBlock!==undefined)pagination.atBlock=req.query.atBlock;
   if(req.query.filter!==undefined)pagination.filter=req.query.filter;
   const data=await require('../services/walletPositionsService').getRedCommitmentsForUser(pool,req.user,{pagination});
+  const etag=buildWalletPositionsEtag('red',data);
+  res.setHeader('Cache-Control','private, no-cache');
+  res.setHeader('Vary','Authorization, Cookie');
+  if(data.historyStatus!=='unavailable'){
+   res.setHeader('ETag',etag);
+   res.setHeader('Access-Control-Expose-Headers','ETag');
+   if(req.headers['if-none-match']===etag){return res.status(304).end();}
+  }
   return res.status(200).json({success:true,...data});
  }catch(error){
   if(error?.status===400||error?.status===401||error?.status===404||error?.status===503){
@@ -107,6 +118,14 @@ router.get('/blue-positions',walletPositionsLimit,async(req,res)=>{
   if(req.query.atBlock!==undefined)pagination.atBlock=req.query.atBlock;
   if(req.query.filter!==undefined)pagination.filter=req.query.filter;
   const data=await require('../services/walletPositionsService').getBluePositionsForUser(pool,req.user,{pagination});
+  const etag=buildWalletPositionsEtag('blue',data);
+  res.setHeader('Cache-Control','private, no-cache');
+  res.setHeader('Vary','Authorization, Cookie');
+  if(data.historyStatus!=='unavailable'){
+   res.setHeader('ETag',etag);
+   res.setHeader('Access-Control-Expose-Headers','ETag');
+   if(req.headers['if-none-match']===etag){return res.status(304).end();}
+  }
   return res.status(200).json({success:true,...data});
  }catch(error){
   if(error?.status===400||error?.status===401||error?.status===404||error?.status===503){

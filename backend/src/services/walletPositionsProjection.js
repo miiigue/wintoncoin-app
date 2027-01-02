@@ -776,7 +776,7 @@ async function runBackfillPassForWallet(pool, provider, {
       deployStartBlock,
       headBlockNumber,
       headBlockHash,
-      maxRequests: Math.max(4, Math.floor(maxRequests / 2)),
+      maxRequests,
       logger
     });
     return {

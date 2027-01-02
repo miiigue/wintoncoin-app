@@ -135,6 +135,16 @@ function getBlueStatusMeta(item) {
   };
 }
 
+function buildClientSessionKey(token, username) {
+  const safeUser = String(username || '').trim().toLowerCase();
+  const safeTok = String(token || '');
+  let hash = 5381;
+  for (let i = 0; i < safeTok.length; i += 1) {
+    hash = ((hash << 5) + hash + safeTok.charCodeAt(i)) >>> 0;
+  }
+  return `${safeUser}:${hash.toString(16)}`;
+}
+
 function WalletBlueDetail() {
   const [data, setData] = useState(null);
   const [extraItems, setExtraItems] = useState([]);
@@ -146,46 +156,80 @@ function WalletBlueDetail() {
   const [error, setError] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const requestSeqRef = useRef(0);
+  const etagByKeyRef = useRef(new Map());
+  const lastSessionKeyRef = useRef('');
+  const dataRef = useRef(null);
 
-  const loadPositions = useCallback(async ({ silent = false, targetFilter } = {}) => {
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const loadPositions = useCallback(async ({ silent = false, targetFilter, forceFresh = false } = {}) => {
     const activeFilter = targetFilter || filter;
     const token = localStorage.getItem('token');
-    if (!token && !localStorage.getItem('username')) {
+    const username = localStorage.getItem('username');
+    if (!token && !username) {
       const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
       window.location.replace(`/login?returnTo=${returnTo}`);
-      return;
+      return null;
     }
+    const sessionKey = buildClientSessionKey(token, username);
+    if (lastSessionKeyRef.current !== sessionKey) {
+      etagByKeyRef.current.clear();
+      lastSessionKeyRef.current = sessionKey;
+    }
+    const etagKey = `${sessionKey}|blue|${activeFilter}`;
     const seq = ++requestSeqRef.current;
     if (!silent) setLoading(true);
     setLoadMoreError(null);
     setLoadingMore(false);
     try {
       const params = new URLSearchParams({ filter: activeFilter });
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const knownEtag = !forceFresh && silent && dataRef.current && (dataRef.current.filter || 'all') === activeFilter
+        ? etagByKeyRef.current.get(etagKey)
+        : null;
+      if (knownEtag) {
+        headers['If-None-Match'] = knownEtag;
+      }
       const res = await fetch(`${getApiUrl()}/api/me/operations/blue-positions?${params.toString()}`, {
         credentials: 'include',
         cache: 'no-store',
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
+        headers
       });
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return null;
+      if (res.status === 304) {
+        setError(null);
+        return dataRef.current;
+      }
       if (res.status === 401) {
+        etagByKeyRef.current.clear();
         setError('Tu sesión venció. Inicia sesión nuevamente para ver tus BLUE.');
         setData(null);
         setExtraItems([]);
-        return;
+        return null;
       }
       const json = await res.json().catch(() => null);
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return null;
       if (!res.ok || !json?.success) {
         setError(json?.message || 'No pudimos verificar tu detalle de BLUE en este momento.');
         if (!silent) setData(null);
-        return;
+        return null;
+      }
+      const responseEtag = res.headers?.get?.('ETag');
+      if (responseEtag && json.historyStatus !== 'unavailable') {
+        etagByKeyRef.current.set(etagKey, responseEtag);
+      } else {
+        etagByKeyRef.current.delete(etagKey);
       }
       setData(json);
       setExtraItems([]);
       setError(null);
+      return json;
     } catch {
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return null;
       setError('Sin conexión para consultar tus BLUE. Intenta nuevamente.');
+      return null;
     } finally {
       if (!silent && seq === requestSeqRef.current) setLoading(false);
     }
@@ -465,7 +509,11 @@ function WalletBlueDetail() {
                   const countdown = item.isActive && item.releaseAt ? formatReleaseCountdown(item.releaseAt, nowMs) : null;
 
                   return (
-                    <article key={item.itemKey} className={styles.detailCard}>
+                    <article
+                      key={item.itemKey}
+                      data-active-balance={item.isActive ? 'true' : 'false'}
+                      className={`${styles.detailCard} ${item.isActive ? styles.detailCardActiveBlue : ''}`}
+                    >
                       <button
                         type="button"
                         className={styles.unifiedCardButton}

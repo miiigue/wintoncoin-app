@@ -57,6 +57,12 @@ function startBackgroundJobs(pool) {
             finally { setTimeout(accountOpNotifs, result?.claimed === 10 ? 100 : 2000); }
         };
         setTimeout(accountOpNotifs, 12000);
+        require('./walletPositionBackfillJob').startBackfillLoop(pool, {
+            initialDelayMs: 15000,
+            busyDelayMs: 1500,
+            idleDelayMs: 30000,
+            wakeDelayMs: 50
+        });
     }
 
     // No SQL clock is allowed to release BLUE or settle RED.

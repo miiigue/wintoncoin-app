@@ -34,12 +34,16 @@ const projection = require('./walletPositionsProjection');
 const MAX_ACCOUNT_RED_LOTS = 200;
 const MAX_SCAN_BLUE_PARKING_LOTS = 200;
 const MAX_EXTRA_PARKING_LOOKUPS = 50;
+const INLINE_HTTP_LOG_REQUESTS = 4;
+const INLINE_HTTP_RECEIPTS = 6;
 const MAX_HISTORY_ROWS = 100;
 const CHUNK_SIZE = 25;
 const DEFAULT_PAGE_LIMIT = 50;
 const MAX_PAGE_LIMIT = 100;
 const DEFAULT_CACHE_TTL_MS = 30 * 1000;
 const DEFAULT_MAX_CACHE_ENTRIES = 200;
+const DEFAULT_HEAD_CACHE_TTL_MS = 2000;
+const DEFAULT_NETWORK_CACHE_TTL_MS = 60 * 1000;
 
 const RED_ERC20_ABI = [
   'function balanceOf(address) view returns (uint256)'
@@ -73,9 +77,17 @@ function createHttpError(status, message) {
  * Caché LRU acotada con TTL corto + agrupación de solicitudes en vuelo (Single-Flight).
  * Permite crear instancias aisladas para pruebas multi-instancia (CODEX-389).
  */
-function createPositionsCache({ ttlMs = DEFAULT_CACHE_TTL_MS, maxEntries = DEFAULT_MAX_CACHE_ENTRIES } = {}) {
+function createPositionsCache({
+  ttlMs = DEFAULT_CACHE_TTL_MS,
+  maxEntries = DEFAULT_MAX_CACHE_ENTRIES,
+  headTtlMs = DEFAULT_HEAD_CACHE_TTL_MS,
+  networkTtlMs = DEFAULT_NETWORK_CACHE_TTL_MS
+} = {}) {
   const store = new Map();
   const inFlight = new Map();
+  const headCache = new WeakMap();
+  const headInFlight = new WeakMap();
+  const networkCache = new WeakMap();
 
   function get(key, nowMs = Date.now()) {
     const entry = store.get(key);
@@ -112,6 +124,38 @@ function createPositionsCache({ ttlMs = DEFAULT_CACHE_TTL_MS, maxEntries = DEFAU
     inFlight.clear();
   }
 
+  async function getNetworkCached(provider) {
+    const nowMs = Date.now();
+    const cached = networkCache.get(provider);
+    if (cached && cached.expiresAt > nowMs) return cached.value;
+    const net = await provider.getNetwork();
+    networkCache.set(provider, { value: net, expiresAt: nowMs + networkTtlMs });
+    return net;
+  }
+
+  async function getLatestBlockCached(provider, { bypass = false } = {}) {
+    const nowMs = Date.now();
+    if (!bypass && headTtlMs > 0) {
+      const cached = headCache.get(provider);
+      if (cached && cached.expiresAt > nowMs) return cached.value;
+      const pending = headInFlight.get(provider);
+      if (pending) return pending;
+    }
+    const promise = Promise.resolve()
+      .then(() => provider.getBlock('latest'))
+      .then((blk) => {
+        if (blk && blk.hash && Number.isSafeInteger(blk.timestamp) && headTtlMs > 0) {
+          headCache.set(provider, { value: blk, expiresAt: Date.now() + headTtlMs });
+        }
+        return blk;
+      })
+      .finally(() => {
+        headInFlight.delete(provider);
+      });
+    headInFlight.set(provider, promise);
+    return promise;
+  }
+
   async function runSingleFlight(key, loader) {
     const cached = get(key);
     if (cached) return { value: cached, cacheHit: true };
@@ -138,6 +182,8 @@ function createPositionsCache({ ttlMs = DEFAULT_CACHE_TTL_MS, maxEntries = DEFAU
     set,
     invalidateWallet,
     clear,
+    getNetworkCached,
+    getLatestBlockCached,
     runSingleFlight,
     size: () => store.size
   };
@@ -212,15 +258,19 @@ async function resolveAuthenticatedWallet(pool, user) {
 /**
  * Ancla todas las lecturas RPC a un único bloque canónico verificado (anti-reorg).
  */
-async function createCanonicalBlockRunner(provider, config, atBlock = null) {
+async function createCanonicalBlockRunner(provider, config, atBlock = null, { cache = null, bypassHeadCache = false } = {}) {
   if (!provider || !config?.contracts || !config?.chainId) {
     throw createHttpError(503, 'El servicio blockchain no está disponible en este momento.');
   }
-  const network = await provider.getNetwork();
+  const network = cache?.getNetworkCached
+    ? await cache.getNetworkCached(provider)
+    : await provider.getNetwork();
   if (String(network.chainId) !== String(config.chainId)) {
     throw createHttpError(503, 'La red blockchain no coincide con la configuración esperada.');
   }
-  const head = await provider.getBlock('latest');
+  const head = cache?.getLatestBlockCached
+    ? await cache.getLatestBlockCached(provider, { bypass: bypassHeadCache || atBlock !== null })
+    : await provider.getBlock('latest');
   const nowSec = Math.floor(Date.now() / 1000);
   const age = nowSec - Number(head?.timestamp);
   if (!head || !head.hash || !Number.isSafeInteger(head.timestamp) || age < -60 || age > 300) {
@@ -446,7 +496,10 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
     throw createHttpError(503, 'El detalle de compromisos RED solo está disponible en la suite V6.');
   }
 
-  const { block, runner } = await createCanonicalBlockRunner(provider, config, atBlock);
+  const { block, runner } = await createCanonicalBlockRunner(provider, config, atBlock, {
+    cache,
+    bypassHeadCache: Boolean(deps.bypassHeadCache)
+  });
   const initialCursor = await projection.readSyncCursor(pool, {
     chainId: config.chainId,
     fingerprint: config.fingerprint || '',
@@ -543,7 +596,8 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
         config,
         wallet,
         asset: 'RED',
-        operations: unlinkedHistoryOps
+        operations: unlinkedHistoryOps,
+        maxReceipts: Number(deps.inlineMaxReceipts ?? INLINE_HTTP_RECEIPTS)
       });
       transientEvents.push(...indexed.events);
       transientExtensions.push(...indexed.extensions);
@@ -639,7 +693,11 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
 
     let sumLotsUnits = computeActiveSum();
 
-    // 6. Si aún faltan lotes RED para conciliar `outstandingUnits` (caso 42 RED), reanudar backfill persistente por evento
+    // 6. Si aún faltan lotes RED para conciliar `outstandingUnits` (caso 42 RED),
+    //    ejecutar un presupuesto inline rápido (evita bloqueos de >30s en HTTP) y
+    //    encolar el resto en el worker automático en segundo plano (CODEX-391).
+    const inlineLogBudget = Number(deps.inlineLogRequests ?? INLINE_HTTP_LOG_REQUESTS);
+    let backfillInProgress = false;
     if (outstandingUnits > sumLotsUnits) {
       const deployStart = resolveLedgerStartBlock(config, block.number);
       const accountTopic = projection.buildAccountTopic(wallet);
@@ -653,6 +711,7 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
         deployStartBlock: deployStart,
         headBlockNumber: block.number,
         headBlockHash: block.hash,
+        maxRequests: inlineLogBudget,
         logger
       });
       const extendedRes = await projection.scanAndPersistEventRange(pool, provider, {
@@ -665,6 +724,7 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
         deployStartBlock: deployStart,
         headBlockNumber: block.number,
         headBlockHash: block.hash,
+        maxRequests: Math.max(2, Math.floor(inlineLogBudget / 2)),
         logger
       });
 
@@ -699,6 +759,14 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
       const newlyFoundIds = createdRes.parsed.createdRed.map((e) => e.lotId);
       await fetchLotStates(newlyFoundIds);
       sumLotsUnits = computeActiveSum();
+
+      if (outstandingUnits > sumLotsUnits && !createdRes.backfillComplete) {
+        backfillInProgress = true;
+        const scheduleBackfill = deps.enqueueBackfill || require('../workers/walletPositionBackfillJob').enqueueWalletBackfill;
+        if (typeof scheduleBackfill === 'function') {
+          scheduleBackfill({ wallet, asset: 'RED' });
+        }
+      }
     }
 
     await verifyBlockStillCanonical(provider, block);
@@ -840,6 +908,7 @@ async function getRedCommitmentsForUser(pool, user, deps = {}) {
       maturedRed: formatUnits(maturedUnits, 6),
       activeRed: formatUnits(activeNotMaturedUnits, 6),
       reconciledExact,
+      backfillInProgress,
       unenumeratedRed: formatUnits(unenumeratedUnits, 6),
       activeCount: activeItemsCount,
       totalItemsCount: unifiedItems.length,
@@ -902,7 +971,10 @@ async function getBluePositionsForUser(pool, user, deps = {}) {
     throw createHttpError(503, 'El detalle de saldos BLUE solo está disponible en la suite V6.');
   }
 
-  const { block, runner } = await createCanonicalBlockRunner(provider, config, atBlock);
+  const { block, runner } = await createCanonicalBlockRunner(provider, config, atBlock, {
+    cache,
+    bypassHeadCache: Boolean(deps.bypassHeadCache)
+  });
   const initialCursor = await projection.readSyncCursor(pool, {
     chainId: config.chainId,
     fingerprint: config.fingerprint || '',
@@ -1047,7 +1119,8 @@ async function getBluePositionsForUser(pool, user, deps = {}) {
         config,
         wallet,
         asset: 'BLUE',
-        operations: unlinkedHistoryOps
+        operations: unlinkedHistoryOps,
+        maxReceipts: Number(deps.inlineMaxReceipts ?? INLINE_HTTP_RECEIPTS)
       });
       transientEvents.push(...indexed.events);
       if (projState.available && indexed.events.length > 0) {

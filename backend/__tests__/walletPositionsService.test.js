@@ -8,6 +8,7 @@ const {
   createPositionsCache
 } = require('../src/services/walletPositionsService');
 const { runBackfillPassForWallet } = require('../src/services/walletPositionsProjection');
+const walletPositionBackfillJob = require('../src/workers/walletPositionBackfillJob');
 
 const WALLET = '0x89902e67aa4b89d153b2772d099cd39e0937ab34';
 const RED_ADDR = '0x1111111111111111111111111111111111111111';
@@ -250,6 +251,22 @@ function makeInMemoryDb({ wallet = WALLET, historyRows = [], historyError = null
           .sort((a, b) => (a.block_number !== b.block_number ? a.block_number - b.block_number : a.log_index - b.log_index));
         return { rows };
       }
+      if (normalized.startsWith('SELECT wallet_address, asset_type FROM wallet_position_sync_cursors')) {
+        const [chainId, fingerprint, lim] = params;
+        const out = [];
+        for (const [k, v] of cursors.entries()) {
+          const [cId, fp, wAddr, aType, evName] = k.split('|');
+          if (cId === chainId && fp === fingerprint && (evName === 'CommitmentCreated' || evName === 'ParkingCreated') && !v.backfill_complete) {
+            if (!out.some((x) => x.wallet_address === wAddr && x.asset_type === aType)) {
+              out.push({ wallet_address: wAddr, asset_type: aType });
+            }
+          }
+        }
+        return { rows: out.slice(0, Number(lim || 3)) };
+      }
+      if (normalized.startsWith('SELECT u.web3_wallet_address FROM users u')) {
+        return { rows: [] };
+      }
       throw new Error(`Unexpected SQL in test mock: ${normalized}`);
     }
   };
@@ -405,6 +422,7 @@ describe('walletPositionsService (CODEX-389: unificado, proyección, caché, reo
       config: CONFIG,
       provider,
       cache: createPositionsCache(),
+      inlineLogRequests: 40,
       logger
     });
 
@@ -659,7 +677,7 @@ describe('walletPositionsService (CODEX-389: unificado, proyección, caché, reo
       return { number: num, hash: HASH_B, timestamp: nowSec };
     };
 
-    const r2 = await getRedCommitmentsForUser(pool, { userId: 7 }, { config: CONFIG, provider, cache });
+    const r2 = await getRedCommitmentsForUser(pool, { userId: 7 }, { config: CONFIG, provider, cache, bypassHeadCache: true });
     expect(r2.blockHash).toBe(HASH_B);
     expect(pool.links[0].orphaned).toBe(true); // Conservado como huérfano fuera del saldo activo
   });
@@ -694,16 +712,17 @@ describe('walletPositionsService (CODEX-389: unificado, proyección, caché, reo
     // 10 peticiones simultáneas deben ejecutar 1 sola ronda de eth_call (5 llamadas: redBal, outstanding, matured, firstLotId, lot)
     expect(coldEthCalls).toBe(5);
 
-    // 2. Caliente (20 lecturas secuenciales en mismo blockHash y projectionVersion -> 0 eth_calls adicionales)
+    // 2. Caliente (20 lecturas secuenciales en mismo blockHash y projectionVersion -> 0 eth_calls y 0 rpcCalls adicionales gracias a caché de bloque 2s)
     const warmSamples = [];
-    const warmRpcBefore = provider.stats.ethCalls;
+    const warmRpcBefore = provider.stats.rpcCalls;
+    const warmEthBefore = provider.stats.ethCalls;
     for (let i = 0; i < 20; i += 1) {
       const t0 = performance.now();
       await getRedCommitmentsForUser(pool, { userId: 7 }, { config: CONFIG, provider, cache: cacheInstanceA });
       warmSamples.push(performance.now() - t0);
     }
-    const warmEthCalls = provider.stats.ethCalls - warmRpcBefore;
-    expect(warmEthCalls).toBe(0);
+    expect(provider.stats.ethCalls - warmEthBefore).toBe(0);
+    expect(provider.stats.rpcCalls - warmRpcBefore).toBe(0);
 
     // 3. Dos instancias: Instancia B lee y cachea; al subir `projection_version` en BD, ambas instancias invalidan automáticamente
     await getRedCommitmentsForUser(pool, { userId: 7 }, { config: CONFIG, provider, cache: cacheInstanceB });
@@ -926,5 +945,163 @@ describe('walletPositionsService (CODEX-389: unificado, proyección, caché, reo
     expect(item2.status).toBe('term_partial'); // No atribuye 20.0 completo cuando strictUnits=12.0
     expect(item2.remainingAmount).toBeNull();
     expect(res.reconciledExact).toBe(false); // Sin sello de verificación cuando falta evidencia individual
+  });
+
+  test('CODEX-391: Petición HTTP fría acotada (<= 6 getLogs) + worker automático recupera 4 lotes (45.55 RED) sin recargas', async () => {
+    walletPositionBackfillJob.clearQueueForTests();
+    const wideConfig = { ...CONFIG, startBlock: 53500000 };
+    const due = BigInt(nowSec + 86400 * 28);
+    const provider = makeProvider({
+      nowSec,
+      blockNumber: 54000000,
+      blockHash: HASH_A,
+      redBal: 45_550000n,
+      outstanding: 45_550000n,
+      matured: 0n,
+      firstLotId: 88n,
+      maxLogRange: 4000,
+      redLots: {
+        '88': [due, 3_550000n, 0n, 0n, true],
+        '90': [due + 100n, 10_500000n, 0n, 0n, true],
+        '93': [due + 200n, 15_750000n, 0n, 0n, true],
+        '95': [due + 300n, 15_750000n, 0n, 0n, true]
+      },
+      logs: [
+        makeCreatedLog({ lotId: 88, amount: 3_550000n, dueAt: due, txHash: '0x' + 'c1'.repeat(32), blockNumber: 53690000 }),
+        makeCreatedLog({ lotId: 90, amount: 10_500000n, dueAt: due + 100n, txHash: '0x' + 'c2'.repeat(32), blockNumber: 53700000 }),
+        makeCreatedLog({ lotId: 93, amount: 15_750000n, dueAt: due + 200n, txHash: '0x' + 'c3'.repeat(32), blockNumber: 53705000 }),
+        makeCreatedLog({ lotId: 95, amount: 15_750000n, dueAt: due + 300n, txHash: '0x' + 'c4'.repeat(32), blockNumber: 53710000 })
+      ]
+    });
+
+    const pool = makeInMemoryDb();
+    const logger = { warn: () => {}, error: () => {} };
+
+    // 1. Petición HTTP fría con presupuesto por defecto (4): responde rápido y encola backfill automático
+    const beforeGetLogs = provider.stats.getLogsCalls;
+    const coldRes = await getRedCommitmentsForUser(pool, { userId: 7 }, {
+      config: wideConfig,
+      provider,
+      cache: createPositionsCache(),
+      logger
+    });
+    const coldGetLogsUsed = provider.stats.getLogsCalls - beforeGetLogs;
+    expect(coldGetLogsUsed).toBeLessThanOrEqual(6);
+    expect(coldRes.backfillInProgress).toBe(true);
+    expect(coldRes.reconciledExact).toBe(false);
+
+    // 2. El worker en segundo plano avanza automáticamente sin que el usuario recargue
+    let ticks = 0;
+    let tickResult = { hasPendingWork: true };
+    while (tickResult.hasPendingWork && ticks < 25) {
+      ticks += 1;
+      tickResult = await walletPositionBackfillJob.runBackfillTick(pool, {
+        config: wideConfig,
+        provider,
+        maxRequestsPerWallet: 20,
+        logger
+      });
+    }
+    expect(tickResult.hasPendingWork).toBe(false);
+
+    // 3. Lectura posterior: 4 lotes conciliados al 100% (45.55 RED) y 0 llamadas getLogs adicionales
+    const warmLogsBefore = provider.stats.getLogsCalls;
+    const finalRes = await getRedCommitmentsForUser(pool, { userId: 7 }, {
+      config: wideConfig,
+      provider,
+      cache: createPositionsCache(),
+      logger
+    });
+    expect(provider.stats.getLogsCalls - warmLogsBefore).toBe(0);
+    expect(finalRes.reconciledExact).toBe(true);
+    expect(finalRes.backfillInProgress).toBe(false);
+    expect(finalRes.totalRed).toBe('45.55');
+    expect(finalRes.activeCount).toBe(4);
+  });
+
+  test('CODEX-393: Flujo automático real SIN invocar runBackfillTick a mano (despierta en reposo 30s y en ciclo ocupado sin solapar)', async () => {
+    walletPositionBackfillJob.clearQueueForTests();
+    const wideConfig = { ...CONFIG, startBlock: 53500000 };
+    const due = BigInt(nowSec + 86400 * 28);
+    const provider = makeProvider({
+      nowSec,
+      blockNumber: 54000000,
+      blockHash: HASH_A,
+      redBal: 45_550000n,
+      outstanding: 45_550000n,
+      matured: 0n,
+      firstLotId: 88n,
+      maxLogRange: 4000,
+      redLots: {
+        '88': [due, 3_550000n, 0n, 0n, true],
+        '90': [due + 100n, 10_500000n, 0n, 0n, true],
+        '93': [due + 200n, 15_750000n, 0n, 0n, true],
+        '95': [due + 300n, 15_750000n, 0n, 0n, true]
+      },
+      logs: [
+        makeCreatedLog({ lotId: 88, amount: 3_550000n, dueAt: due, txHash: '0x' + 'd1'.repeat(32), blockNumber: 53690000 }),
+        makeCreatedLog({ lotId: 90, amount: 10_500000n, dueAt: due + 100n, txHash: '0x' + 'd2'.repeat(32), blockNumber: 53700000 }),
+        makeCreatedLog({ lotId: 93, amount: 15_750000n, dueAt: due + 200n, txHash: '0x' + 'd3'.repeat(32), blockNumber: 53705000 }),
+        makeCreatedLog({ lotId: 95, amount: 15_750000n, dueAt: due + 300n, txHash: '0x' + 'd4'.repeat(32), blockNumber: 53710000 })
+      ]
+    });
+
+    const pool = makeInMemoryDb();
+    const logger = { warn: () => {}, error: () => {} };
+
+    // Arrancar bucle en reposo largo (30 s): nunca llamaremos runBackfillTick manualmente.
+    const loop = walletPositionBackfillJob.startBackfillLoop(pool, {
+      config: wideConfig,
+      provider,
+      initialDelayMs: 30000,
+      idleDelayMs: 30000,
+      busyDelayMs: 5,
+      wakeDelayMs: 5,
+      maxRequestsPerWallet: 20,
+      logger
+    });
+
+    try {
+      const t0 = performance.now();
+      const coldRes = await getRedCommitmentsForUser(pool, { userId: 7 }, {
+        config: wideConfig,
+        provider,
+        cache: createPositionsCache(),
+        logger
+      });
+      expect(coldRes.backfillInProgress).toBe(true);
+
+      // Disparar otro enqueue mientras el worker ya está ocupado para probar despertar sin solapamiento
+      walletPositionBackfillJob.enqueueWalletBackfill({ wallet: WALLET, asset: 'RED' });
+
+      // Esperar a que el bucle automático complete solo (< 3 s, nunca 30 s)
+      let readyRes = null;
+      for (let i = 0; i < 60; i += 1) {
+        await new Promise((r) => setTimeout(r, 40));
+        const cursor = pool.cursors.get(`${wideConfig.chainId}|${wideConfig.fingerprint}|${WALLET.toLowerCase()}|RED|CommitmentCreated`);
+        if (cursor?.backfill_complete) {
+          readyRes = await getRedCommitmentsForUser(pool, { userId: 7 }, {
+            config: wideConfig,
+            provider,
+            cache: createPositionsCache(),
+            logger
+          });
+          break;
+        }
+      }
+      const elapsedMs = performance.now() - t0;
+      const state = loop.getState();
+
+      expect(readyRes).not.toBeNull();
+      expect(elapsedMs).toBeLessThan(5000);
+      expect(state.maxConcurrentRunning).toBe(1); // Cero solapamiento entre ciclos
+      expect(state.ticksExecuted).toBeGreaterThan(0);
+      expect(readyRes.reconciledExact).toBe(true);
+      expect(readyRes.backfillInProgress).toBe(false);
+      expect(readyRes.totalRed).toBe('45.55');
+      expect(readyRes.activeCount).toBe(4);
+    } finally {
+      loop.stop();
+    }
   });
 });

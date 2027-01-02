@@ -90,6 +90,11 @@ async function main() {
     let mode = 'ok';
     let redMoreCalls = 0;
     let blueReorgTriggered = false;
+    let etag304Count = 0;
+    const seenIfNoneMatch = [];
+    let autoBackfillPolls = 0;
+    let currentInFlightRed = 0;
+    let maxInFlightRed = 0;
 
     const redItemsAll = [
       {
@@ -203,6 +208,61 @@ async function main() {
       const url = new URL(route.request().url());
       const filter = url.searchParams.get('filter') || 'all';
       const offset = Number(url.searchParams.get('offset') || 0);
+      const ifNoneMatch = route.request().headers()['if-none-match'] || null;
+      seenIfNoneMatch.push({ filter, auth: route.request().headers()['authorization'] || '', ifNoneMatch });
+
+      if (mode === 'etag_test') {
+        const corsHeaders = {
+          'Access-Control-Allow-Origin': 'https://demo.wintoncoin.com',
+          'Access-Control-Allow-Credentials': 'true',
+          'Access-Control-Allow-Headers': 'Authorization, If-None-Match, Content-Type',
+          'Access-Control-Expose-Headers': 'ETag'
+        };
+        if (route.request().method() === 'OPTIONS') {
+          await route.fulfill({ status: 204, headers: corsHeaders });
+          return;
+        }
+        const expectedEtag = `W/"red-${filter}-${route.request().headers()['authorization'] || ''}"`;
+        if (ifNoneMatch && ifNoneMatch === expectedEtag) {
+          etag304Count += 1;
+          await route.fulfill({ status: 304, headers: { ...corsHeaders, ETag: expectedEtag, 'Cache-Control': 'private, no-cache' } });
+          return;
+        }
+        const items = filter === 'active' ? redItemsAll.filter((i) => i.isActive) : redItemsAll;
+        await route.fulfill({
+          status: 200,
+          headers: { ...corsHeaders, ETag: expectedEtag, 'Cache-Control': 'private, no-cache' },
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true, hasWallet: true, wallet: WALLET, blockNumber: 54000000, blockHash: HASH_A, projectionVersion: 1,
+            totalRed: '45.55', maturedRed: '0.0', activeRed: '45.55', reconciledExact: true, backfillInProgress: false,
+            unenumeratedRed: '0.0', activeCount: 2, totalItemsCount: 3, filter, items,
+            pagination: { offset: 0, limit: 50, total: items.length, hasMore: false, nextOffset: null }, historyStatus: 'ok'
+          })
+        });
+        return;
+      }
+
+      if (mode === 'auto_backfill_slow') {
+        currentInFlightRed += 1;
+        if (currentInFlightRed > maxInFlightRed) maxInFlightRed = currentInFlightRed;
+        autoBackfillPolls += 1;
+        await new Promise((r) => setTimeout(r, 120));
+        currentInFlightRed -= 1;
+        const ready = autoBackfillPolls >= 2;
+        const items = ready ? redItemsAll.slice(0, 2) : [redItemsAll[0]];
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true, hasWallet: true, wallet: WALLET, blockNumber: 54000000, blockHash: HASH_A, projectionVersion: ready ? 2 : 1,
+            totalRed: '45.55', maturedRed: '0.0', activeRed: '45.55', reconciledExact: ready, backfillInProgress: !ready,
+            unenumeratedRed: ready ? '0.0' : '42.0', activeCount: items.length, totalItemsCount: items.length, filter, items,
+            pagination: { offset: 0, limit: 50, total: items.length, hasMore: false, nextOffset: null }, historyStatus: 'ok'
+          })
+        });
+        return;
+      }
 
       if (mode === 'fail503') {
         await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, message: 'Servicio temporalmente no disponible.' }) });
@@ -378,7 +438,9 @@ async function main() {
       const redAudit = await page.evaluate(() => {
         const listSection = document.querySelector('section[aria-label="Historial unificado de compromisos"]');
         const listText = listSection ? listSection.textContent : '';
-        const firstArticle = document.querySelector('article');
+        const articles = Array.from(document.querySelectorAll('article'));
+        const firstArticle = articles[0];
+        const fulfilledArticle = articles.find((a) => a.getAttribute('data-active-balance') === 'false');
         const titleEl = firstArticle.querySelector('span[title]');
         const topRow = titleEl.parentElement;
         const amountEl = topRow.children[1];
@@ -388,6 +450,8 @@ async function main() {
           hasHourglass: listText.includes('⏳'),
           hasRedWordInList: /\bRED\b/.test(listText),
           hasOldActiveSection: document.body.textContent.includes('Compromisos activos'),
+          activeHasBorderClass: firstArticle.className.includes('detailCardActiveRed'),
+          fulfilledHasNoBorderClass: Boolean(fulfilledArticle) && !fulfilledArticle.className.includes('detailCardActiveRed'),
           sameLine: Math.abs(tRect.top - aRect.top) < 12,
           noOverlap: tRect.right <= aRect.left + 1,
           truncated: titleEl.scrollWidth > titleEl.clientWidth,
@@ -398,6 +462,8 @@ async function main() {
       assert.equal(redAudit.hasHourglass, false, `RED (${width}px) no debe mostrar reloj de arena ⏳`);
       assert.equal(redAudit.hasRedWordInList, false, `RED (${width}px) no debe repetir la palabra RED en la lista`);
       assert.equal(redAudit.hasOldActiveSection, false, `RED (${width}px) no debe mostrar el bloque separado Compromisos activos`);
+      assert.equal(redAudit.activeHasBorderClass, true, `RED (${width}px) tarjeta activa debe tener borde rojo suave`);
+      assert.equal(redAudit.fulfilledHasNoBorderClass, true, `RED (${width}px) tarjeta cumplida no debe tener borde rojo activo`);
       assert.equal(redAudit.sameLine, true, `RED (${width}px) título largo no debe empujar el monto a la siguiente línea`);
       assert.equal(redAudit.noOverlap, true, `RED (${width}px) título y monto no deben solaparse`);
       assert.equal(redAudit.truncated, true, `RED (${width}px) título largo debe truncarse con ellipsis`);
@@ -427,7 +493,9 @@ async function main() {
     const blueAudit = await page.evaluate(() => {
       const listSection = document.querySelector('section[aria-label="Historial unificado de movimientos BLUE"]');
       const listText = listSection ? listSection.textContent : '';
-      const firstArticle = document.querySelector('article');
+      const articles = Array.from(document.querySelectorAll('article'));
+      const firstArticle = articles[0];
+      const releasedArticle = articles.find((a) => a.getAttribute('data-active-balance') === 'false');
       const titleEl = firstArticle.querySelector('span[title]');
       const amountEl = titleEl.parentElement.children[1];
       const tRect = titleEl.getBoundingClientRect();
@@ -437,6 +505,8 @@ async function main() {
         hasBlueWordInList: /\bBLUE\b/.test(listText),
         hasOldParkingSection: document.body.textContent.includes('BLUE en espera ('),
         hasDuplicateAvailCard: document.body.textContent.includes('Listos para usar o vender hoy'),
+        activeHasBorderClass: firstArticle.className.includes('detailCardActiveBlue'),
+        releasedHasNoBorderClass: Boolean(releasedArticle) && !releasedArticle.className.includes('detailCardActiveBlue'),
         sameLine: Math.abs(tRect.top - aRect.top) < 14,
         noOverlap: tRect.right <= aRect.left + 1,
         hasLiberado: listText.includes('Liberado'),
@@ -448,6 +518,8 @@ async function main() {
     assert.equal(blueAudit.hasBlueWordInList, false, 'BLUE no debe repetir la palabra BLUE en la lista');
     assert.equal(blueAudit.hasOldParkingSection, false, 'BLUE no debe mostrar el bloque separado BLUE en espera');
     assert.equal(blueAudit.hasDuplicateAvailCard, false, 'BLUE no debe duplicar la tarjeta de disponibles');
+    assert.equal(blueAudit.activeHasBorderClass, true, 'BLUE tarjeta activa debe tener borde azul suave');
+    assert.equal(blueAudit.releasedHasNoBorderClass, true, 'BLUE tarjeta liberada no debe tener borde azul activo');
     assert.equal(blueAudit.sameLine, true, 'BLUE con zoom y monto 999999.9999 debe mantener título y monto en la misma línea');
     assert.equal(blueAudit.noOverlap, true, 'BLUE título y monto no deben solaparse');
     assert.equal(blueAudit.hasLiberado, true, 'BLUE debe mostrar estado Liberado');
@@ -478,7 +550,46 @@ async function main() {
     await page.waitForSelector('[role="alert"]');
     assert(((await page.textContent('[role="alert"]')) || '').includes('Servicio temporalmente no disponible'));
 
-    console.log('✅ check-wallet-details.cjs PASS (unificado 320/390px + zoom + montos grandes + filtros + reorg + 503)');
+    // 6. CODEX-393: ETag / 304 Not Modified aislado por sesión, cuenta y filtro
+    mode = 'etag_test';
+    seenIfNoneMatch.length = 0;
+    etag304Count = 0;
+    await page.evaluate(() => {
+      window.localStorage.setItem('token', 'jwt-user-a');
+      window.localStorage.setItem('username', 'Test5');
+      window.renderPage('/wallet/red');
+    });
+    await page.waitForSelector('article');
+    // Refresco silencioso (focus) en mismo filtro y misma sesión -> debe enviar If-None-Match y recibir 304
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(250);
+    assert.equal(etag304Count, 1, 'Refresco silencioso debe recibir 304 Not Modified');
+    // Cambio de filtro -> NO debe reutilizar ETag de 'all'
+    await page.getByRole('tab', { name: /Pendientes/i }).click();
+    await page.waitForFunction(() => document.querySelectorAll('article').length === 2);
+    const filterReq = seenIfNoneMatch.find((r) => r.filter === 'active');
+    assert.equal(filterReq.ifNoneMatch, null, 'Cambio de filtro no debe enviar ETag del filtro anterior');
+    // Cambio de sesión/cuenta -> NO debe reutilizar ETag de la sesión anterior
+    await page.evaluate(() => {
+      window.localStorage.setItem('token', 'jwt-user-b');
+      window.localStorage.setItem('username', 'Test9');
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForTimeout(250);
+    const userBReq = seenIfNoneMatch.find((r) => r.auth === 'Bearer jwt-user-b');
+    assert(userBReq, 'Debe haberse enviado la petición con la nueva sesión');
+    assert.equal(userBReq.ifNoneMatch, null, 'Cambio de sesión/cuenta no debe reutilizar ETag de otra sesión');
+
+    // 7. CODEX-393: Actualización automática secuencial sin recargar y sin solapar consultas lentas
+    mode = 'auto_backfill_slow';
+    autoBackfillPolls = 0;
+    maxInFlightRed = 0;
+    await page.evaluate(() => window.renderPage('/wallet/red'));
+    await page.waitForSelector('article');
+    await page.waitForFunction(() => document.body.textContent.includes('Taxi aeropuerto'), { timeout: 10000 });
+    assert.equal(maxInFlightRed, 1, 'El polling de backfill no debe solapar consultas lentas');
+
+    console.log('✅ check-wallet-details.cjs PASS (unificado 320/390px + zoom + montos grandes + filtros + reorg + 503 + 304 aislado + backfill automático sin solape)');
   } finally {
     await browser.close();
   }
